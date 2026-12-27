@@ -1,0 +1,223 @@
+// Tests for the v0.3 core: own, keep, borrow and =
+#include "smartCuda_lib/smartCuda_030.h"
+#include "smartCuda_lib/smartCuda.h" // v0.2.1 can be used in the same file
+
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { failures++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
+#define CHECK_ERROR(x) do { bool _thrown = false; try { x; } catch (const smartError &) { _thrown = true; } \
+	if (!_thrown) { failures++; printf("FAILED %s:%d: no error from %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+__global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
+{
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
+	if (i < c.size()) c[i] = a[i] + b[i];
+}
+__global__ void markCell(smartView<int> a) { a(1, 2) = 7; }
+
+static_assert(!std::is_copy_constructible<smartMemory<float>>::value, "an accidental copy must not compile");
+static_assert(std::is_move_constructible<smartMemory<float>>::value, "memory can be returned from functions");
+static_assert(!std::is_convertible<smartMemory<float, smartHost>, smartView<float>>::value, "CPU memory must not reach a kernel");
+static_assert(!std::is_convertible<smartMemory<const float>, smartView<float>>::value, "read-only memory must stay read-only");
+
+static bool onGpu(const void *p)
+{
+	cudaPointerAttributes info;
+	return cudaPointerGetAttributes(&info, p) == cudaSuccess && info.type == cudaMemoryTypeDevice;
+}
+
+static void testOwn()
+{
+	void *old;
+	{
+		auto a = smartOwn<float>(100);
+		CHECK(a.size() == 100 && a.get(99) == 0 && a.device() == smartCurrentDevice());
+		old = a.data();
+		CHECK(onGpu(old));
+		auto b = std::move(a);
+		CHECK(b.data() == old && a.data() == NULL && a.size() == 0);
+		std::vector<smartMemory<float>> list; // several arrays in a container
+		for (int i = 0; i < 10; i++) list.push_back(smartOwn<float>(10));
+	}
+	CHECK(!onGpu(old)); // freed
+	auto c = smartOwn<int>(8);
+	old = c.data();
+	c.clean();
+	CHECK(!onGpu(old) && c.size() == 0);
+	c.clean(); // nothing left to do
+	CHECK_ERROR((void)smartOwn<float>(-1));
+	CHECK_ERROR((void)smartOwn<float>(1LL << 50));
+	CHECK(smartOwn<float>(0).size() == 0);
+}
+
+static void testKeep()
+{
+	float *p;
+	{
+		auto k = smartKeep<float>(10);
+		k.slice(0, 1) = {5};
+		p = k.data();
+	}
+	CHECK(smartKeptCount() == 1 && onGpu(p) && smartBorrow(p, 10).get(0) == 5); // still alive
+	smartClean(p);
+	CHECK(smartKeptCount() == 0 && !onGpu(p));
+	CHECK_ERROR(smartClean(p)); // not freed twice
+
+	auto k = smartKeep<int, smartHost>(4);
+	auto l = smartKeep<int, smartPinnedHost>(4);
+	k.clean();
+	CHECK(smartKeptCount() == 1);
+	smartCleanAll();
+	CHECK(smartKeptCount() == 0);
+	CHECK_ERROR(l.clean()); // already cleaned
+}
+
+static void testBorrow()
+{
+	int *device, onStack[4] = {1, 2, 3, 4};
+	CHECK(cudaMalloc((void **)&device, sizeof(onStack)) == cudaSuccess);
+	{
+		auto d = smartBorrow(device, 4);
+		auto h = smartBorrow<smartHost>(onStack, 4);
+		d = h;
+		h(0) = 9;
+		d.clean();
+		CHECK(d.data() == NULL);
+	}
+	CHECK(onGpu(device) && smartBorrow(device, 2, 2).get(1, 1) == 4 && onStack[0] == 9);
+	CHECK_ERROR((void)smartBorrow(onStack, 4)); // a CPU pointer as GPU memory
+	CHECK_ERROR((void)smartBorrow<smartHost>(device, 4));
+	CHECK_ERROR((void)smartBorrow((int *)NULL, 4));
+	CHECK(cudaFree(device) == cudaSuccess); // ours to free, exactly once
+
+	const std::vector<int> fixed = {1, 2, 3};
+	CHECK(smartBorrow(fixed)(2) == 3);
+	auto o = smartOwn<int>(3);
+	o = smartBorrow(fixed);
+	auto same = o.borrow();
+	same.slice(0, 1) = {8};
+	CHECK(o.get(0) == 8 && o.get(2) == 3);
+}
+
+template <int A, int B> static void checkCopy()
+{
+	std::vector<int> v(1000);
+	for (int i = 0; i < 1000; i++) v[i] = i;
+	auto a = smartOwn<int, A>(1000);
+	auto b = smartOwn<int, B>(1000);
+	void *before = b.data();
+	a = v;
+	b = a;
+	CHECK(b.toVector() == v && b.data() == before);
+	std::vector<int> back(1000);
+	smartBorrow(back) = b;
+	CHECK(back == v);
+}
+
+static void testCopy()
+{
+	checkCopy<smartHost, smartHost>();
+	checkCopy<smartHost, smartDevice>();
+	checkCopy<smartHost, smartPinnedHost>();
+	checkCopy<smartDevice, smartHost>();
+	checkCopy<smartDevice, smartDevice>();
+	checkCopy<smartDevice, smartPinnedHost>();
+	checkCopy<smartPinnedHost, smartHost>();
+	checkCopy<smartPinnedHost, smartDevice>();
+	checkCopy<smartPinnedHost, smartPinnedHost>();
+
+	auto a = smartOwn<float>(4, 3);
+	float raw[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+	a = raw;
+	CHECK(a.get(3, 2) == 11 && a.get(5) == 5);
+	smartMemory<float, smartHost> h; // empty: takes the shape of what is copied in
+	h = a;
+	CHECK(h.sizeX() == 4 && h.sizeY() == 3 && h(1, 2) == 9);
+	h = smartOwn<float>(12); // = always copies data, also from a temporary
+	CHECK(h(11) == 0);
+	a = a;
+	CHECK(a.get(11) == 11);
+
+	CHECK_ERROR(a = std::vector<float>(5));
+	CHECK_ERROR((h(0, 3)));
+	CHECK_ERROR(a.get(12));
+	auto line = smartOwn<float>(10);
+	CHECK_ERROR(line.slice(0, 5) = line.slice(2, 5)); // overlap
+}
+
+static void testSlice()
+{
+	auto a = smartOwn<int>(4, 5, 3);
+	std::vector<int> v(60);
+	for (int i = 0; i < 60; i++) v[i] = i;
+	a = v;
+	auto plane = a.slice(1, 1);
+	CHECK(plane.size() == 20 && plane.get(0) == 20);
+	auto row = plane.slice(2, 1); // a plane is 2D, so its slices are rows
+	CHECK(row.size() == 4 && row.get(3) == 31);
+	row = {-1, -2, -3, -4};
+	CHECK(a.get(3, 2, 1) == -4 && a.get(0, 3, 1) == 32);
+	CHECK_ERROR(a.slice(2, 2));
+	CHECK_ERROR(a.slice(-1, 1));
+}
+
+static void testKernels()
+{
+	const int n = 1000;
+	auto a = smartOwn<float>(n), c = smartOwn<float>(n);
+	auto pinned = smartOwn<float, smartPinnedHost>(n); // the GPU can use it directly
+	for (int i = 0; i < n; i++) pinned(i) = i;
+	a = pinned;
+	add<<<8, 128>>>(a, pinned, c);
+	smartWait();
+	CHECK(c.get(999) == 1998);
+	add<<<1, 1 << 20>>>(a, a, c); // too many threads for a block
+	CHECK_ERROR(smartWait());
+	smartWait(); // and only reported once
+	auto grid = smartOwn<int>(4, 5);
+	markCell<<<1, 1>>>(grid);
+	CHECK(grid.get(1, 2) == 7 && grid.get(9) == 7);
+}
+
+static void testDevices()
+{
+	int before = smartCurrentDevice();
+	CHECK_ERROR(smartOnDevice gpu(9999));
+	CHECK(smartCurrentDevice() == before);
+	CHECK(cudaGetLastError() == cudaSuccess); // reported once, not again by the next call
+	if (smartDeviceCount() < 2) { printf("copies between two GPUs: skipped, only one GPU\n"); return; }
+	auto a = smartOwn<int>(1000);
+	std::vector<int> v(1000, 42);
+	a = v;
+	smartMemory<int> b;
+	{
+		smartOnDevice gpu(before == 0 ? 1 : 0);
+		b = a;
+	}
+	CHECK(smartCurrentDevice() == before && b.device() != a.device() && smartBorrow(b.data(), 1000).device() == b.device());
+	CHECK(b.toVector() == v);
+	printf("copies between two GPUs: tested\n");
+}
+
+static void testWithV02()
+{
+	auto a = smartOwn<int>(10);
+	smartArrayWrapper<int, smartDevice> old(a.data(), 10, scopeBorrowed);
+	CHECK(smartFillAsync(old.inner_ptr(), 10, 3) == cudaSuccess);
+	CHECK(a.get(9) == 3);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 1) // leaves kept memory behind on purpose: the program must say so
+	{
+		(void)smartKeep<float>(256);
+		return 0;
+	}
+	try
+	{
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testDevices(); testWithV02();
+	}
+	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
+	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);
+	return failures ? 1 : 0;
+}

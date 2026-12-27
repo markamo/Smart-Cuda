@@ -1,0 +1,11 @@
+/*
+ *  SMART CUDA 0.3.0 (in development)
+ *
+ *  Copyright (c) 2013-2026 Mark Amo-Boateng. MIT License, see LICENSE.
+ *
+ *  Can be used in the same file as v0.2.1.
+ */
+
+#pragma once
+
+#include "smartCuda_v030/smartMemory.hpp"
