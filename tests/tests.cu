@@ -165,6 +165,109 @@ static void testPeek()
 	smartFree(out, smartDevice);
 }
 
+__global__ void sliceInKernel(smartArrayWrapper<int,smartDevice> w)
+{
+	smartArrayWrapper<int,smartDevice> row = w.sliceY(2, 1);
+	if (threadIdx.x < row.getlenX()) row(threadIdx.x) = -1;
+}
+
+static void testSlice()
+{
+	std::vector<int> a(120);
+	for (int i = 0; i < 120; i++) a[i] = i;
+	smartArrayWrapper<int,smartHost> A2(&a[0], 10, 12, scopeGlobal), A3(&a[0], 4, 5, 6, scopeGlobal), A4(&a[0], 2, 3, 4, 5, scopeGlobal);
+
+	smartArrayWrapper<int,smartHost> part = A2.slice(20, 10);
+	CHECK(part.getlen() == 10 && part(0) == 20 && part(9) == 29);
+	smartArrayWrapper<int,smartHost> rows = A2.sliceY(2, 3);
+	CHECK(rows.getlenX() == 10 && rows.getlenY() == 3 && rows(4, 1) == A2(4, 3));
+	smartArrayWrapper<int,smartHost> planes = A3.sliceZ(1, 2);
+	CHECK(planes.getlenZ() == 2 && planes(3, 2, 1) == A3(3, 2, 2));
+	smartArrayWrapper<int,smartHost> volumes = A4.sliceW(3, 2);
+	CHECK(volumes.getlenW() == 2 && volumes(1, 2, 3, 1) == A4(1, 2, 3, 4));
+	CHECK(A2.slice(110, 10).getlen() == 10 && A2.slice(5, 0).getlen() == 0);
+	part(0) = 500;
+	CHECK(a[20] == 500);
+	a[20] = 20;
+
+	printf("6 slice messages expected:\n");
+	CHECK(A2.slice(111, 10).inner_ptr() == NULL);
+	CHECK(A2.slice(-1, 5).getlen() == 0);
+	CHECK(A2.slice(5, -1).getlen() == 0);
+	CHECK(A2.slice(2147483647, 2147483647).getlen() == 0);
+	CHECK(A2.sliceY(10, 3).getlen() == 0);
+	CHECK(A3.sliceY(0, 1).getlen() == 0);
+
+	// on the device, and slices must never free the data
+	{
+		smartArrayWrapper<short,smartDevice> D(smartArray<short,smartDevice>(100), 100, scopeLocal);
+		smartArrayWrapper<short,smartDevice> s = D.slice(10, 5);
+		CHECK(s.destroy() == cudaSuccess && s.inner_ptr() == NULL);
+		__clean_globals = ON;
+		{ smartArrayWrapper<short,smartDevice> t = D.slice(10, 5); smartArrayWrapper<short,smartDevice> u = t.slice(1, 2); }
+		__clean_globals = OFF;
+		CHECK(cudaGetLastError() == cudaSuccess);
+		CHECK(fromDevice(D.inner_ptr(), 100)[99] == 0);
+	}
+	smartArrayWrapper<int,smartDevice> D(toDevice(a), 10, 12, scopeLocal);
+	sliceInKernel<<<1, 32>>>(D);
+	CHECK(cudaDeviceSynchronize() == cudaSuccess);
+	std::vector<int> r = fromDevice(D.inner_ptr(), 120);
+	CHECK(r[19] == 19 && r[20] == -1 && r[29] == -1 && r[30] == 30);
+
+	std::vector<int> src(10, 7);
+	smartArrayWrapper<int,smartHost> S(&src[0], 10, scopeGlobal);
+	CHECK((D.sliceY(4, 1) = S) == cudaSuccess); // write through a slice
+	r = fromDevice(D.inner_ptr(), 120);
+	CHECK(r[39] == 39 && r[40] == 7 && r[49] == 7 && r[50] == 50);
+}
+
+// copies every kind of box out of a 4 x 5 x 3 x 2 array and compares it with plain loops
+template <int from, int to> static void checkCopySlice()
+{
+	const int n = 120;
+	std::vector<int> a(n), got(n + 1);
+	for (int i = 0; i < n; i++) a[i] = i;
+	smartArrayWrapper<int,smartHost> H(&a[0], n, scopeGlobal), G(&got[0], n + 1, scopeGlobal);
+	smartArrayWrapper<int,from> A(smartArray<int,from>(n), 4, 5, 3, 2, scopeLocal);
+	smartArrayWrapper<int,to> B(smartArray<int,to>(n + 1), n + 1, scopeLocal);
+	CHECK((A = H) == cudaSuccess);
+
+	int boxes[][8] = {{0,4,0,5,0,3,0,2}, {1,2,1,3,1,2,0,2}, {3,1,0,5,2,1,1,1}, {0,4,2,2,0,1,0,1}, {2,1,4,1,2,1,1,1}};
+	for (int b = 0; b < 5; b++)
+	{
+		int *x = boxes[b], count = x[1] * x[3] * x[5] * x[7], at = 0;
+		got.assign(n + 1, -5);
+		CHECK((B = G) == cudaSuccess);
+		CHECK(A.copySlice(B, x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]) == cudaSuccess);
+		CHECK((G = B) == cudaSuccess);
+		bool same = true;
+		for (int w = 0; w < x[7]; w++) for (int k = 0; k < x[5]; k++) for (int j = 0; j < x[3]; j++) for (int i = 0; i < x[1]; i++)
+			same = same && got[at++] == (x[0] + i) + 4 * ((x[2] + j) + 5 * ((x[4] + k) + 3 * (x[6] + w)));
+		CHECK(same);
+		CHECK(got[count] == -5); // nothing written after the box
+	}
+}
+
+static void testCopySlice()
+{
+	checkCopySlice<smartHost,smartHost>();
+	checkCopySlice<smartHost,smartDevice>();
+	checkCopySlice<smartDevice,smartHost>();
+	checkCopySlice<smartDevice,smartDevice>();
+	checkCopySlice<smartPinnedHost,smartDevice>();
+	checkCopySlice<smartDevice,smartPinnedHost>();
+
+	std::vector<int> a(100, 1), b(5, 0);
+	smartArrayWrapper<int,smartHost> A(&a[0], 10, 10, scopeGlobal), B(&b[0], 5, scopeGlobal);
+	CHECK(A.copySlice(B, 3, 5) == cudaSuccess && b[4] == 1); // only the first dimension
+	b.assign(5, 0);
+	printf("2 copySlice messages expected:\n");
+	CHECK(A.copySlice(B, 0, 3, 0, 2) != cudaSuccess); // 6 elements into 5
+	CHECK(A.copySlice(B, 8, 3) != cudaSuccess);
+	CHECK(b == std::vector<int>(5, 0));
+}
+
 template <typename T, class Op> static T reduce(std::vector<T> &v, int blocks, int threads, Op op)
 {
 	T *d = toDevice(v), *p = smartArray<T,smartDevice>(blocks), *r = smartArray<T,smartDevice>(1);
@@ -291,6 +394,8 @@ int main()
 	testOwnership();
 	testNavigation();
 	testPeek();
+	testSlice();
+	testCopySlice();
 	testReductions();
 	testRandom();
 	printf(failures ? "%d check(s) FAILED\n" : "All tests passed\n", failures);

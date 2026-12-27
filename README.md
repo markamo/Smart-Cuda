@@ -301,6 +301,25 @@ int temp6 = wView2D(300); ////access the original h_1 array at index 300 using (
 ...
 ```
 
+## Slices
+`slice`, `sliceY`, `sliceZ` and `sliceW` return a view of the same data, without copying. They also work inside kernels.
+```C++
+smartArrayWrapper<int,smartDevice> wA(d_a, lenX, lenY, scopeLocal);
+
+smartArrayWrapper<int,smartDevice> part = wA.slice(20, 10); ////10 elements, starting at element 20
+smartArrayWrapper<int,smartDevice> rows = wA.sliceY(2, 3); ////rows 2, 3 and 4
+rows = wHb; ////copies wHb into rows 2 to 4 of wA
+```
+`sliceY` is for 2D arrays, `sliceZ` takes planes of 3D arrays and `sliceW` takes volumes of 4D arrays. Slices never free the data, and must not be used after the original array is freed.
+
+`copySlice` copies any box, given as a start and a count for each dimension, into a separate array. The source and destination can each be on the CPU or the GPU.
+```C++
+////columns 5 to 8 of rows 2 to 4, from the GPU to the CPU
+smartArrayWrapper<int,smartHost> wBox(smartArray<int,smartHost>(4, 3), 4, 3, scopeLocal);
+wA.copySlice(wBox, 5, 4, 2, 3);
+```
+A range outside the array prints a message. The slice methods then return an empty wrapper, and `copySlice` returns an error without copying.
+
 ## Navigation (up to 4D indexing) 
 **Navigation using PEEK, SEEK, and ADV(advance)**
 ```C++

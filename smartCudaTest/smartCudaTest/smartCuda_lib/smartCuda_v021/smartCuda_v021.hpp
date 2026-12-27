@@ -1570,6 +1570,33 @@ private:
 
 	}
 	
+	////a view of part of this array that never frees the data
+	__device__  __host__
+	smartArrayWrapper makeSlice(long long offset, int lenX, int lenY, int lenZ, int lenW) const
+	{
+		smartArrayWrapper part(dev_arr + offset, lenX, lenY, lenZ, lenW, scopeGlobal);
+		part._is_cleaned = true;
+		part.device_id = device_id;
+		return part;
+	}
+
+	__device__  __host__
+	smartArrayWrapper emptySlice() const
+	{
+		smartArrayWrapper part((T*)NULL, 0, 0, 0, 0, scopeGlobal);
+		part._is_cleaned = true;
+		part.device_id = device_id;
+		return part;
+	}
+
+	__device__  __host__
+	bool validSlice(int start, int count, long long length) const
+	{
+		if (dev_arr != NULL && start >= 0 && count >= 0 && (long long)start + count <= length) {return true;}
+		printf("Array not INITIALIZED or slice [start %d, count %d] is out of bounds for length %lld\n",start,count,length);
+		return false;
+	}
+
 	////offsets and reads for the peek methods. these never change the current position
 	__device__  __host__
 	long long peekOffset(int i, int j=0, int k=0, int w=0) const
@@ -3151,7 +3178,10 @@ template <typename custom>
 	{
 		cudaError_t cudaStatus = cudaSuccess;
 		//cudaStatus = smartFree<T>(*this);	
-		cudaStatus = smartFree<T>(inner_ptr(),array_type);	
+		if (!_is_cleaned) ////copies and slices do not own the data
+		{
+			cudaStatus = smartFree<T>(inner_ptr(),array_type);	
+		}
 		initializeArray();
 		return cudaStatus;
 	}
@@ -3339,6 +3369,98 @@ template <typename custom>
 		int _idx = i + j * vX + k * vX * vY + w * vX * vY * vZ;
 		vidx = _idx;
 		return dev_arr[_idx];
+	}
+
+	//////////////////////SLICES /////////////////////////////
+	////slice, sliceY, sliceZ and sliceW return a view of the same data: nothing is copied, writing to the
+	////slice changes this array, and the slice must not be used after this array is freed.
+	////an invalid range prints a message and returns an empty wrapper (inner_ptr() is NULL, getlen() is 0).
+
+	////count elements in memory order, as a 1D array
+	__device__  __host__
+	smartArrayWrapper slice(int start, int count) const
+	{
+		if (!validSlice(start, count, (long long)array_size)) {return emptySlice();}
+		return makeSlice(start, count, 1, 1, 1);
+	}
+
+	////count rows of a 2D array
+	__device__  __host__
+	smartArrayWrapper sliceY(int start, int count) const
+	{
+		if (lengthZ != 1 || lengthW != 1)
+		{
+			printf("sliceY needs a 2D array. Use copySlice for parts of 3D and 4D arrays\n");
+			return emptySlice();
+		}
+		if (!validSlice(start, count, lengthY)) {return emptySlice();}
+		return makeSlice((long long)start * lengthX, lengthX, count, 1, 1);
+	}
+
+	////count planes of a 3D array
+	__device__  __host__
+	smartArrayWrapper sliceZ(int start, int count) const
+	{
+		if (lengthW != 1)
+		{
+			printf("sliceZ needs a 3D array. Use copySlice for parts of 4D arrays\n");
+			return emptySlice();
+		}
+		if (!validSlice(start, count, lengthZ)) {return emptySlice();}
+		return makeSlice((long long)start * lengthX * lengthY, lengthX, lengthY, count, 1);
+	}
+
+	////count 3D volumes of a 4D array
+	__device__  __host__
+	smartArrayWrapper sliceW(int start, int count) const
+	{
+		if (!validSlice(start, count, lengthW)) {return emptySlice();}
+		return makeSlice((long long)start * lengthX * lengthY * lengthZ, lengthX, lengthY, lengthZ, count);
+	}
+
+	////copies any 1D to 4D box to the start of dest, without gaps: element (i,j,k,w) of the box goes to
+	////i + countX * (j + countY * (k + countZ * w)). dest can be in host, pinned or device memory.
+	////nothing is copied if the box is out of bounds or dest is too small.
+	template <int dest_loc>
+	__host__
+	cudaError_t copySlice(smartArrayWrapper<T,dest_loc> &dest, int startX, int countX, int startY = 0, int countY = 1,
+		int startZ = 0, int countZ = 1, int startW = 0, int countW = 1) const
+	{
+		if (!validSlice(startX, countX, lengthX) || !validSlice(startY, countY, lengthY)
+			|| !validSlice(startZ, countZ, lengthZ) || !validSlice(startW, countW, lengthW)) {return cudaErrorInvalidValue;}
+
+		size_t count = (size_t)countX * countY * countZ * countW;
+		if (count == 0) {return cudaSuccess;}
+		if (dest.inner_ptr() == NULL || count > (size_t)dest.getlen())
+		{
+			printf("copySlice needs a destination with at least %llu elements\n",(unsigned long long)count);
+			return cudaErrorInvalidValue;
+		}
+		if (mem_loc == smartInlineArray || dest_loc == smartInlineArray)
+		{
+			printf("Cannot copy unsupported type\n");
+			return cudaErrorInvalidValue;
+		}
+
+		cudaMemcpy3DParms parms = {0};
+		parms.srcPos = make_cudaPos(startX * sizeof(T), startY, startZ);
+		parms.extent = make_cudaExtent(countX * sizeof(T), countY, countZ);
+		if (mem_loc == smartDevice) {parms.kind = (dest_loc == smartDevice) ? cudaMemcpyDeviceToDevice : cudaMemcpyDeviceToHost;}
+		else {parms.kind = (dest_loc == smartDevice) ? cudaMemcpyHostToDevice : cudaMemcpyHostToHost;}
+
+		for (int w = 0; w < countW; w++)
+		{
+			T* from = dev_arr + (size_t)lengthX * lengthY * lengthZ * (startW + w);
+			T* to = dest.inner_ptr() + (size_t)countX * countY * countZ * w;
+			parms.srcPtr = make_cudaPitchedPtr(from, lengthX * sizeof(T), lengthX, lengthY);
+			parms.dstPtr = make_cudaPitchedPtr(to, countX * sizeof(T), countX, countY);
+			cudaError_t cudaStatus = cudaMemcpy3D(&parms);
+			if (cudaStatus != cudaSuccess) {
+				printf("copySlice failed: %s\n", cudaGetErrorString(cudaStatus));
+				return cudaStatus;
+			}
+		}
+		return cudaSuccess;
 	}
 
 	//////////////////////ITERATORS FOR STL LIKE ALGORITHMS /////////////////////////////
