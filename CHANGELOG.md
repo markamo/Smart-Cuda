@@ -1,0 +1,39 @@
+# Changelog
+
+## 0.2.1 (unreleased)
+
+Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Windows.
+
+### Added
+- From the author's local v0.2.0: `getLaunchConfig`, `autoSelectDevice`, `printDeviceInfo`, `printDeviceInfoFull`, the MRG32k3a random generator, `smartBlockReduceSUM` and `smartBlockReduceMUL`.
+- `smartArray(size..., cudaStatus)`, which v0.1.0 had. In v0.2.0 the status was taken as a second dimension and the array had 0 bytes.
+- CMake build, tests, MIT license.
+
+### Fixed
+- Copies between arrays of different sizes wrote past the end of the smaller one.
+- Assigning one wrapper to another returned a reference to a local variable.
+- `allocSmartDeviceArray` and `seq_allocSmartDeviceArray` crashed when asked to initialize the array.
+- Copying a `scopeLocal` wrapper, for example by passing it to a kernel, freed its data twice.
+- `wrapSTL` kept a pointer into a temporary copy of the container.
+- `wrap(wrapper)` could free data owned by the other wrapper. `wrapView` did not compile.
+- `smartRandu` returned the same numbers on every call. `defaultStates` was not usable in kernels.
+- `smartAND` computed OR.
+- `smartReduce_kl` was wrong for block sizes that are not a power of two, and read out of bounds for small arrays with `smartOR` and `smartAND`.
+- `smartReduceHostOnDevice_beta` read out of bounds. It now uses `smartReduce_kl`.
+- `smartBlockReduceSUM` and `smartBlockReduceMUL` truncated floats and read uninitialized memory.
+- `vseek4`, `vadv4`, `vpeek4`, `vadv` and `viewAt_1D` used the wrong position. `w++` and `w--` truncated floats.
+- `operator[]` checked the previous index instead of the requested one.
+- `smartDeviceManager` restored device 0 instead of the device in use, and hid errors.
+- `printElapsedTime` did not wait for the measured work.
+- The library can be included from several source files.
+
+### Changed
+- A copy of a wrapper is a view: only the original frees the data.
+- `smartFree(wrapper)` also resets the wrapper.
+- `initDefaultRand` creates at least 4096 states.
+- Removed the internal kernels `smartReduce_core` and `warpReduce`, which could not give correct results.
+
+### Known limitations
+- `__clean_globals` and the default random states are separate for each source file.
+- nvcc warns about `__host__` functions called from `__host__ __device__` functions.
+- `smartAverage` is not a true average when used in a reduction.
