@@ -73,7 +73,23 @@ float total = thrust::reduce(thrust::device, a.data(), a.data() + a.size());
 `smartDeviceCount()` is the number of GPUs. Memory made inside `{ smartOnDevice gpu(1); ... }` is on GPU 1. All arrays of one kernel must be on the same GPU.
 
 ## Errors
-Failures throw `smartError` (a `std::runtime_error`) with an explanation. `smartWait()` waits for all kernels on the current GPU and throws if one failed. Copying to the CPU also waits.
+Failures throw `smartError` (a `std::exception`) with an explanation. `smartWait()` waits for all kernels on the current GPU and throws if one failed. Copying to the CPU also waits.
+
+## Checking results
+* `smartSave(a, "a.png");` saves 1D or 2D data as a picture, one pixel for each element. Optional: `low, high, smartGray`.
+* `smartStats s = smartMeasure(a);` gives `s.low`, `s.high`, `s.mean`, `s.count`, and `s.bad`, the number of NaN and infinite values.
+
+## Pipelines
+For several steps on data of the same type and size. Each kernel has the input first, the output second, then its extra arguments:
+```C++
+smartPipeline<float> p;
+p.add("scale", scale, 2.0f);
+p.add("other", [](const smartMemory<float> &in, smartMemory<float> &out) { /* any launches or Thrust calls */ });
+auto result = p.run(in);       // borrowed, valid until the next run. do not free it
+p.layer("scale").get(0, 0);    // output of any stage. layer(0) is the input
+p.save("snapshots");           // all layers as pictures, and layers.txt with their values and times
+```
+Memory passed as an extra argument is borrowed, and must live as long as the pipeline. Also: `p.enable("scale", false)`, `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
 
 ## Live view (optional, needs GLFW)
 ```C++
@@ -81,4 +97,4 @@ Failures throw `smartError` (a `std::runtime_error`) with an explanation. `smart
 smartWindow window(800, 600, "title");
 while (window.isOpen()) { /* launch kernels */ window.show(a, 0, 1); }
 ```
-`show(a, low, high)` draws 1D or 2D data as colors. Without `low` and `high` it uses the smallest and largest values. To check a result without a visible window: `smartWindow window(800, 600, "title", false); window.show(a); window.save("picture.ppm");`. Link to `smartCudaWindow` with CMake, or add `-lglfw -lGL`.
+`show(a, low, high)` draws 1D or 2D data as colors. Without `low` and `high` it uses the smallest and largest values. `window.show(p)` shows a pipeline, `window.compare(before, after)` two arrays with a divider, and `window.overlay(data, effect)` an effect on top of the data. Link to `smartCudaWindow` with CMake, or add `-lglfw -lGL`.

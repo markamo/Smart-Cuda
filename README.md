@@ -706,10 +706,36 @@ while (window.isOpen())              // until it is closed, or Escape is pressed
 The window lends its graphics memory to CUDA, so data on the GPU that draws the screen never passes through the CPU. Data on the CPU or on another GPU is copied first, and it also works where CUDA cannot share with the display, such as a virtual screen.
 
 * `show(data)` without a range uses the smallest and largest values. `show(data.slice(z, 1))` shows one plane of a 3D array.
-* `mouse(i, j)` tells which element is being clicked, and `save("picture.ppm")` saves the picture.
+* `mouse(i, j)` tells which element is being clicked, and `save` saves the picture.
 * Needs GLFW and OpenGL. It is built if GLFW is installed (`sudo apt install libglfw3-dev`). Otherwise `cmake -B build -DSMARTCUDA_WINDOW=ON` downloads it.
 
+Use `save("picture.png")` for PNG. `compare(before, after)` shows two arrays with a divider you can drag, `overlay(data, effect)` shows an effect in color on top of the data, `label("text")` writes on the window, and `pressed(GLFW_KEY_SPACE)` reads the keyboard.
+
 Run the [heat simulation](examples/heat.cu) with `./build/heatExample`, and hold the left mouse button to add heat.
+
+### Pipelines
+![The input and the edges, with a divider, and the outlines on top of the input](docs/pipeline.png)
+
+A pipeline runs your own functions one after the other. You write the kernels, and it owns the memory in between:
+```C++
+__global__ void blur(smartView<const float> in, smartView<float> out, int radius);
+__global__ void edges(smartView<const float> in, smartView<float> out);
+
+smartPipeline<float> p;
+p.add("blur", blur, 3);              // a kernel, and its extra arguments
+p.add("edges", edges);
+
+auto result = p.run(picture);        // borrowed, valid until the next run
+window.show(p);                      // look inside every stage, live
+p.save("snapshots");                 // every layer as a picture, and layers.txt with their values and times
+```
+* `p.layer("blur")` is the output of a stage, `p.milliseconds(1)` how long it took on the GPU, and `p.enable("blur", false)` switches it off.
+* A stage can also be a function with several kernels, or a call to Thrust: `p.add("name", [](const smartMemory<float> &in, smartMemory<float> &out) { ... });`
+* All layers have the same type and size as the input. Each stage keeps its own memory, so that every layer can be shown.
+* In `window.show(p)`: the arrow keys choose the layer, the mouse moves the divider, space switches to the overlay, D switches the stage off, and S saves a snapshot.
+* Without a window: `smartSave(a, "a.png")` saves any 1D or 2D array, and `smartMeasure(a)` gives its smallest, largest and average value.
+
+Run the [example](examples/pipeline.cu) with `./build/pipelineExample`.
 
 ### Features under consideration for future releases
 - [-] Live visualization of GPU data (heatmaps done; line plots and 3D points to do)

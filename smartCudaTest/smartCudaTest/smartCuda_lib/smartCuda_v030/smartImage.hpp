@@ -1,0 +1,238 @@
+/*
+ *  SMART CUDA 0.3.0: looking at data without a window
+ *
+ *      smartSave(a, "a.png");          // 1D or 2D data as a picture
+ *      smartStats s = smartMeasure(a); // s.low, s.high, s.mean, s.bad
+ */
+
+#pragma once
+
+#include "smartLaunch.hpp"
+#include <cmath>
+
+// how values become colors: smartHeat is black - purple - orange - yellow, smartGray is black - white
+enum smartColors { smartHeat, smartGray };
+
+// NaN and infinity are counted in bad, and left out of the rest
+struct smartStats
+{
+	double low, high, sum, mean;
+	smartSize count, bad;
+
+	__host__ __device__ void clear() { low = INFINITY; high = -INFINITY; sum = 0; mean = 0; count = 0; bad = 0; }
+	__host__ __device__ void add(double v)
+	{
+		if (!(v - v == 0)) { bad++; return; }
+		if (v < low) low = v;
+		if (v > high) high = v;
+		sum += v;
+		count++;
+	}
+	__host__ __device__ void join(const smartStats &other)
+	{
+		if (other.low < low) low = other.low;
+		if (other.high > high) high = other.high;
+		sum += other.sum; count += other.count; bad += other.bad;
+	}
+};
+
+namespace smartDetail
+{
+	template <typename T>
+	__global__ void statsKernel(smartView<const T> data, smartView<smartStats> results)
+	{
+		__shared__ smartStats parts[256];
+		smartStats mine;
+		mine.clear();
+		for (smartSize i = smartX(); i < data.size(); i += (smartSize)gridDim.x * blockDim.x) mine.add((double)data[i]);
+		parts[threadIdx.x] = mine;
+		for (unsigned int half = blockDim.x / 2; half > 0; half /= 2)
+		{
+			__syncthreads();
+			if (threadIdx.x < half) parts[threadIdx.x].join(parts[threadIdx.x + half]);
+		}
+		if (threadIdx.x == 0) results[blockIdx.x] = parts[0];
+	}
+
+	// "inferno", as a polynomial fit
+	__host__ __device__ inline uchar4 heatColor(float t)
+	{
+		const float c[7][3] = {
+			{0.0002189f, 0.0016510f, -0.0194809f}, {0.1065134f, 0.5639564f, 3.9327124f}, {11.6024931f, -3.9728540f, -15.9423941f},
+			{-41.7039961f, 17.4363989f, 44.3541452f}, {77.1629357f, -33.4023589f, -81.8073093f}, {-71.3194282f, 32.6260643f, 73.2095199f},
+			{25.1311262f, -12.2426690f, -23.0703250f}};
+		unsigned char rgb[3];
+		for (int i = 0; i < 3; i++)
+		{
+			float v = 0;
+			for (int p = 6; p >= 0; p--) v = v * t + c[p][i];
+			v = v < 0 ? 0 : v > 1 ? 1 : v;
+			rgb[i] = (unsigned char)(v * 255 + 0.5f);
+		}
+		return make_uchar4(rgb[0], rgb[1], rgb[2], 255);
+	}
+
+	struct Range { float low, high; };
+
+	// 0 at the low end, 1 at the high end, -1 for NaN
+	__host__ __device__ inline float scaled(float v, Range r)
+	{
+		if (v != v) return -1;
+		float t = r.high > r.low ? (v - r.low) / (r.high - r.low) : 0.0f;
+		return t < 0 ? 0.0f : t > 1 ? 1.0f : t;
+	}
+	__host__ __device__ inline uchar4 colorOf(float t, smartColors colors)
+	{
+		if (t < 0) return colors == smartGray ? make_uchar4(200, 0, 60, 255) : make_uchar4(128, 128, 128, 255); // NaN
+		if (colors == smartHeat) return heatColor(t);
+		unsigned char g = (unsigned char)(t * 255 + 0.5f);
+		return make_uchar4(g, g, g, 255);
+	}
+
+	template <typename T>
+	__global__ void colorKernel(smartView<const T> data, smartView<uchar4> pixels, Range range, smartColors colors)
+	{
+		smartSize i = smartX();
+		if (i < data.size()) pixels[i] = colorOf(scaled((float)data[i], range), colors);
+	}
+
+	// writes a PNG file, without compression
+	class Png
+	{
+		FILE *file;
+		unsigned int table[256], crc = 0, a = 1, b = 0;
+
+		void raw(const unsigned char *data, size_t size)
+		{
+			if (fwrite(data, 1, size, file) != size) failed = true;
+			for (size_t i = 0; i < size; i++) crc = table[(crc ^ data[i]) & 255] ^ (crc >> 8);
+		}
+		void number(unsigned int v) { unsigned char d[4] = {(unsigned char)(v >> 24), (unsigned char)(v >> 16), (unsigned char)(v >> 8), (unsigned char)v}; raw(d, 4); }
+		void begin(const char *type, size_t size) { number((unsigned int)size); crc = 0xFFFFFFFFu; raw((const unsigned char *)type, 4); }
+		void end() { number(crc ^ 0xFFFFFFFFu); }
+	public:
+		bool failed = false;
+		explicit Png(FILE *_file) : file(_file)
+		{
+			for (unsigned int i = 0; i < 256; i++)
+			{
+				unsigned int c = i;
+				for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+				table[i] = c;
+			}
+		}
+		void write(const uchar4 *pixels, smartSize w, smartSize h)
+		{
+			const unsigned char signature[8] = {137, 80, 78, 71, 13, 10, 26, 10}, format[5] = {8, 2, 0, 0, 0}, zlib[2] = {0x78, 1};
+			raw(signature, 8);
+			begin("IHDR", 13); number((unsigned int)w); number((unsigned int)h); raw(format, 5); end();
+			std::vector<unsigned char> row((size_t)(w * 3 + 1));
+			for (smartSize y = 0; y < h; y++) // one chunk for each row, in blocks of at most 65535 bytes
+			{
+				for (smartSize x = 0; x < w; x++)
+				{
+					uchar4 p = pixels[y * w + x];
+					row[x * 3 + 1] = p.x; row[x * 3 + 2] = p.y; row[x * 3 + 3] = p.z;
+				}
+				for (unsigned char v : row) { a = (a + v) % 65521; b = (b + a) % 65521; }
+				size_t blocks = (row.size() + 65534) / 65535;
+				begin("IDAT", row.size() + blocks * 5 + (y == 0 ? 2 : 0) + (y == h - 1 ? 4 : 0));
+				if (y == 0) raw(zlib, 2);
+				for (size_t at = 0; at < row.size(); at += 65535)
+				{
+					size_t size = row.size() - at < 65535 ? row.size() - at : 65535;
+					bool last = y == h - 1 && at + size == row.size();
+					unsigned char head[5] = {(unsigned char)last, (unsigned char)size, (unsigned char)(size >> 8), (unsigned char)~size, (unsigned char)(~size >> 8)};
+					raw(head, 5);
+					raw(&row[at], size);
+				}
+				if (y == h - 1) number(b << 16 | a);
+				end();
+			}
+			begin("IEND", 0); end();
+		}
+	};
+
+	// saves as .ppm if the name ends with that, and as .png otherwise
+	inline void savePixels(const char *path, const uchar4 *pixels, smartSize w, smartSize h)
+	{
+		FILE *file = fopen(path, "wb");
+		if (file == NULL) smartFail("cannot write %s", path);
+		size_t length = strlen(path);
+		bool failed = false;
+		if (length > 4 && strcmp(path + length - 4, ".ppm") == 0)
+		{
+			fprintf(file, "P6\n%lld %lld\n255\n", w, h);
+			for (smartSize i = 0; i < w * h; i++) { fputc(pixels[i].x, file); fputc(pixels[i].y, file); fputc(pixels[i].z, file); }
+			failed = ferror(file) != 0;
+		}
+		else
+		{
+			Png png(file);
+			png.write(pixels, w, h);
+			failed = png.failed;
+		}
+		if (fclose(file) != 0 || failed) smartFail("cannot write %s", path);
+	}
+
+	template <typename T, int location>
+	void checkPicture(const smartMemory<T, location> &data)
+	{
+		static_assert(std::is_arithmetic<typename std::remove_const<T>::type>::value, "Smart CUDA: only numbers can be shown");
+		if (data.size() == 0) smartFail("there is no data to show");
+		if (data.sizeZ() > 1 || data.sizeW() > 1) smartFail("only 1D and 2D data can be shown. use slice() to show one plane");
+	}
+}
+
+// the smallest, largest and average value
+template <typename T, int location>
+smartStats smartMeasure(const smartMemory<T, location> &data)
+{
+	typedef typename std::remove_const<T>::type Value;
+	smartStats all;
+	all.clear();
+	if constexpr (location != smartDevice)
+		for (smartSize i = 0; i < data.size(); i++) all.add((double)data(i));
+	else if (data.size() > 0)
+	{
+		smartOnDevice on(data.device());
+		smartSize blocks = data.size() / 4096 + 1;
+		if (blocks > 256) blocks = 256;
+		auto results = smartOwn<smartStats>(blocks);
+		smartLaunch(smartDetail::statsKernel<Value>, blocks * 256, data, results);
+		for (const smartStats &part : results.toVector()) all.join(part);
+	}
+	all.mean = all.count > 0 ? all.sum / all.count : NAN;
+	return all;
+}
+
+namespace smartDetail
+{
+	// without a range, the smallest and largest values are used
+	template <typename T, int location>
+	Range rangeOf(const smartMemory<T, location> &data, float low, float high)
+	{
+		if (low == low && high == high) return Range{low, high};
+		smartStats s = smartMeasure(data);
+		return Range{low == low ? low : (float)s.low, high == high ? high : (float)s.high};
+	}
+}
+
+// saves 1D or 2D data as a .png or .ppm picture, one pixel for each element, with row 0 at the top
+template <typename T, int location>
+void smartSave(const smartMemory<T, location> &data, const char *path, float low = NAN, float high = NAN, smartColors colors = smartHeat)
+{
+	smartDetail::checkPicture(data);
+	smartDetail::Range range = smartDetail::rangeOf(data, low, high);
+	std::vector<uchar4> pixels((size_t)data.size());
+	if constexpr (location == smartDevice)
+	{
+		smartOnDevice on(data.device());
+		auto colored = smartOwn<uchar4>(data.size());
+		smartLaunch(smartDetail::colorKernel<typename std::remove_const<T>::type>, data.size(), data, colored, range, colors);
+		smartBorrow(pixels) = colored;
+	}
+	else
+		for (smartSize i = 0; i < data.size(); i++) pixels[i] = smartDetail::colorOf(smartDetail::scaled((float)data(i), range), colors);
+	smartDetail::savePixels(path, pixels.data(), data.sizeX(), data.sizeY());
+}

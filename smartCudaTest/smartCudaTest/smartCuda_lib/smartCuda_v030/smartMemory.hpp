@@ -12,15 +12,14 @@
 #pragma once
 
 #include <cuda_runtime.h>
+#include <atomic>
 #include <cassert>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <initializer_list>
-#include <map>
-#include <mutex>
-#include <stdexcept>
-#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -41,20 +40,39 @@ struct smartShape
 	smartShape(smartSize _x, smartSize _y = 1, smartSize _z = 1) : x(_x), y(_y), z(_z) {}
 };
 
-class smartError : public std::runtime_error
+class smartError : public std::exception
 {
+	char message[512];
 public:
-	explicit smartError(const std::string &message) : std::runtime_error("Smart CUDA: " + message) {}
+	explicit smartError(const char *text) { snprintf(message, sizeof(message), "Smart CUDA: %s", text); }
+	const char *what() const noexcept override { return message; }
 };
+
+// throws a smartError, with the message written like printf
+[[noreturn]] inline void smartFail(const char *format, ...)
+{
+	char text[480];
+	va_list values;
+	va_start(values, format);
+	vsnprintf(text, sizeof(text), format, values);
+	va_end(values);
+	throw smartError(text);
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // devices
 
-inline void smartCheck(cudaError_t status, const std::string &doing)
+// throws if a CUDA call failed. the description is written like printf
+inline void smartCheck(cudaError_t status, const char *format, ...)
 {
 	if (status == cudaSuccess) return;
 	cudaGetLastError(); // reported here, so it must not show up again in a later, unrelated call
-	throw smartError(doing + " failed: " + cudaGetErrorString(status));
+	char doing[300];
+	va_list values;
+	va_start(values, format);
+	vsnprintf(doing, sizeof(doing), format, values);
+	va_end(values);
+	smartFail("%s failed: %s", doing, cudaGetErrorString(status));
 }
 
 inline int smartDeviceCount()
@@ -85,7 +103,7 @@ class smartOnDevice
 public:
 	explicit smartOnDevice(int device) : previous(smartCurrentDevice())
 	{
-		smartCheck(cudaSetDevice(device), "selecting device " + std::to_string(device) + " of " + std::to_string(smartDeviceCount()));
+		smartCheck(cudaSetDevice(device), "selecting device %d of %d", device, smartDeviceCount());
 	}
 	~smartOnDevice() { cudaSetDevice(previous); }
 	smartOnDevice(const smartOnDevice &) = delete;
@@ -156,7 +174,7 @@ namespace smartDetail
 		else ptr = calloc(bytes, 1);
 
 		if (status == cudaSuccess && ptr == NULL) status = cudaErrorMemoryAllocation;
-		smartCheck(status, "allocating " + std::to_string(bytes) + " bytes of " + name(location) + " memory");
+		smartCheck(status, "allocating %zu bytes of %s memory", bytes, name(location));
 
 		if (location == smartPinnedHost) memset(ptr, 0, bytes);
 		if (location == smartDevice && (status = cudaMemset(ptr, 0, bytes)) != cudaSuccess)
@@ -167,54 +185,59 @@ namespace smartDetail
 		return ptr;
 	}
 
-	struct Kept { size_t bytes; int location; const char *file; int line; };
-
-	// memory from smartKeep that has not been cleaned yet. reports what is left when the program ends
+	// memory from smartKeep that has not been cleaned yet. reports what is left when the program ends.
+	// a plain list, because <map> and <mutex> would add a second to every compilation
 	class KeptList
 	{
-		std::map<const void *, Kept> list;
-		std::mutex lock;
+		struct Kept { void *ptr; size_t bytes; int location; const char *file; int line; Kept *next; };
+		Kept *first = NULL;
+		std::atomic_flag busy = ATOMIC_FLAG_INIT;
+		struct Lock
+		{
+			std::atomic_flag &flag;
+			explicit Lock(std::atomic_flag &f) : flag(f) { while (flag.test_and_set(std::memory_order_acquire)) {} }
+			~Lock() { flag.clear(std::memory_order_release); }
+		};
+		// takes one out of the list. NULL means any
+		Kept *remove(const void *ptr)
+		{
+			Lock lock(busy);
+			for (Kept **p = &first; *p != NULL; p = &(*p)->next)
+				if (ptr == NULL || (*p)->ptr == ptr) { Kept *found = *p; *p = found->next; return found; }
+			return NULL;
+		}
+		static void free(Kept *kept)
+		{
+			cudaError_t status = release(kept->ptr, kept->location);
+			delete kept;
+			smartCheck(status, "cleaning kept memory");
+		}
 	public:
-		void add(const void *ptr, const Kept &info)
+		void add(void *ptr, size_t bytes, int location, const char *file, int line)
 		{
-			std::lock_guard<std::mutex> guard(lock);
-			list[ptr] = info;
+			Kept *kept = new Kept{ptr, bytes, location, file, line, NULL};
+			Lock lock(busy);
+			kept->next = first;
+			first = kept;
 		}
-		void clean(void *ptr)
+		void clean(const void *ptr)
 		{
-			Kept info;
-			{
-				std::lock_guard<std::mutex> guard(lock);
-				auto it = list.find(ptr);
-				if (it == list.end()) throw smartError("this memory was already cleaned, or was not made by smartKeep");
-				info = it->second;
-				list.erase(it);
-			}
-			smartCheck(release(ptr, info.location), "cleaning kept memory");
+			Kept *kept = ptr == NULL ? NULL : remove(ptr);
+			if (kept == NULL) smartFail("this memory was already cleaned, or was not made by smartKeep");
+			free(kept);
 		}
-		void cleanAll()
-		{
-			for (;;)
-			{
-				void *ptr;
-				{
-					std::lock_guard<std::mutex> guard(lock);
-					if (list.empty()) return;
-					ptr = const_cast<void *>(list.begin()->first);
-				}
-				clean(ptr);
-			}
-		}
+		void cleanAll() { while (Kept *kept = remove(NULL)) free(kept); }
 		size_t count()
 		{
-			std::lock_guard<std::mutex> guard(lock);
-			return list.size();
+			Lock lock(busy);
+			size_t n = 0;
+			for (Kept *p = first; p != NULL; p = p->next) n++;
+			return n;
 		}
 		~KeptList()
 		{
-			for (auto &item : list)
-				fprintf(stderr, "Smart CUDA: %zu bytes of %s memory kept at %s:%d were never cleaned\n",
-					item.second.bytes, name(item.second.location), item.second.file, item.second.line);
+			for (Kept *p = first; p != NULL; p = p->next)
+				fprintf(stderr, "Smart CUDA: %zu bytes of %s memory kept at %s:%d were never cleaned\n", p->bytes, name(p->location), p->file, p->line);
 		}
 	};
 	inline KeptList &keptList() { static KeptList list; return list; }
@@ -257,7 +280,7 @@ class smartMemory
 			take(fresh);
 		}
 		if (count != size())
-			throw smartError("cannot copy " + std::to_string(count) + " elements into " + std::to_string(size()) + ". use slice() to copy a part");
+			smartFail("cannot copy %lld elements into %lld. use slice() to copy a part", count, size());
 		if (count == 0 || source == ptr) return;
 		if (source < ptr + count && ptr < source + count) throw smartError("cannot copy between overlapping parts of the same memory");
 		smartCheck(cudaMemcpy(ptr, source, count * sizeof(T), cudaMemcpyDefault), "copying data");
@@ -275,7 +298,7 @@ public:
 		if (location == smartDevice) gpu = smartCurrentDevice();
 		if (size() == 0) return;
 		ptr = (T *)smartDetail::allocate(size() * sizeof(T), location);
-		if (owner == smartDetail::kept) smartDetail::keptList().add(ptr, {size() * sizeof(T), location, file, line});
+		if (owner == smartDetail::kept) smartDetail::keptList().add(const_cast<Value *>(ptr), size() * sizeof(T), location, file, line);
 	}
 	smartMemory(T *_ptr, smartSize x, smartSize y, smartSize z, smartSize w, int device)
 		: ptr(_ptr), n{x, y, z, w}, owner(smartDetail::borrowed), gpu(device) {}
@@ -362,7 +385,7 @@ public:
 	{
 		int d = n[3] > 1 ? 3 : n[2] > 1 ? 2 : n[1] > 1 ? 1 : 0;
 		if (start < 0 || count < 0 || start > n[d] || count > n[d] - start)
-			throw smartError("slice of " + std::to_string(count) + " from " + std::to_string(start) + " is outside the size " + std::to_string(n[d]));
+			smartFail("slice of %lld from %lld is outside the size %lld", count, start, n[d]);
 		smartSize m[4] = {n[0], n[1], n[2], n[3]}, step = 1;
 		for (int i = 0; i < d; i++) step *= n[i];
 		m[d] = count;
@@ -413,7 +436,7 @@ private:
 		bool inside = (j == 0 && k == 0 && w == 0) ? (i >= 0 && i < size())
 			: (i >= 0 && i < n[0] && j >= 0 && j < n[1] && k >= 0 && k < n[2] && w >= 0 && w < n[3]);
 		if (!inside)
-			throw smartError("index (" + std::to_string(i) + ", " + std::to_string(j) + ", " + std::to_string(k) + ", " + std::to_string(w) + ") is outside the array");
+			smartFail("index (%lld, %lld, %lld, %lld) is outside the array", i, j, k, w);
 		return i + n[0] * (j + n[1] * (k + n[2] * w));
 	}
 };
