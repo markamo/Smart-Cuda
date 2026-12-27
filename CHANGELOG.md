@@ -5,7 +5,7 @@
 Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Windows.
 
 ### Added
-- From the author's local v0.2.0: `getLaunchConfig`, `autoSelectDevice`, `printDeviceInfo`, `printDeviceInfoFull`, the MRG32k3a random generator, `smartBlockReduceSUM` and `smartBlockReduceMUL`.
+- From the author's local v0.2.0: `getLaunchConfig`, `autoSelectDevice`, `printDeviceInfo`, `printDeviceInfoFull`, the MRG32k3a random generator (with 1D to 4D launchers), `smartBlockReduceSUM` and `smartBlockReduceMUL`.
 - `smartArray(size..., cudaStatus)`, which v0.1.0 had. In v0.2.0 the status was taken as a second dimension and the array had 0 bytes.
 - `slice`, `sliceY`, `sliceZ` and `sliceW`: views of part of an array. `copySlice`: copies any box of a 1D to 4D array.
 - CMake build, tests, MIT license.
@@ -18,6 +18,9 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 - `wrapSTL` kept a pointer into a temporary copy of the container.
 - `wrap(wrapper)` could free data owned by the other wrapper. `wrapView` did not compile.
 - `smartRandu` returned the same numbers on every call. `defaultStates` was not usable in kernels.
+- `smartRandr` with integers: negative ranges returned 0 twice as often and never the minimum, wide ranges overflowed, and large ranges had few distinct values.
+- `smartRandu` and `smartRandr` with `double` only had `float` precision.
+- Using the random functions before `initDefaultRand` crashed the GPU context. They now print a message and return an error.
 - `smartAND` computed OR.
 - `smartReduce_kl` was wrong for block sizes that are not a power of two, and read out of bounds for small arrays with `smartOR` and `smartAND`.
 - `smartReduce_kl` did not compile when used with two element types in one file.
@@ -39,6 +42,8 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 - Removed the internal kernels `smartReduce_core` and `warpReduce`, which could not give correct results.
 
 ### Known limitations
+- `smartRandu` with an integer type gives 0, because its values are between 0 and 1. Use `smartRandr`.
+- The default random states belong to the device that was current in `initDefaultRand`.
 - Each dimension of the `allocSmartDeviceArray` functions is still an `int`, but their total size can be larger. For longer 1D arrays use `smartArray` and `smartFillAsync`.
 - `__clean_globals` and the default random states are separate for each source file.
 - nvcc warns about `__host__` functions called from `__host__ __device__` functions.

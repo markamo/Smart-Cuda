@@ -344,14 +344,52 @@ template <typename State> static void checkRandom(State* states)
 	smartFree(d, smartDevice);
 }
 
+template <typename State> static void checkRandomRanges(State* states)
+{
+	const int n = 1 << 18;
+	int* d = smartArray<int,smartDevice>(n);
+	CHECK(smartRandr(d, -3, 3, n, states) == cudaSuccess);
+	std::vector<int> x = fromDevice(d, n);
+	int count[6] = {0}; bool inRange = true;
+	for (int i = 0; i < n; i++) { if (x[i] >= -3 && x[i] < 3) count[x[i] + 3]++; else inRange = false; }
+	CHECK(inRange);
+	for (int v = 0; v < 6; v++) CHECK(count[v] > n / 6 * 0.95 && count[v] < n / 6 * 1.05); // each equally likely
+
+	CHECK(smartRandr(d, -2000000000, 2000000000, 512, 512, states) == cudaSuccess); // wider than an int
+	x = fromDevice(d, n);
+	double mean = 0; int odd = 0; inRange = true;
+	for (int i = 0; i < n; i++) { mean += (double)x[i] / n; odd += x[i] & 1; inRange = inRange && x[i] >= -2000000000 && x[i] < 2000000000; }
+	CHECK(inRange && mean > -2e7 && mean < 2e7);
+	CHECK(odd > n * 0.49 && odd < n * 0.51);
+	CHECK(smartRandr(d, 5, 5, n, states) == cudaSuccess && fromDevice(d, n)[0] == 5);
+	smartFree(d, smartDevice);
+}
+
 static void testRandom()
 {
+	float* unused = smartArray<float,smartDevice>(16);
+	printf("2 random state messages expected:\n");
+	CHECK(smartRandu(unused, 16) != cudaSuccess); // not initialized yet: must not reach the GPU
+	CHECK(smartRandr(unused, 0.0f, 1.0f, 4, 4, defaultMRG32kstate) != cudaSuccess);
+	CHECK(cudaDeviceSynchronize() == cudaSuccess);
+	smartFree(unused, smartDevice);
+
 	CHECK(initDefaultRand(100, 1234) == cudaSuccess); // fewer states than threads
 	CHECK(initDefaultRand_MRG32k(4096, 1234) == cudaSuccess);
 	curandState* xorwow = defaultStates;
 	curandStateMRG32k3a* mrg = defaultMRG32kstate;
 	checkRandom(xorwow);
 	checkRandom(mrg);
+	checkRandomRanges(xorwow);
+	checkRandomRanges(mrg);
+
+	double* dd = smartArray<double,smartDevice>(1000);
+	CHECK(smartRandu(dd, 10, 10, 10) == cudaSuccess);
+	std::vector<double> x = fromDevice(dd, 1000);
+	int onlyFloat = 0;
+	for (int i = 0; i < 1000; i++) onlyFloat += (double)(float)x[i] == x[i];
+	CHECK(onlyFloat < 10);
+	smartFree(dd, smartDevice);
 
 	float* d = smartArray<float,smartDevice>(64);
 	useDefaultStates<<<1, 64>>>(d);
