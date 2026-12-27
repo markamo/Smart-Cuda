@@ -109,8 +109,8 @@ namespace smartDetail
 		if (blocks > limit) smartFail("cannot start a kernel this large in one direction: %lld", size);
 		return (unsigned int)blocks;
 	}
-	template <typename... P, typename... A>
-	void startKernel(void (*kernel)(P...), smartShape shape, const A &...arguments)
+	template <typename Call, typename... P, typename... A>
+	void startKernel(void (*kernel)(P...), const Call &, smartShape shape, const A &...arguments)
 	{
 		dim3 threads = shape.z > 1 ? dim3(8, 8, 4) : shape.y > 1 ? dim3(16, 16) : dim3(256);
 		dim3 blocks(blocksFor(shape.x, threads.x, 2147483647), blocksFor(shape.y, threads.y, 65535), blocksFor(shape.z, threads.z, 65535));

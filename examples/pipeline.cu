@@ -5,7 +5,7 @@
 #include "smartCuda_lib/smartCuda_window.h"
 
 // a made-up camera: soft bright cells drifting around, with a lot of noise
-__global__ void camera(smartView<float> picture, int frame)
+smartCompute camera(smartView<float> picture, int frame)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= picture.sizeX() || j >= picture.sizeY()) return;
@@ -24,7 +24,7 @@ __global__ void camera(smartView<float> picture, int frame)
 }
 
 // the average of the pixels around each pixel
-__global__ void blur(smartView<const float> in, smartView<float> out, int radius)
+smartCompute blur(smartView<const float> in, smartView<float> out, int radius)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= in.sizeX() || j >= in.sizeY()) return;
@@ -37,7 +37,7 @@ __global__ void blur(smartView<const float> in, smartView<float> out, int radius
 }
 
 // how quickly the picture changes at each pixel
-__global__ void edges(smartView<const float> in, smartView<float> out)
+smartCompute edges(smartView<const float> in, smartView<float> out)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= in.sizeX() || j >= in.sizeY()) return;
@@ -47,7 +47,7 @@ __global__ void edges(smartView<const float> in, smartView<float> out)
 	out(i, j) = sqrtf(dx * dx + dy * dy);
 }
 
-__global__ void threshold(smartView<const float> in, smartView<float> out, float level)
+smartCompute threshold(smartView<const float> in, smartView<float> out, float level)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < in.sizeX() && j < in.sizeY()) out(i, j) = in(i, j) > level ? 1 : 0;

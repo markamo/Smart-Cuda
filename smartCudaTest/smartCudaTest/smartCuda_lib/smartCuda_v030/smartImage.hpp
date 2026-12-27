@@ -40,6 +40,7 @@ struct smartStats
 
 namespace smartDetail
 {
+#ifdef SMART_CUDA
 	template <typename T>
 	__global__ void statsKernel(smartView<const T> data, smartView<smartStats> results)
 	{
@@ -54,6 +55,36 @@ namespace smartDetail
 			if (threadIdx.x < half) parts[threadIdx.x].join(parts[threadIdx.x + half]);
 		}
 		if (threadIdx.x == 0) results[blockIdx.x] = parts[0];
+	}
+	template <typename T>
+	smartStats measureDevice(const smartMemory<T> &data)
+	{
+		typedef typename std::remove_const<T>::type Value;
+		smartStats all;
+		all.clear();
+		if (data.size() == 0) return all;
+		smartOnDevice on(data.device());
+		smartSize blocks = data.size() / 4096 + 1;
+		if (blocks > 256) blocks = 256;
+		auto results = smartOwn<smartStats>(blocks);
+		smartLaunch(statsKernel<Value>, blocks * 256, data, results);
+		for (const smartStats &part : results.toVector()) all.join(part);
+		return all;
+	}
+#endif
+	template <typename T>
+	smartStats measureHost(const T *data, smartSize size)
+	{
+		smartStats results[hostParts], all;
+		inParts(size, [&](int part, smartSize from, smartSize to) {
+			smartStats mine;
+			mine.clear();
+			for (smartSize i = from; i < to; i++) mine.add((double)data[i]);
+			results[part] = mine;
+		});
+		all.clear();
+		for (int part = 0; part < partsFor(size); part++) all.join(results[part]);
+		return all;
 	}
 
 	// "inferno", as a polynomial fit
@@ -190,20 +221,12 @@ namespace smartDetail
 template <typename T, int location>
 smartStats smartMeasure(const smartMemory<T, location> &data)
 {
-	typedef typename std::remove_const<T>::type Value;
 	smartStats all;
-	all.clear();
-	if constexpr (location != smartDevice)
-		for (smartSize i = 0; i < data.size(); i++) all.add((double)data(i));
-	else if (data.size() > 0)
-	{
-		smartOnDevice on(data.device());
-		smartSize blocks = data.size() / 4096 + 1;
-		if (blocks > 256) blocks = 256;
-		auto results = smartOwn<smartStats>(blocks);
-		smartLaunch(smartDetail::statsKernel<Value>, blocks * 256, data, results);
-		for (const smartStats &part : results.toVector()) all.join(part);
-	}
+#ifdef SMART_CUDA
+	if constexpr (location == smartDevice) all = smartDetail::measureDevice(data);
+	else
+#endif
+		all = smartDetail::measureHost(data.data(), data.size());
 	all.mean = all.count > 0 ? all.sum / all.count : NAN;
 	return all;
 }

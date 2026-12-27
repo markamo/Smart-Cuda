@@ -23,7 +23,11 @@
 #include <GL/gl.h>
 #include <GLFW/glfw3.h>
 #include <cstddef>
+#ifdef __CUDACC__
 #include "smartTarget_cuda_gl.hpp"
+#else
+#include "smartTarget_cpu_gl.hpp"
+#endif
 
 SMART_BEGIN
 
