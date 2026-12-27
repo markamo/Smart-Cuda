@@ -167,6 +167,61 @@ static void testPeek()
 	smartFree(out, smartDevice);
 }
 
+__global__ void moveInKernel(smartArrayWrapper<int,smartDevice> w, int* out)
+{
+	w.seek4(3, 1);
+	out[0] = w.adv(1);
+	out[1] = (int)w.ix;
+	out[2] = (int)w.iy;
+	out[3] = w.prevY();
+}
+
+static void testMoves()
+{
+	// 4 x 5 x 5 array holding 0..99, with a guard value on each side
+	std::vector<int> raw(102, -1);
+	for (int i = 0; i < 100; i++) raw[i + 1] = i;
+	smartArrayWrapper<int,smartHost> A(&raw[1], 4, 5, 5, scopeGlobal);
+#define AT(n, x, y, z) (A.pos() == n && A.ix == x && A.iy == y && A.iz == z && A.iw == 0)
+
+	CHECK(A.seek4(1, 1, 1) == 25 && AT(25, 1, 1, 1));
+	CHECK(A.nextX() == 26 && AT(26, 2, 1, 1));
+	CHECK(A.nextY(2) == 34 && AT(34, 2, 3, 1));
+	CHECK(A.nextZ() == 54 && AT(54, 2, 3, 2));
+	CHECK(A.prevZ() == 34 && A.prevY() == 30 && A.prevX() == 29 && AT(29, 1, 2, 1));
+	CHECK(A.adv4(1, 1, 1) == 54 && AT(54, 2, 3, 2));
+	CHECK(A.adv(2) == 56 && AT(56, 0, 4, 2)); // into the next row
+	CHECK(A.seek(99) == 99 && AT(99, 3, 4, 4));
+	CHECK(A-- == 98 && AT(98, 2, 4, 4) && ++A == 99);
+	CHECK(*A.seek4_ref(2, 0, 0, 0) == 2 && *A.adv4_ref(1, 1, 0, 0) == 7 && AT(7, 3, 1, 0));
+
+	A.setViewDim(10, 10);
+	CHECK(A.vseek4(2, 3, 0, 0) == 32 && A.vix == 2 && A.viy == 3);
+	CHECK(A.vadv4(1, 2) == 53 && A.vpos() == 53 && A.vix == 3 && A.viy == 5);
+	CHECK(A.vadv(-4) == 49 && A.vix == 9 && A.viy == 4);
+	CHECK(A.vseek(10) == 10 && A.vix == 0 && A.viy == 1);
+
+	printf("14 move messages expected:\n");
+	A.seek(99); A.vseek(99);
+	CHECK(A++ == 99 && ++A == 99 && A.adv() == 99 && A.nextX() == 99 && A.nextZ() == 99 && AT(99, 3, 4, 4)); // stays
+	CHECK(A.adv4_ref(1, 0, 0, 0) == NULL && A.seek(100) == 99 && A.pos() == 99);
+	CHECK(A.vadv() == 99 && A.vadv4(0, 1) == 99 && A.vpos() == 99);
+	A.seek(0); A.vseek(0);
+	CHECK(A-- == 0 && --A == 0 && A.prevY() == 0 && A.seek(-1) == 0 && AT(0, 0, 0, 0));
+	CHECK(A.vseek(-1) == 0 && A.vpos() == 0);
+#undef AT
+
+	std::vector<int> v(20);
+	for (int i = 0; i < 20; i++) v[i] = i;
+	smartArrayWrapper<int,smartDevice> D(toDevice(v), 4, 5, scopeLocal);
+	int* out = smartArray<int,smartDevice>(4);
+	moveInKernel<<<1, 1>>>(D, out);
+	CHECK(cudaDeviceSynchronize() == cudaSuccess);
+	std::vector<int> r = fromDevice(out, 4);
+	CHECK(r[0] == 8 && r[1] == 0 && r[2] == 2 && r[3] == 4);
+	smartFree(out, smartDevice);
+}
+
 __global__ void sliceInKernel(smartArrayWrapper<int,smartDevice> w)
 {
 	smartArrayWrapper<int,smartDevice> row = w.sliceY(2, 1);
@@ -521,6 +576,7 @@ int main(int argc, char** argv)
 	testOwnership();
 	testNavigation();
 	testPeek();
+	testMoves();
 	testSlice();
 	testCopySlice();
 	testReductions();
