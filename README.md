@@ -14,9 +14,20 @@ Even though I am relatively new to C/C++ and CUDA programming, I realized that a
 
 ## Header-only library
 ```C++
-#include "smartCuda_lib\smartCuda.h" ////include current version of smartCuda
+#include "smartCuda_lib/smartCuda.h" ////include current version of smartCuda
 
 ```
+
+## Building the demo and tests
+Tested on Linux with CUDA 12.0 and 13.1. Requires CMake 3.18 or later.
+```
+cmake -B build
+cmake --build build
+./build/smartCudaDemo
+ctest --test-dir build
+```
+To use the library in your own CMake project, call `add_subdirectory` on this folder and link to `smartCuda`. Otherwise add `smartCudaTest/smartCudaTest` to your include path. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
 ## Minimal Learning
 **Only two things to learn: Smart Array and Smart Array Wrapper.** The Smart Array is for data allocation and Smart Array Wrapper is for management of allocated data.
 
@@ -275,18 +286,18 @@ int* h_1 = smartArray<int,smartHost>(arraySize);
 ////wrap array on host
 smartArrayWrapper<int,smartHost> wView2D(h_1,arraySize,scopeLocal);  
 wView2D.setViewDim(100,10); //// view 1D array as a 2D 100 * 10 array
-int temp = wView2D.ViewAt(50,5); //// get data at 50,10 of the view (up to 4D view)
-int temp2 = wView2D.ViewAt_2D(45,2); //// alternative view method (only 2D view)
+int temp = wView2D.viewAt(50,5); //// get data at 50,10 of the view (up to 4D view)
+int temp2 = wView2D.viewAt_2D(45,2); //// alternative view method (only 2D view)
 
 smartArrayWrapper<int,smartHost> wView3D(h_1,arraySize,scopeLocal);
 wView3D.setViewDim(10,10,10); //// view 1D array as a 3D 10 * 10 * 10 array
-int temp3 = wView3D.ViewAt(5,5,5); //// get data at 5,5,5 of the view (up to 4D view)
-int temp4 = wView3D.ViewAt_3D(4,5,2); //// alternative view method (only 3D view)
+int temp3 = wView3D.viewAt(5,5,5); //// get data at 5,5,5 of the view (up to 4D view)
+int temp4 = wView3D.viewAt_3D(4,5,2); //// alternative view method (only 3D view)
 
 ////access the original array 
 //// the setViewDim and viewAt methods do not modify the layout of the array
-int temp5 = wWiew3D[150]; ////access the original h_1 array at index 150 using []
-int temp6 = wWiew2D(300); ////access the original h_1 array at index 300 using ()
+int temp5 = wView3D[150]; ////access the original h_1 array at index 150 using []
+int temp6 = wView2D(300); ////access the original h_1 array at index 300 using ()
 ...
 ```
 
@@ -307,9 +318,9 @@ int peek5 = wNav.peek(5); ////get the next 5th position data without moving the 
 int peek_3 = wNav.peek(-3); ////get the previous 3rd position data without moving the data access position
 ...
 ////adv examples
-int adv1= wNav.seek(); ////move to the next data and return a reference to the data
-int adv5 = wNav.seek(5); ////move to the next 5th position data and return a reference
-int adv_3 = wNav.seek(-3); ////move to the previous 3rd position data and return a reference
+int adv1= wNav.adv(); ////move to the next data and return a reference to the data
+int adv5 = wNav.adv(5); ////move to the next 5th position data and return a reference
+int adv_3 = wNav.adv(-3); ////move to the previous 3rd position data and return a reference
 
 ...
 ////seek examples
@@ -410,12 +421,12 @@ int* h_b = smartArray<int,smartHost>(arraySize);
 int* h_c = smartArray<int,smartHost>(arraySize);
 
 ....
-idx_initializeSmartArray<int>(h_a,arraySize,0,1);
-idx_initializeSmartArray<int>(h_b,arraySize,-0,1);
-initializeSmartArray<int>(h_c,arraySize,0);
-idx_initializeSmartArray<int>(hp_a,arraySize,0);
+smartSequence<int>(h_a,arraySize,0,1);
+smartSequence<int>(h_b,arraySize,0,1);
+smartFill<int>(h_c,arraySize,0);
+smartSequence<int>(hp_a,arraySize,0);
 ...
-initializeSmartArrayAsync<int>(d_c,arraySize,-100);
+smartFillAsync<int>(d_c,arraySize,-100); ////device arrays
 ```
 
 ## Smart Kernel Configuration (Beta)
@@ -495,6 +506,14 @@ void smartReduce_kl(T *answer, T *partial, const T *in, size_t N, int numBlocks,
 
 ``` 
 
+* Block reductions for sums and products of device arrays
+```C++ 
+smartBlockReduceSUM(d_data, d_result, arraySize); ////d_result is a device array with 1 element
+smartBlockReduceMUL(d_data, d_result, arraySize);
+releaseSmartReduceParams(d_data); ////frees the buffer used by smartBlockReduceSUM for this type
+releaseSmartReduceParamsM(d_data); ////same for smartBlockReduceMUL
+```
+
 * Smart Random library for random number generation in on device kernels. Use of a default random number that can be called from any part of the code. Smart Random library provides a lightweight wrapper on cuRand library.
 
 Functions:
@@ -512,6 +531,11 @@ initDefaultRand(256*256);
 ....
 ////use defaultStates in cuRand calls
 ....
+
+////MRG32k3a generator
+initDefaultRand_MRG32k();
+smartRandu(d_a, arraySize, defaultMRG32kstate);
+releaseDefaultRand_MRG32k();
 
 releaseDefaultRand(); //// called when done using defaultStates to release memory allocated;
 
@@ -560,6 +584,7 @@ __host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, con
 ***
 
 # Latest News
+* Smart CUDA v0.2.1 - fixes, Linux support, CMake build and MIT license. See [CHANGELOG.md](CHANGELOG.md)
 * [Smart CUDA v0.2.0 (Initial Release) - 18th January, 2014](https://github.com/markamo/Smart-Cuda/releases/tag/v0.2.0)
 * [Smart CUDA v0.1.2 (Initial Release) - 19th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.1.2)
 * [Smart CUDA v0.1.1 (Initial Release) -17th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.1.1)
@@ -585,6 +610,9 @@ __host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, con
 
 ### Authors and Contributors
 The original creator of Smart CUDA is Mark Amo-Boateng (@markamo). 
+
+### License
+MIT, see [LICENSE](LICENSE).
 
 ### Support or Contact
 Having trouble with Smart CUDA? Check out this [Wiki] (https://github.com/markamo/Smart-Cuda/wiki). Visit http://markamo.github.io/Smart-Cuda/ or https://github.com/markamo/Smart-Cuda for latest news and source codes. Feel free to contact smartcuda@outlook.com for additional support.
