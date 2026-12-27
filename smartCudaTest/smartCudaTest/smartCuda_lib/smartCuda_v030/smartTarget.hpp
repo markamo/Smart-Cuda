@@ -18,6 +18,11 @@
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#ifdef _WIN32
+#include <chrono>
+#else
+#include <time.h>
+#endif
 
 // memory locations, the same as in v0.2
 #ifndef smartHost
@@ -73,6 +78,29 @@ namespace smartDetail
 		return location == smartHost ? "host" : location == smartDevice ? "device" : "pinned host";
 	}
 	enum PointerKind { cpuPointer, gpuPointer, otherPointer }; // other: usable by both, or not known
+
+	// a clock, in seconds
+	inline double seconds()
+	{
+#ifdef _WIN32
+		return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#else
+		timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		return now.tv_sec + now.tv_nsec * 1e-9;
+#endif
+	}
+
+	// the first line of a file that starts with a word, or an empty text
+	inline void findLine(const char *path, const char *word, char *line, int size)
+	{
+		line[0] = 0;
+		FILE *file = fopen(path, "r");
+		if (file == NULL) return;
+		while (fgets(line, size, file) != NULL && strncmp(line, word, strlen(word)) != 0) line[0] = 0;
+		fclose(file);
+		line[strcspn(line, "\n")] = 0;
+	}
 
 	inline smartSize partStart(smartSize size, smartSize part, smartSize parts) { return size / parts * part + (part < size % parts ? part : size % parts); }
 

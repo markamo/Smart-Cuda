@@ -4,41 +4,24 @@
 #include "smartCuda_lib/smartCuda_030.h"
 #include <thrust/execution_policy.h>
 #include <thrust/transform.h>
-#include <algorithm>
-#include <chrono>
 #include <functional>
 
 #define OK(x) smartCheck(x, #x)
 static const int rounds = 41;
 static int failures = 0;
 
-static double now() { return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-
 struct Version { const char *name; std::function<void()> work; };
 
-// microseconds for each repeat: median, and the range that holds the middle 80 % of the rounds
+// the versions are called equally often, because some change their own data
 static void compare(const char *title, int repeats, std::vector<Version> versions)
 {
-	std::vector<std::vector<double>> times(versions.size());
-	for (int r = -3; r < rounds; r++) // 3 rounds to warm up
-		for (size_t k = 0; k < versions.size(); k++)
-		{
-			size_t v = (k + r + 3) % versions.size(); // another one starts each round
-			OK(cudaDeviceSynchronize());
-			double start = now();
-			for (int i = 0; i < repeats; i++) versions[v].work();
-			OK(cudaDeviceSynchronize());
-			if (r >= 0) times[v].push_back((now() - start) / repeats);
-		}
+	smartBenchmark bench(title, rounds, repeats);
+	for (Version &v : versions) bench.add(v.name, v.work);
+	bench.run();
 	printf("%s\n", title);
-	double first = 0;
-	for (size_t v = 0; v < versions.size(); v++)
-	{
-		std::sort(times[v].begin(), times[v].end());
-		double median = times[v][rounds / 2];
-		if (v == 0) first = median;
-		printf("  %-28s %10.2f us  (%.2f - %.2f)  %+6.1f %%\n", versions[v].name, median, times[v][rounds / 10], times[v][rounds - 1 - rounds / 10], 100 * (median / first - 1));
-	}
+	for (int i = 0; i < bench.size(); i++)
+		printf("  %-28s %10.2f us  (%.2f - %.2f)  %+6.1f %%\n", versions[i].name, bench.milliseconds(i) * 1000, bench.low(i) * 1000, bench.high(i) * 1000,
+			100 * (bench.milliseconds(i) / bench.milliseconds(0) - 1));
 }
 
 __global__ void nothing(int *) {}

@@ -16,6 +16,7 @@
 #pragma once
 
 #include "smartImage.hpp"
+#include "smartTimer.hpp"
 #include <cctype>
 #include <tuple>
 #ifdef _WIN32
@@ -216,6 +217,7 @@ private:
 		{
 			if (stages[i].enabled)
 			{
+				smartLabel label(stages[i].name); // for NVIDIA Nsight
 				try { stages[i].step->run(layers[from], layers[i + 1]); }
 				catch (const smartError &e) { smartFail("stage %s: %s", stages[i].name, e.what() + strlen("Smart CUDA: ")); }
 				from = (int)i + 1;
