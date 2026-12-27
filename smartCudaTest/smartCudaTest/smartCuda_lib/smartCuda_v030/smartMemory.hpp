@@ -34,6 +34,13 @@
 // sizes and positions: signed 64-bit
 typedef long long smartSize;
 
+// how many times to run a kernel in each direction: n, {nx, ny} or {nx, ny, nz}
+struct smartShape
+{
+	smartSize x, y, z;
+	smartShape(smartSize _x, smartSize _y = 1, smartSize _z = 1) : x(_x), y(_y), z(_z) {}
+};
+
 class smartError : public std::runtime_error
 {
 public:
@@ -339,6 +346,11 @@ public:
 	smartSize sizeY() const { return n[1]; }
 	smartSize sizeZ() const { return n[2]; }
 	smartSize sizeW() const { return n[3]; }
+	smartShape shape() const // for smartLaunch
+	{
+		if (n[3] > 1) throw smartError("a kernel has at most 3 directions. use size(), or a slice() of this 4D array");
+		return smartShape(n[0], n[1], n[2]);
+	}
 	T *data() const { return ptr; }
 	int device() const { return gpu; } // the device that holds GPU memory
 

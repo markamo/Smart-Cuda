@@ -9,3 +9,4 @@
 #pragma once
 
 #include "smartCuda_v030/smartMemory.hpp"
+#include "smartCuda_v030/smartLaunch.hpp"
