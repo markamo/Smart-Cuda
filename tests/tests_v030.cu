@@ -297,7 +297,30 @@ static void testPipeline()
 	input[0] = 9;
 	auto onGpu = smartOwn<float>(4);
 	onGpu = input;
-	CHECK(p.run(onGpu).get(0) == 10.5f && p.layer(1).data() == before && p.layer(0).data() != onGpu.data()); // memory is used again
+	CHECK(p.run(onGpu).get(0) == 10.5f && p.layer(1).data() == before && p.layer(0).data() == onGpu.data()); // memory is used again, and the input is borrowed
+
+	// input that goes away, or that belongs to the pipeline itself
+	{
+		auto temporary = smartOwn<float>(4);
+		temporary = {1, 2, 3, 4};
+		float *kept = temporary.data();
+		p.run(std::move(temporary));
+		CHECK(temporary.data() == NULL && p.layer(0).data() == kept && p.layer(0).owns() == false);
+	}
+	CHECK(p.layer(0).toVector() == std::vector<float>({1, 2, 3, 4}) && p.layer(3).get(3) == 20.5f);
+	CHECK(p.run(p.layer(0)).get(3) == 20.5f && p.layer(0).get(3) == 4); // the input that it took over
+	CHECK(p.run(p.layer(3)).get(0) == 4 && p.layer(0).get(0) == 2.5f); // its own result
+	auto last = p.layer(3);
+	CHECK(p.run(last).get(0) == 5.5f && p.layer(0).get(0) == 4);
+	smartPipeline<float> half; // its own memory, with another shape
+	half.add("add", addTo, 1.0f);
+	half.run(onGpu);
+	CHECK(half.run(half.layer(1).slice(0, 2)).toVector() == std::vector<float>({11, 3}));
+	const std::vector<float> fixed = {1, 1, 1, 1};
+	CHECK(p.run(smartBorrow(fixed)).get(3) == 8.5f && p.run(smartBorrow(input)).get(0) == 10.5f && p.run(p.layer(0)).get(0) == 10.5f);
+	smartBorrow(onGpu.data(), 4) = input;
+	CHECK(p.run(smartBorrow((const float *)onGpu.data(), 4)).get(0) == 10.5f && p.layer(0).data() != onGpu.data()); // read-only: copied
+	CHECK(p.run(onGpu).get(0) == 10.5f && p.run(onGpu.slice(0, 4)).get(0) == 10.5f && p.layer(0).data() == onGpu.data());
 
 	p.enable("multiply", false);
 	CHECK(p.run(onGpu).get(3) == 2.5f && p.layer("multiply").data() == p.layer("add").data());

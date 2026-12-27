@@ -67,8 +67,11 @@ class smartPipeline
 		bool enabled;
 	};
 	std::vector<Stage> stages;
-	std::vector<smartMemory<T>> layers; // 0 is a copy of the input, then one for each stage
+	std::vector<smartMemory<T>> layers; // 0 is the input, borrowed or taken over, then one for each stage
+	smartMemory<T> copied;              // for input that has to be copied, for example from the CPU
 	std::vector<cudaEvent_t> marks;     // before the first stage, then after each stage
+	smartSize shape[4] = {0, 0, 0, 0};
+	int device = 0;
 	bool ran = false;
 
 	void forget()
@@ -91,15 +94,14 @@ class smartPipeline
 
 	void prepare(smartSize x, smartSize y, smartSize z, smartSize w)
 	{
-		if (!layers.empty())
-		{
-			const smartMemory<T> &l = layers[0];
-			if (l.sizeX() == x && l.sizeY() == y && l.sizeZ() == z && l.sizeW() == w && l.device() == smartCurrentDevice()) return;
-		}
+		if (!layers.empty() && shape[0] == x && shape[1] == y && shape[2] == z && shape[3] == w && device == smartCurrentDevice()) return;
 		forget();
+		shape[0] = x; shape[1] = y; shape[2] = z; shape[3] = w;
+		device = smartCurrentDevice();
 		for (size_t i = 0; i <= stages.size(); i++)
 		{
-			layers.push_back(smartOwn<T>(x, y, z, w));
+			if (i == 0) layers.push_back(smartMemory<T>());
+			else layers.push_back(smartOwn<T>(x, y, z, w));
 			cudaEvent_t mark;
 			smartCheck(cudaEventCreate(&mark), "preparing the timing");
 			marks.push_back(mark);
@@ -156,14 +158,59 @@ public:
 	bool enabled(int i) const { return i <= 0 || i > (int)stages.size() || stages[i - 1].enabled; }
 
 	// runs all stages, on the GPU that holds the input, or on the current one for CPU memory.
-	// the result is borrowed: it is valid until the next run
+	// GPU memory is borrowed, not copied: keep it alive and unchanged for as long as you look at layer(0).
+	// the result is borrowed too: it is valid until the next run
 	template <typename U, int location>
 	smartMemory<T> run(const smartMemory<U, location> &input)
 	{
-		if (input.size() == 0) smartFail("there is no input to run");
 		smartOnDevice on(location == smartDevice ? input.device() : smartCurrentDevice());
+		if constexpr (location == smartDevice && std::is_same<U, T>::value)
+			if (!mine(input)) return start(input.borrow());
+		if (mine(input)) return start(copyOf(input)); // the next line could free or overwrite it
+
+		if (copied.sizeX() != input.sizeX() || copied.sizeY() != input.sizeY() || copied.sizeZ() != input.sizeZ() ||
+			copied.sizeW() != input.sizeW() || copied.device() != smartCurrentDevice())
+		{
+			auto fresh = copyOf(input);
+			swap(copied, fresh);
+		}
+		else copied = input;
+		return start(copied.borrow());
+	}
+	// a temporary input is taken over by the pipeline
+	smartMemory<T> run(smartMemory<T> &&input)
+	{
+		smartOnDevice on(input.device());
+		return start(mine(input) ? copyOf(input) : std::move(input));
+	}
+
+private:
+	// is this memory part of the pipeline, for example an earlier result?
+	template <typename U, int location>
+	bool mine(const smartMemory<U, location> &input) const
+	{
+		auto overlaps = [&](const smartMemory<T> &m) {
+			return m.data() != NULL && (const char *)input.data() < (const char *)(m.data() + m.size()) && (const char *)m.data() < (const char *)(input.data() + input.size());
+		};
+		if (overlaps(copied)) return true;
+		for (size_t i = 0; i < layers.size(); i++)
+			if (layers[i].owns() && overlaps(layers[i])) return true;
+		return false;
+	}
+	template <typename U, int location>
+	static smartMemory<T> copyOf(const smartMemory<U, location> &input)
+	{
+		auto copy = smartOwn<T>(input.sizeX(), input.sizeY(), input.sizeZ(), input.sizeW());
+		copy = input;
+		return copy;
+	}
+
+	smartMemory<T> start(smartMemory<T> input)
+	{
+		if (input.size() == 0) smartFail("there is no input to run");
+		ran = false;
 		prepare(input.sizeX(), input.sizeY(), input.sizeZ(), input.sizeW());
-		layers[0] = input;
+		swap(layers[0], input);
 		cudaEventRecord(marks[0]);
 		int from = 0;
 		for (size_t i = 0; i < stages.size(); i++)
@@ -181,6 +228,7 @@ public:
 		return layers[from].borrow();
 	}
 
+public:
 	int size() const { return (int)stages.size(); } // number of stages. layers go from 0, the input, to size()
 	const char *name(int i) const { return i == 0 ? "input" : i > 0 && i <= (int)stages.size() ? stages[i - 1].name : "?"; }
 

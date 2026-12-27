@@ -686,7 +686,7 @@ int main()
 * `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
 * Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed. Index checks in kernels are removed when `NDEBUG` is defined, as in CMake Release builds.
 
-**Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline adds a copy of its input. Define `NDEBUG` for full speed: it removes the index checks.
+**Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline of 4 stages about 9 us. Define `NDEBUG` for full speed: it removes the index checks.
 
 **Using an AI agent?** Give it [AGENTS.md](AGENTS.md): the whole v0.3 API on one page. In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
 
@@ -733,6 +733,7 @@ p.save("snapshots");                 // every layer as a picture, and layers.txt
 ```
 * `p.layer("blur")` is the output of a stage, `p.milliseconds(1)` how long it took on the GPU, and `p.enable("blur", false)` switches it off.
 * A stage can also be a function with several kernels, or a call to Thrust: `p.add("name", [](const smartMemory<float> &in, smartMemory<float> &out) { ... });`
+* Input on the GPU is borrowed, not copied: keep it alive and unchanged while you look at `layer(0)`. A temporary, or `p.run(std::move(picture))`, is taken over by the pipeline.
 * All layers have the same type and size as the input. Each stage keeps its own memory, so that every layer can be shown.
 * In `window.show(p)`: the arrow keys choose the layer, the mouse moves the divider, space switches to the overlay, D switches the stage off, and S saves a snapshot.
 * Without a window: `smartSave(a, "a.png")` saves any 1D or 2D array, and `smartMeasure(a)` gives its smallest, largest and average value.

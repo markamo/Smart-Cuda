@@ -375,6 +375,7 @@ public:
 		return smartShape(n[0], n[1], n[2]);
 	}
 	T *data() const { return ptr; }
+	bool owns() const { return owner == smartDetail::owned && ptr != NULL; } // true if this variable frees the memory
 	int device() const { return gpu; } // the device that holds GPU memory
 
 	// the same memory, borrowed
