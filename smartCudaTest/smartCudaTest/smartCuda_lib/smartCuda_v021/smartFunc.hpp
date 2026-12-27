@@ -183,9 +183,9 @@ public:
 ////BASIC FUNCTION APPLICATION////
 /////function pointer version////
 template <typename T> __global__
- void appy_func_core(T* dev_Array, const int size, T fn ( T x ) )
+ void appy_func_core(T* dev_Array, const smartSize size, T fn ( T x ) )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dev_Array[i] = fn(dev_Array[i]);
@@ -195,9 +195,9 @@ template <typename T> __global__
 }
 
 template <typename T> __global__
- void appy_func_core(T* dest, T* src, const int size, T fn ( T x ) )
+ void appy_func_core(T* dest, T* src, const smartSize size, T fn ( T x ) )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dest[i] = fn(src[i]);
@@ -208,9 +208,9 @@ template <typename T> __global__
 
 
 template <typename T> __global__
- void appy_func_core(T* dest, T* src1, T* src2, const int size, T fn ( T x1, T x2 ) )
+ void appy_func_core(T* dest, T* src1, T* src2, const smartSize size, T fn ( T x1, T x2 ) )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dest[i] = fn(src1[i], src2[i]);
@@ -222,9 +222,9 @@ template <typename T> __global__
 ////operator overload version///
 
 template <typename T, class Op> __global__
- void appy_func_core(T* dev_Array, const int size, Op fn)
+ void appy_func_core(T* dev_Array, const smartSize size, Op fn)
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dev_Array[i] = fn(dev_Array[i]);
@@ -234,9 +234,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src, const int size, Op fn)
+ void appy_func_core(T* dest, T* src, const smartSize size, Op fn)
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dest[i] = fn(src[i]);
@@ -247,9 +247,9 @@ template <typename T, class Op> __global__
 
 
 template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src1, T* src2, const int size, Op fn)
+ void appy_func_core(T* dest, T* src1, T* src2, const smartSize size, Op fn)
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dest[i] = fn(src1[i], src2[i]);
@@ -262,9 +262,9 @@ template <typename T, class Op> __global__
 ////TRANSFORMATIONS ////////
 ////typed transformations
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, const int size, Op fn )
+ void transfrom_core(T* arr, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr[i]);
@@ -274,9 +274,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i]);
@@ -286,9 +286,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i]);
@@ -298,9 +298,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i]);
@@ -310,9 +310,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i]);
@@ -322,9 +322,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i]);
@@ -334,9 +334,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i], arr7[i]);
@@ -347,9 +347,9 @@ template <typename T, class Op> __global__
 
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i], arr7[i], arr8[i]);
@@ -360,9 +360,9 @@ template <typename T, class Op> __global__
 
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, T* arr9, const int size, Op fn )
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, T* arr9, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i], arr7[i], arr8[i], arr9[i]);
@@ -374,9 +374,9 @@ template <typename T, class Op> __global__
 
 ////typed transformations
 template <typename T, class Op> __global__
- void transfrom_core_t(T* arr, const int size, Op fn )
+ void transfrom_core_t(T* arr, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr[i]);
@@ -386,9 +386,9 @@ template <typename T, class Op> __global__
 }
 
 template <typename T, typename T1, typename T2, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i]);
@@ -398,9 +398,9 @@ template <typename T, typename T1, typename T2, class Op> __global__
 }
 
 template <typename T, typename T1, typename T2,  typename T3, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i]);
@@ -410,9 +410,9 @@ template <typename T, typename T1, typename T2,  typename T3, class Op> __global
 }
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i]);
@@ -422,9 +422,9 @@ template <typename T, typename T1, typename T2,  typename T3, typename T4, class
 }
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i]);
@@ -434,9 +434,9 @@ template <typename T, typename T1, typename T2,  typename T3, typename T4, typen
 }
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, typename T6, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i]);
@@ -446,9 +446,9 @@ template <typename T, typename T1, typename T2,  typename T3, typename T4, typen
 }
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, typename T6, typename T7, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i], arr7[i]);
@@ -459,9 +459,9 @@ template <typename T, typename T1, typename T2,  typename T3, typename T4, typen
 
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, typename T6, typename T7, typename T8, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i], arr7[i], arr8[i]);
@@ -472,9 +472,9 @@ template <typename T, typename T1, typename T2,  typename T3, typename T4, typen
 
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, typename T6, typename T7, typename T8, typename T9, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, T9* arr9, const int size, Op fn )
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, T9* arr9, const smartSize size, Op fn )
 {	
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		arr[i] = fn(arr1[i], arr2[i], arr3[i], arr4[i], arr5[i], arr6[i], arr7[i], arr8[i], arr9[i]);
@@ -489,7 +489,9 @@ template<typename T, class Op>
 __KERNEL__ void
 smartReduce_core2( T *out, const T *in, size_t N,  Op fn )
 {
-    extern __shared__ T sPartials[];  
+	////declared with one fixed type, because it is shared by the kernels of every T
+	extern __shared__ double sPartialsMemory[];
+	T* sPartials = (T*)sPartialsMemory;
 	int tid = threadIdx.x;
 	T sum =  0; ////in[0];
 	//if(gid < N)
@@ -613,13 +615,13 @@ template <typename T> inline void resetSmartReduceParams(T* reduceType)
 
 ////blockSize must be the number of threads per block of the launch
 template<typename T, const int blockSize>
-__KERNEL__ void kernel_smartBlockReduceSUM(T* in_arr, T* p_arr, int size)
+__KERNEL__ void kernel_smartBlockReduceSUM(T* in_arr, T* p_arr, smartSize size)
 {
 	__shared__ T shared_arr[blockSize];
 	T res = 0;
 	int idx = __local_index(0);
 
-	for (int i = __global_index(0); i < size; i += __stride(0)) {res += in_arr[i];}
+	for (smartSize i = __global_index(0); i < size; i += __stride(0)) {res += in_arr[i];}
 
 	shared_arr[idx] = res;
 	__syncthreads();
@@ -633,13 +635,13 @@ __KERNEL__ void kernel_smartBlockReduceSUM(T* in_arr, T* p_arr, int size)
 }
 
 template<typename T, const int blockSize>
-__KERNEL__ void kernel_smartBlockReduceMUL(T* in_arr, T* p_arr, int size)
+__KERNEL__ void kernel_smartBlockReduceMUL(T* in_arr, T* p_arr, smartSize size)
 {
 	__shared__ T shared_arr[blockSize];
 	T res = 1;
 	int idx = __local_index(0);
 
-	for (int i = __global_index(0); i < size; i += __stride(0)) {res *= in_arr[i];}
+	for (smartSize i = __global_index(0); i < size; i += __stride(0)) {res *= in_arr[i];}
 
 	shared_arr[idx] = res;
 	__syncthreads();
@@ -653,7 +655,7 @@ __KERNEL__ void kernel_smartBlockReduceMUL(T* in_arr, T* p_arr, int size)
 }
 
 ////d_data and d_results are device arrays. the result is ready after the next synchronization.
-template <typename T> inline void smartBlockReduceSUM(T* d_data, T* d_results, int arr_size)
+template <typename T> inline void smartBlockReduceSUM(T* d_data, T* d_results, smartSize arr_size)
 {
 	const int newBlockSize = sharedNumThreads / halfSize;
 	initSmartReduceParams(d_data);
@@ -661,7 +663,7 @@ template <typename T> inline void smartBlockReduceSUM(T* d_data, T* d_results, i
 	kernel_smartBlockReduceSUM<T, newBlockSize><<<1, newBlockSize>>>(_smartReduceBuffer<T>(), d_results, sharedNumBlocks);
 }
 
-template <typename T> inline void smartBlockReduceMUL(T* d_data, T* d_results, int arr_size)
+template <typename T> inline void smartBlockReduceMUL(T* d_data, T* d_results, smartSize arr_size)
 {
 	const int newBlockSize = sharedNumThreads / halfSize;
 	initSmartReduceParamsM(d_data);
@@ -674,7 +676,7 @@ template <typename T> inline void smartBlockReduceMUL(T* d_data, T* d_results, i
 
 ////copies a host array to the device, reduces it there and returns the result
 template <typename T, class Op>
-T smartReduceHostOnDevice_beta(T* in_arr, int num_elements, int block_size,  Op fn )
+T smartReduceHostOnDevice_beta(T* in_arr, smartSize num_elements, int block_size,  Op fn )
 {
 	const int num_blocks = 64;
 	if (block_size > 1024) {block_size = 1024;}

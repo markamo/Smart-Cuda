@@ -386,10 +386,69 @@ static void testDeviceAndTiming()
 	CHECK(stopwatch.printElapsedTime() >= 0);
 }
 
-int main()
+static void testOverloads()
+{
+	int* p = smartArray<int,smartHost>(100);
+	size_t n = 100; short s = 10;
+	typedef smartArrayWrapper<int,smartHost> W;
+	W a(p, 10, 10), b(p, 100, scopeGlobal), c(p, n, true), d(p, 5, s, scopeGlobal), e(p, 5, 4, 5), f(p, 5, 4, 5, true), g(p, 1, 2, 5, 10), h((const int*)p, 10, 10);
+	CHECK(a.getlenY() == 10 && b.getlen() == 100 && b.getlenY() == 1 && c.getlen() == 100);
+	CHECK(d.getlen() == 50 && e.getlenZ() == 5 && f.getlenZ() == 5 && f.getlenW() == 1 && g.getlenW() == 10 && h.getlenY() == 10);
+	a.wrap(p, 20, 5);
+	CHECK(a.getlenY() == 5);
+	a.wrap(p, 100, true);
+	CHECK(a.getlenY() == 1);
+	b.wrap(p, 10, 10);
+	b(3, 2) = 7;
+	CHECK(p[23] == 7 && b(23, false) == 7 && b(3, 2, true) == 7 && b(3u, (size_t)2) == 7);
+	smartFree(p, smartHost);
+	CHECK(sizeof(b.getlen()) == 8 && sizeof(b.pos()) == 8);
+}
+
+struct addOne { __device__ char operator()(char x) { return x + 1; } };
+
+// More than 2^31 elements. Uses 2 GB of pinned host memory, which the GPU can access, so no GPU memory is needed.
+static void testLarge()
+{
+	const smartSize n = 65536LL * 32769, last = n - 1;
+	cudaError_t status;
+	char* p = smartArray<char,smartPinnedHost>(65536, 32769, status); // the product overflows an int
+	CHECK(status == cudaSuccess);
+	if (status != cudaSuccess) return;
+	smartArrayWrapper<char,smartPinnedHost> A(p, 65536, 32769, scopeLocal);
+	CHECK(A.getlen() == n);
+
+	A(65535, 32768) = 5;
+	CHECK(p[last] == 5 && A[last] == 5);
+	A.seek(last);
+	CHECK(A.pos() == last && A.peek4(0, 0) == 5 && A.peek(-1) == 0);
+	CHECK(A.slice(last, 1)(0) == 5 && A.sliceY(32768, 1)(65535) == 5);
+	char box[4] = {0};
+	smartArrayWrapper<char,smartHost> B(box, 4, scopeGlobal);
+	CHECK(A.copySlice(B, 65534, 2, 32767, 2) == cudaSuccess && box[3] == 5);
+
+	char *d = smartArray<char,smartDevice>(1024), *r = smartArray<char,smartDevice>(1);
+	smartReduce_kl(r, d, p, n, 1024, 256, smartMax<char>());
+	CHECK(fromDevice(r, 1)[0] == 5);
+	smartBlockReduceSUM(p, r, n);
+	CHECK(fromDevice(r, 1)[0] == 5);
+	transfrom_core<<<1024, 256>>>(p, n, addOne());
+	CHECK(cudaDeviceSynchronize() == cudaSuccess && p[0] == 1 && p[last] == 6);
+	CHECK(smartFillAsync(p, n, (char)9) == cudaSuccess);
+	CHECK(cudaDeviceSynchronize() == cudaSuccess && p[0] == 9 && p[last] == 9);
+	CHECK(initDefaultRand() == cudaSuccess);
+	CHECK(smartRandr(p, (char)1, (char)4, n) == cudaSuccess);
+	CHECK(cudaDeviceSynchronize() == cudaSuccess && p[last] >= 1 && p[last] <= 4);
+	releaseDefaultRand();
+	releaseSmartReduceParams(d);
+	smartFree(d, smartDevice); smartFree(r, smartDevice);
+}
+
+int main(int argc, char** argv)
 {
 	testDeviceAndTiming();
 	testAllocation();
+	testOverloads();
 	testCopy();
 	testOwnership();
 	testNavigation();
@@ -398,6 +457,7 @@ int main()
 	testCopySlice();
 	testReductions();
 	testRandom();
+	if (argc > 1 && strcmp(argv[1], "large") == 0) testLarge();
 	printf(failures ? "%d check(s) FAILED\n" : "All tests passed\n", failures);
 	return failures ? 1 : 0;
 }

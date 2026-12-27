@@ -20,6 +20,7 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 - `smartRandu` returned the same numbers on every call. `defaultStates` was not usable in kernels.
 - `smartAND` computed OR.
 - `smartReduce_kl` was wrong for block sizes that are not a power of two, and read out of bounds for small arrays with `smartOR` and `smartAND`.
+- `smartReduce_kl` did not compile when used with two element types in one file.
 - `smartReduceHostOnDevice_beta` read out of bounds. It now uses `smartReduce_kl`.
 - `smartBlockReduceSUM` and `smartBlockReduceMUL` truncated floats and read uninitialized memory.
 - `vseek4`, `vadv4`, `vpeek4`, `vadv` and `viewAt_1D` used the wrong position. `w++` and `w--` truncated floats.
@@ -31,12 +32,14 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 - The library can be included from several source files.
 
 ### Changed
+- Sizes, lengths and positions are signed 64-bit (`smartSize`), so arrays can have more than 2^31 elements. Before, larger sizes overflowed silently. `getlen()`, `pos()` and similar methods now return `smartSize`: print them with `%lld`, not `%d`.
 - A copy of a wrapper is a view: only the original frees the data, also when `destroy` or `smartFree` is called on the copy.
 - `smartFree(wrapper)` also resets the wrapper.
 - `initDefaultRand` creates at least 4096 states.
 - Removed the internal kernels `smartReduce_core` and `warpReduce`, which could not give correct results.
 
 ### Known limitations
+- Each dimension of the `allocSmartDeviceArray` functions is still an `int`, but their total size can be larger. For longer 1D arrays use `smartArray` and `smartFillAsync`.
 - `__clean_globals` and the default random states are separate for each source file.
 - nvcc warns about `__host__` functions called from `__host__ __device__` functions.
 - `smartAverage` is not a true average when used in a reduction.
