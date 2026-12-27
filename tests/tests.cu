@@ -121,6 +121,50 @@ static void testNavigation()
 	CHECK(A.viewAt_1D(42) == 42.5f && A.vpos() == 42);
 }
 
+__global__ void peekInKernel(smartArrayWrapper<int,smartDevice> w, int* out)
+{
+	w.seek4(1, 1);
+	out[0] = w.peek4(1, 1);
+	out[1] = w.pos();
+	w.setViewDim(4, 5);
+	w.vseek4(1, 1, 0, 0);
+	out[2] = w.vpeek4(1, 1);
+}
+
+static void testPeek()
+{
+	// 4 x 5 x 5 array holding 0..99, with a guard value on each side
+	std::vector<float> raw(102, -1.0f);
+	for (int i = 0; i < 100; i++) raw[i + 1] = (float)i;
+	smartArrayWrapper<float,smartHost> A(&raw[1], 4, 5, 5, scopeGlobal);
+
+	A.seek4(1, 1, 1);
+	CHECK(A.peek() == 26 && A.peek(-3) == 22);
+	CHECK(A.peek4(1) == 26 && A.peek4(1, 1) == 30 && A.peek4(1, 1, 1) == 50 && A.peek4(-1, -1, 0, 0) == 20);
+	CHECK(A.pos() == 25 && A.ix == 1 && A.iy == 1 && A.iz == 1); // peeking changes nothing
+
+	A.setViewDim(10, 10);
+	A.vseek4(2, 3, 0, 0);
+	CHECK(A.vpeek() == 33 && A.vpeek(-2) == 30 && A.vpeek4(1, 1) == 43 && A.vpeek4(-1, -1) == 21);
+	CHECK(A.vpos() == 32 && A.vix == 2 && A.viy == 3);
+
+	printf("6 out of bounds messages expected:\n");
+	A.seek(99); A.vseek(99);
+	CHECK(A.peek() == 0 && A.peek4(1) == 0 && A.vpeek() == 0 && A.vpeek4(1) == 0);
+	A.seek(0); A.vseek(0);
+	CHECK(A.peek(-1) == 0 && A.vpeek(-1) == 0);
+
+	std::vector<int> v(20);
+	for (int i = 0; i < 20; i++) v[i] = i;
+	smartArrayWrapper<int,smartDevice> D(toDevice(v), 4, 5, scopeLocal);
+	int* out = smartArray<int,smartDevice>(3);
+	peekInKernel<<<1, 1>>>(D, out);
+	CHECK(cudaDeviceSynchronize() == cudaSuccess);
+	std::vector<int> r = fromDevice(out, 3);
+	CHECK(r[0] == 10 && r[1] == 5 && r[2] == 10);
+	smartFree(out, smartDevice);
+}
+
 template <typename T, class Op> static T reduce(std::vector<T> &v, int blocks, int threads, Op op)
 {
 	T *d = toDevice(v), *p = smartArray<T,smartDevice>(blocks), *r = smartArray<T,smartDevice>(1);
@@ -246,6 +290,7 @@ int main()
 	testCopy();
 	testOwnership();
 	testNavigation();
+	testPeek();
 	testReductions();
 	testRandom();
 	printf(failures ? "%d check(s) FAILED\n" : "All tests passed\n", failures);

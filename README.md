@@ -331,6 +331,8 @@ int seek_3 = wNav.seek(3); ////move to the 3rd position data and return a refere
 
 ```
 
+Peeking outside the array prints a message and returns `T()`, which is 0 for numbers.
+
 **Navigation using PEEK4, SEEK4, and ADV4(advance4)**
 ```C++
 ....
@@ -343,7 +345,7 @@ int peek4 = wNav.peek4(5,7); ////get the data at index 5,7 from the current posi
 
 ```
 
-**Navigation on Customized Views VPEEK(), PEEK4(), VSEEK(), VSEEK4(), VADV(), and VADV4()**
+**Navigation on Customized Views VPEEK(), VPEEK4(), VSEEK(), VSEEK4(), VADV(), and VADV4()**
 ```C++
 ....
 /////navigation on customized views: vpeek(), vseek() and vadv() methods
