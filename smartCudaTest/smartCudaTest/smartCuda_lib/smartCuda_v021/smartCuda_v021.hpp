@@ -38,8 +38,12 @@ return EXIT_FAILURE;}} while(0)
 
 
 ////memory lifespan
+////scopeLocal: the wrapper frees the memory when it goes out of scope
+////scopeGlobal: the memory is kept, unless __clean_globals is ON or destroy()/smartFree is called
+////scopeBorrowed: the memory belongs to someone else, and the wrapper never frees it
 #define scopeLocal false
 #define scopeGlobal true
+enum smartBorrowedScope { scopeBorrowed = 2 };
 
 ////deallocating global wrapper memories////
 #define ON true
@@ -76,6 +80,11 @@ template <typename B> struct smartOnlyBool {};
 template <> struct smartOnlyBool<bool> { typedef int type; };
 template <typename N> struct smartNotBool { typedef int type; };
 template <> struct smartNotBool<bool> {};
+template <> struct smartNotBool<smartBorrowedScope> {};
+////the scope argument of a wrapper: scopeLocal, scopeGlobal or scopeBorrowed
+template <typename B> struct smartOnlyScope {};
+template <> struct smartOnlyScope<bool> { typedef int type; };
+template <> struct smartOnlyScope<smartBorrowedScope> { typedef int type; };
 
  struct launchConfig
  {
@@ -1546,7 +1555,7 @@ private:
 	int device_id; 
 	
 	__device__  __host__
-	void initializeArray(T* dev=NULL, smartSize lenX=1,smartSize lenY=1,smartSize lenZ=1,smartSize lenW=1, bool global_scope = true ) 
+	void initializeArray(T* dev=NULL, smartSize lenX=1,smartSize lenY=1,smartSize lenZ=1,smartSize lenW=1, int scope = scopeGlobal ) 
 	{
 		dev_arr = dev;
 		lengthX = lenX;
@@ -1562,8 +1571,8 @@ private:
 		array_type = mem_loc;
 
 		////destructor behaviour //// 0 leave array, 1 destroy on scope exit
-		_global_scope = global_scope;
-		_is_cleaned = false;
+		_global_scope = (scope != scopeLocal);
+		_is_cleaned = (scope == scopeBorrowed); ////nothing to free
 		//_is_copy = true;
 
 		////increment operators for navigation
@@ -1775,7 +1784,7 @@ public:
 	}
 
 
-	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
+	template <typename B = bool, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(T* dev, smartSize lenX, B global_scope = true ) 
 	{
@@ -1797,7 +1806,7 @@ public:
 		//_is_copy = true;
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
@@ -1819,7 +1828,7 @@ public:
 		//_is_copy = true;
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
@@ -1841,7 +1850,7 @@ public:
 		//_is_copy = true;
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
@@ -1864,32 +1873,32 @@ public:
 	}	
 
 	////constant version initializers///////
-	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
+	template <typename B = bool, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(const T* dev, smartSize lenX, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,1,1,1,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,1,1,1,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(const T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,lenY,1,1,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,lenY,1,1,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(const T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,1,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,1,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	smartArrayWrapper(const T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,lenW,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,lenW,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}	
 	/////end of const versions //////
 
@@ -1938,13 +1947,13 @@ public:
 	__device__  __host__
 	void wrap(smartArrayWrapper<T,mem_loc> &dev ) 
 	{
-		initializeArray(dev.inner_ptr(),dev.getlenX(),dev.getlenY(),dev.getlenZ(),dev.getlenW(),scopeGlobal); ////dev still owns the data
+		initializeArray(dev.inner_ptr(),dev.getlenX(),dev.getlenY(),dev.getlenZ(),dev.getlenW(),scopeBorrowed); ////dev still owns the data
 	}
 
 	__device__  __host__
 	void wrapView(smartArrayWrapper<T,mem_loc> &dev ) 
 	{
-		initializeArray(dev.inner_ptr(),dev.getViewLenX(),dev.getViewLenY(),dev.getViewLenZ(),dev.getViewLenW(),scopeGlobal); ////dev still owns the data
+		initializeArray(dev.inner_ptr(),dev.getViewLenX(),dev.getViewLenY(),dev.getViewLenZ(),dev.getViewLenW(),scopeBorrowed); ////dev still owns the data
 	}
 
 	/*
@@ -1968,28 +1977,28 @@ public:
 	}
 	*/
 
-	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
+	template <typename B = bool, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(T* dev, smartSize lenX, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,1,1,1,global_scope);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,1,1,global_scope);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,lenZ,1,global_scope);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
@@ -1999,7 +2008,7 @@ public:
 	
 	template<typename custom>
 	__device__  __host__
-	void wrapCustom( custom &other, bool global_scope = true ) 
+	void wrapCustom( custom &other, int global_scope = scopeGlobal ) 
 	{
 		T* dev = other.inner_ptr();
 		smartSize lenX = other.size();
@@ -2008,40 +2017,40 @@ public:
 
 	template<typename custom>
 	__device__  __host__
-	void wrapSTL( custom &other, bool global_scope = true ) 
+	void wrapSTL( custom &other, int = scopeBorrowed ) 
 	{
 		T* dev = &other[0];
 		smartSize lenX = other.size();
-		initializeArray(dev,lenX,1,1,1,global_scope);
+		initializeArray(dev,lenX,1,1,1,scopeBorrowed); ////the container always frees its own memory
 	}
 
 	/////const versions of the wrap function /////
-	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
+	template <typename B = bool, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(const T* dev, smartSize lenX, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,1,1,1,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,1,1,1,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(const T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,lenY,1,1,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,lenY,1,1,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(const T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,1,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,1,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}
 
-	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyScope<B>::type = 0>
 	__device__  __host__
 	void wrap(const T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
-		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,lenW,scopeGlobal);
+		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,lenW,(global_scope == scopeBorrowed) ? (int)scopeBorrowed : (int)scopeGlobal);
 	}
 
 	//
