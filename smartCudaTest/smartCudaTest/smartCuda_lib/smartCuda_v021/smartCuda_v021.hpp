@@ -1607,15 +1607,15 @@ private:
 		return false;
 	}
 
-	////offsets and reads for the peek methods. these never change the current position
+	////offsets for the navigation methods, and reads for the peek methods. these never change the current position
 	__device__  __host__
-	smartSize peekOffset(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) const
+	smartSize linearOffset(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) const
 	{
 		return i + (smartSize)lengthX * (j + (smartSize)lengthY * (k + (smartSize)lengthZ * w));
 	}
 
 	__device__  __host__
-	smartSize peekViewOffset(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) const
+	smartSize viewOffset(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) const
 	{
 		return i + (smartSize)vX * (j + (smartSize)vY * (k + (smartSize)vZ * w));
 	}
@@ -1632,49 +1632,48 @@ private:
 		return dev_arr[_idx];
 	}
 
+	////moves for the navigation methods. a move that would leave the array prints a message
+	////and keeps the current position. ix...iw and vix...viw follow the position.
 	__device__  __host__
-	smartSize getIndex(smartSize i) 
-	{	
-		ix = i; ////iy = j; iz = k; iw = w;
-		smartSize j = 0; smartSize k = 0; smartSize w = 0;
-		
-		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
-		return _idx;
+	bool validMove(smartSize _idx) const
+	{
+		if (dev_arr != NULL && _idx >= 0 && _idx < (smartSize)array_size) {return true;}
+		printf("Array not INITIALIZED or move to Index [%lld] of smart Array is out of bounds\n",_idx);
+		return false;
 	}
 
 	__device__  __host__
-	smartSize getIndex(smartSize i, smartSize j) 
-	{	
-		ix = i; iy = j; ////iz = k; iw = w;
-		smartSize k = 0; smartSize w = 0;
-		
-		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
-		return _idx;
+	bool moveTo(smartSize _idx)
+	{
+		if (!validMove(_idx)) {return false;}
+		idx = _idx;
+		ix = _idx % lengthX; _idx /= lengthX;
+		iy = _idx % lengthY; _idx /= lengthY;
+		iz = _idx % lengthZ;
+		iw = _idx / lengthZ;
+		return true;
 	}
 
 	__device__  __host__
-	smartSize getIndex(smartSize i, smartSize j, smartSize k) 
-	{	
-		ix = i; iy = j; iz = k; ////iw = w;
-		smartSize w = 0;
-		
-		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
-		return _idx;
+	bool moveViewTo(smartSize _idx)
+	{
+		if (!validMove(_idx)) {return false;}
+		vidx = _idx;
+		if (vX > 0 && vY > 0 && vZ > 0)
+		{
+			vix = _idx % vX; _idx /= vX;
+			viy = _idx % vY; _idx /= vY;
+			viz = _idx % vZ;
+			viw = _idx / vZ;
+		}
+		return true;
 	}
 
+	////the element at a position, or T() if there is none
 	__device__  __host__
-	smartSize getIndex(smartSize i, smartSize j, smartSize k, smartSize w) 
-	{		
-		ix = i; iy = j; iz = k; iw = w;
-		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
-		return _idx;
-	}
-
-	__device__  __host__
-	smartSize getViewIndex(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) 
-	{		
-		vix = i; viy = j; viz = k; viw = w;
-		return i + j * vX + k * vX * vY + w * vX * vY * vZ;
+	T valueAt(smartSize _idx) const
+	{
+		return (dev_arr != NULL && _idx >= 0 && _idx < (smartSize)array_size) ? dev_arr[_idx] : T();
 	}
 
 	__device__  __host__
@@ -2560,33 +2559,29 @@ template <typename custom>
 	__device__  __host__
 	T &operator++()
 	{
-		idx++;
-		////if (idx > getlen() -1) {idx = getlen() -1;}
-		return dev_arr[idx];		
+		moveTo(idx + 1);
+		return dev_arr[idx];
 	}
 
 	__device__  __host__
 	T operator++(int)
 	{
-		idx++;
-		T temp = dev_arr[idx];
-		return temp;			
+		moveTo(idx + 1);
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T &operator--()
 	{
-		idx--;
-		////if (idx > getlen() -1) {idx = getlen() -1;}
-		return dev_arr[idx];		
+		moveTo(idx - 1);
+		return dev_arr[idx];
 	}
 
 	__device__  __host__
 	T operator--(int)
 	{
-		idx--;
-		T temp = dev_arr[idx];
-		return temp;				
+		moveTo(idx - 1);
+		return valueAt(idx);
 	}
 
 	//////smartArrayWrapper.At() Implementations //////
@@ -2626,112 +2621,110 @@ template <typename custom>
 	__device__  __host__
 	T adv(smartSize adv = 1) //// advance adv steps from current index position////
 	{
-		idx = idx + adv;
-		return dev_arr[idx];			
+		moveTo(idx + adv);
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T seek(smartSize adv = 1) //// move current index position////
 	{
-		idx = adv;
-		return dev_arr[idx];			
+		moveTo(adv);
+		return valueAt(idx);
 	}
 
 	/////4 DIMENSIONAL SEEK,PEEK, ADVANCE
 	__device__  __host__
 	T seek4(smartSize i) //// move current index position////
 	{
-		idx = getIndex(i);
-		return dev_arr[idx];			
+		moveTo(linearOffset(i));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T seek4(smartSize i, smartSize j) //// move current index position////
 	{
-		idx = getIndex(i, j);
-		return dev_arr[idx];			
+		moveTo(linearOffset(i, j));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T seek4(smartSize i, smartSize j, smartSize k) //// move current index position////
 	{
-		idx = getIndex(i, j, k);
-		return dev_arr[idx];			
+		moveTo(linearOffset(i, j, k));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T seek4(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
-		idx = getIndex(i, j, k, w);
-		return dev_arr[idx];			
+		moveTo(linearOffset(i, j, k, w));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
-	T* seek4_ref(smartSize i, smartSize j, smartSize k, smartSize w) //// reference to move current index position////
+	T* seek4_ref(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
-		idx = getIndex(i, j, k, w);
-		return &dev_arr[idx];			
+		return moveTo(linearOffset(i, j, k, w)) ? &dev_arr[idx] : NULL;
 	}
 
 	////4D advance
 	__device__  __host__
 	T adv4(smartSize i) //// move current index position////
 	{
-		idx += getIndex(i);
-		return dev_arr[idx];			
+		moveTo(idx + linearOffset(i));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T adv4(smartSize i, smartSize j) //// move current index position////
 	{
-		idx += getIndex(i, j);
-		return dev_arr[idx];			
+		moveTo(idx + linearOffset(i, j));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T adv4(smartSize i, smartSize j, smartSize k) //// move current index position////
 	{
-		idx += getIndex(i, j, k);
-		return dev_arr[idx];			
+		moveTo(idx + linearOffset(i, j, k));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T adv4(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
-		idx += getIndex(i, j, k, w);
-		return dev_arr[idx];			
+		moveTo(idx + linearOffset(i, j, k, w));
+		return valueAt(idx);
 	}
 
 	__device__  __host__
 	T* adv4_ref(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
-		idx += getIndex(i, j, k, w);
-		return &dev_arr[idx];			
+		return moveTo(idx + linearOffset(i, j, k, w)) ? &dev_arr[idx] : NULL;
 	}
 
 	////4D Peek
 	__device__  __host__
 	T peek4(smartSize i) ////view data without moving current index position
 	{
-		return peekFrom(idx, peekOffset(i));			
+		return peekFrom(idx, linearOffset(i));			
 	}
 
 	__device__  __host__
 	T peek4(smartSize i, smartSize j) ////view data without moving current index position
 	{
-		return peekFrom(idx, peekOffset(i, j));			
+		return peekFrom(idx, linearOffset(i, j));			
 	}
 
 	__device__  __host__
 	T peek4(smartSize i, smartSize j, smartSize k) ////view data without moving current index position
 	{
-		return peekFrom(idx, peekOffset(i, j, k));			
+		return peekFrom(idx, linearOffset(i, j, k));			
 	}
 
 	__device__  __host__
 	T peek4(smartSize i, smartSize j, smartSize k, smartSize w) ////view data without moving current index position
 	{
-		return peekFrom(idx, peekOffset(i, j, k, w));			
+		return peekFrom(idx, linearOffset(i, j, k, w));			
 	}
 
 
@@ -2758,35 +2751,35 @@ template <typename custom>
 	__device__  __host__
 	T vadv(smartSize adv = 1) //// advance adv steps from current index position////
 	{
-		vidx = vidx + adv;
-		return dev_arr[vidx];			
+		moveViewTo(vidx + adv);
+		return valueAt(vidx);
 	}
 
 	__device__  __host__
 	T vseek(smartSize adv = 1) //// move current index position////
 	{
-		vidx = adv;
-		return dev_arr[vidx];			
+		moveViewTo(adv);
+		return valueAt(vidx);
 	}
 
 	__device__  __host__
 	T vadv4(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) //// move current index position////
 	{
-		vidx += getViewIndex(i, j, k, w);
-		return dev_arr[vidx];			
+		moveViewTo(vidx + viewOffset(i, j, k, w));
+		return valueAt(vidx);
 	}
 
 	__device__  __host__
 	T vseek4(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
-		vidx = getViewIndex(i, j, k, w);
-		return dev_arr[vidx];			
+		moveViewTo(viewOffset(i, j, k, w));
+		return valueAt(vidx);
 	}
 
 	__device__  __host__
 	T vpeek4(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) ////view data without moving current view position
 	{
-		return peekFrom(vidx, peekViewOffset(i, j, k, w));			
+		return peekFrom(vidx, viewOffset(i, j, k, w));			
 	}
 
 

@@ -352,7 +352,9 @@ int seek_3 = wNav.seek(3); ////move to the 3rd position data and return a refere
 
 ```
 
-Peeking outside the array prints a message and returns `T()`, which is 0 for numbers.
+Peeking outside the array prints a message and returns `T()`, which is 0 for numbers. A move that would leave the array prints a message, keeps the current position and returns the current element. `seek4_ref` and `adv4_ref` return `NULL` instead.
+
+After a move, `pos()` is the position in memory order and `ix`, `iy`, `iz`, `iw` are the position in each dimension (`vpos()` and `vix`...`viw` for views). Moving past the end of a row continues in the next row. Accessing elements with `()` or `[]` changes `pos()`, but not `ix`...`iw`.
 
 **Navigation using PEEK4, SEEK4, and ADV4(advance4)**
 ```C++
