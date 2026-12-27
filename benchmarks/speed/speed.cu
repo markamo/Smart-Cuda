@@ -135,7 +135,7 @@ try
 		{"smart", [&] { smartLaunch(smartHeatStep, a.shape(), a, b); swap(a, b); }}});
 	if (smartBorrow(pa, w, h).toVector() != a.toVector()) { failures++; printf("  DIFFERENT RESULTS\n"); }
 
-	// four heat steps on a new input each time. plain CUDA reads the input directly, the pipeline copies it
+	// four heat steps on the same input each time, which the pipeline borrows
 	float *l[4];
 	for (float *&p : l) { OK(cudaMalloc((void **)&p, w * h * 4)); OK(cudaMemset(p, 0, w * h * 4)); }
 	smartPipeline<float> p;

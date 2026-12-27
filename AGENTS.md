@@ -51,7 +51,7 @@ Compile: `nvcc -std=c++17 -I<repo>/smartCudaTest/smartCudaTest file.cu`. Or with
 * `a.slice(start, count)` borrows a part along the last dimension: elements in 1D, rows in 2D, planes in 3D. `a.slice(0, 10) = b.slice(5, 10);` copies a part. It must not outlive `a`.
 * `swap(a, b);` exchanges two arrays without copying, for simulations. Do not write `std::swap`.
 * CPU memory can be used directly: `h(i, j) = 1;`. GPU memory cannot.
-* `a.size()`, `a.sizeX()`..`a.sizeW()`, `a.data()` (the pointer), `a.device()`, `a.clean()` (free now).
+* `a.size()`, `a.sizeX()`..`a.sizeW()`, `a.data()` (the pointer), `a.device()`, `a.owns()`, `a.clean()` (free now).
 
 ## Kernels
 * Parameters: `smartView<const T>` to read, `smartView<T>` to write, and plain values. Pass the `smartMemory` itself in the call, not `.data()`.
@@ -89,7 +89,7 @@ auto result = p.run(in);       // borrowed, valid until the next run. do not fre
 p.layer("scale").get(0, 0);    // output of any stage. layer(0) is the input
 p.save("snapshots");           // all layers as pictures, and layers.txt with their values and times
 ```
-Memory passed as an extra argument is borrowed, and must live as long as the pipeline. Also: `p.enable("scale", false)`, `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
+The input is borrowed if it is on the GPU: do not free or change it while you look at `layer(0)`. A temporary is taken over. Memory passed as an extra argument is borrowed too, and must live as long as the pipeline. Also: `p.enable("scale", false)`, `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
 
 ## Live view (optional, needs GLFW)
 ```C++
