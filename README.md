@@ -157,9 +157,37 @@ wHc = wDc;
 ```
 
 ## Local and Global scopes for automatic memory deallocation
-**scopeLocal**: for Local scopes. 
-**scopeGlobal**: to persist data beyond the current scope. 
-**__clean_globals = ON/OFF**: to clean global wrapper data declared in current scope. 
+The scope says who frees the memory:
+
+| Scope | Use it when | Freed when the wrapper goes out of scope | Freed by `destroy()` or `smartFree` |
+|---|---|---|---|
+| `scopeLocal` | the memory is only needed here | yes | yes |
+| `scopeGlobal` (default) | the memory is needed after this scope | only if `__clean_globals` is `ON` | yes |
+| `scopeBorrowed` | the memory belongs to someone else | never | never |
+
+Copies of a wrapper, slices, and wrappers made with `wrap(otherWrapper)`, `wrapView` or `wrapSTL` never free the memory either. Use `scopeLocal` only once for each piece of memory, and only for memory allocated with `smartArray`, `malloc` (host), `cudaMalloc` (device) or `cudaMallocHost` (pinned).
+
+### Wrapping memory from other code
+The memory does not have to come from Smart CUDA. Wrap any existing pointer with `scopeBorrowed`, use the wrapper's features, and leave the memory as it was:
+```C++
+void addOne(int* d_data, int n) ////allocated by the caller
+{
+    smartArrayWrapper<int,smartDevice> w(d_data, n, scopeBorrowed);
+    addOneKernel<<<1, 64>>>(w);
+} ////the wrapper is gone, and d_data still belongs to the caller
+```
+
+### Memory locations
+| Location | Memory | Usable in kernels |
+|---|---|---|
+| `smartHost` | normal CPU memory | no |
+| `smartPinnedHost` | page-locked CPU memory, faster to copy | yes, if wrapped as `smartDevice` |
+| `smartDevice` | GPU memory | yes |
+| `smartInlineArray` | allocated inside a kernel | yes, only in that kernel |
+
+Memory from `cudaMallocManaged` can be wrapped as `smartDevice`. Texture, surface, constant and shared memory are not supported yet.
+
+### Example
 ```C++
 ...
 const int arraySize = 1000;

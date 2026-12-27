@@ -107,6 +107,66 @@ static void testOwnership()
 	CHECK(cudaGetLastError() == cudaSuccess);
 }
 
+__global__ void addOneInKernel(smartArrayWrapper<int,smartDevice> w) { if (threadIdx.x < w.getlen()) w(threadIdx.x) += 1; }
+
+// memory that Smart CUDA did not allocate: every way of letting go of the wrapper must leave it alone
+template <int loc> static void borrow(int* d, int n)
+{
+	typedef smartArrayWrapper<int,loc> W;
+	__clean_globals = ON;
+	{
+		W a(d, n, scopeBorrowed), b(d, 4, n / 4, scopeBorrowed), c(d, 2, 2, n / 4, scopeBorrowed), e(d, 2, 2, 2, n / 8, scopeBorrowed);
+		CHECK(a.getlen() == n && a.getlenY() == 1 && b.getlenY() == n / 4 && c.getlenZ() == n / 4 && e.getlenW() == n / 8);
+		W k((const int*)d, n, scopeBorrowed), w;
+		w.wrap(d, n, scopeBorrowed);
+		w.wrap(d, 4, n / 4, scopeBorrowed);
+		w.wrap((const int*)d, n, scopeBorrowed);
+		w.wrap(a);
+		w.wrapView(a);
+		CHECK(b.destroy() == cudaSuccess && b.inner_ptr() == NULL && b.getlen() == 1);
+		CHECK(smartFree(c) == cudaSuccess && c.inner_ptr() == NULL);
+	}
+	__clean_globals = OFF;
+	CHECK(cudaGetLastError() == cudaSuccess);
+}
+
+static void testBorrowed()
+{
+	const int n = 64;
+	int onStack[n], *withNew = new int[n], *withMalloc = (int*)malloc(n * sizeof(int)), *device, *pinned, *managed;
+	std::vector<int> v(n, 3);
+	CHECK(cudaMalloc((void**)&device, n * sizeof(int)) == cudaSuccess);
+	CHECK(cudaMallocHost((void**)&pinned, n * sizeof(int)) == cudaSuccess);
+	CHECK(cudaMallocManaged((void**)&managed, n * sizeof(int)) == cudaSuccess);
+	for (int i = 0; i < n; i++) onStack[i] = withNew[i] = withMalloc[i] = pinned[i] = managed[i] = i;
+
+	borrow<smartHost>(onStack, n);
+	borrow<smartHost>(withNew, n);
+	borrow<smartHost>(withMalloc, n);
+	borrow<smartPinnedHost>(pinned, n);
+	borrow<smartDevice>(device, n);
+	borrow<smartDevice>(managed, n);
+	__clean_globals = ON;
+	{ smartArrayWrapper<int,smartHost> w; w.wrapSTL(v); }
+	__clean_globals = OFF;
+
+	// all of it is still there and usable
+	{
+		smartArrayWrapper<int,smartDevice> D(device, n, scopeBorrowed), P(pinned, n, scopeBorrowed), M(managed, n, scopeBorrowed);
+		smartArrayWrapper<int,smartHost> H(onStack, n, scopeBorrowed), N(withNew, n, scopeBorrowed);
+		CHECK((D = H) == cudaSuccess);
+		addOneInKernel<<<1, 64>>>(D);
+		addOneInKernel<<<1, 64>>>(P);
+		addOneInKernel<<<1, 64>>>(M);
+		CHECK(cudaDeviceSynchronize() == cudaSuccess);
+		CHECK((N = D) == cudaSuccess);
+	}
+	CHECK(onStack[63] == 63 && withNew[63] == 64 && withMalloc[63] == 63 && pinned[63] == 64 && managed[63] == 64 && v[63] == 3);
+	delete[] withNew;
+	free(withMalloc);
+	CHECK(cudaFree(device) == cudaSuccess && cudaFreeHost(pinned) == cudaSuccess && cudaFree(managed) == cudaSuccess);
+}
+
 static void testNavigation()
 {
 	std::vector<float> a(100);
@@ -574,6 +634,7 @@ int main(int argc, char** argv)
 	testOverloads();
 	testCopy();
 	testOwnership();
+	testBorrowed();
 	testNavigation();
 	testPeek();
 	testMoves();
