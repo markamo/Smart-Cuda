@@ -22,6 +22,8 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 - `smartReduceHostOnDevice_beta` read out of bounds. It now uses `smartReduce_kl`.
 - `smartBlockReduceSUM` and `smartBlockReduceMUL` truncated floats and read uninitialized memory.
 - `vseek4`, `vadv4`, `vpeek4`, `vadv` and `viewAt_1D` used the wrong position. `w++` and `w--` truncated floats.
+- `peek`, `peek4`, `vpeek` and `vpeek4` read outside the array, and could crash. They now print a message and return `T()`.
+- `peek4` and `vpeek4` changed `ix`...`iw` and `vix`...`viw`.
 - `operator[]` checked the previous index instead of the requested one.
 - `smartDeviceManager` restored device 0 instead of the device in use, and hid errors.
 - `printElapsedTime` did not wait for the measured work.

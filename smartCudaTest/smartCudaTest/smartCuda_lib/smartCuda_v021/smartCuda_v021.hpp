@@ -1570,6 +1570,31 @@ private:
 
 	}
 	
+	////offsets and reads for the peek methods. these never change the current position
+	__device__  __host__
+	long long peekOffset(int i, int j=0, int k=0, int w=0) const
+	{
+		return i + (long long)lengthX * (j + (long long)lengthY * (k + (long long)lengthZ * w));
+	}
+
+	__device__  __host__
+	long long peekViewOffset(int i, int j=0, int k=0, int w=0) const
+	{
+		return i + (long long)vX * (j + (long long)vY * (k + (long long)vZ * w));
+	}
+
+	__device__  __host__
+	T peekFrom(unsigned int position, long long offset) const
+	{
+		long long _idx = (long long)(int)position + offset;
+		if (dev_arr == NULL || _idx < 0 || _idx >= (long long)array_size)
+		{
+			printf("Array not INITIALIZED or peek at Index [%lld] of smart Array is out of bounds\n",_idx);
+			return T();
+		}
+		return dev_arr[_idx];
+	}
+
 	__device__  __host__
 	int getIndex(int i) 
 	{	
@@ -2535,8 +2560,7 @@ template <typename custom>
 	__device__  __host__
 	T peek(int adv = 1) ////view data from advance without moving current index position
 	{
-		unsigned int temp = idx + adv;
-		return dev_arr[temp];			
+		return peekFrom(idx, adv);			
 	}
 
 	__device__  __host__
@@ -2627,31 +2651,27 @@ template <typename custom>
 
 	////4D Peek
 	__device__  __host__
-	T peek4(int i) //// move current index position////
+	T peek4(int i) ////view data without moving current index position
 	{
-		int _idx = idx +  getIndex(i);
-		return dev_arr[_idx];			
+		return peekFrom(idx, peekOffset(i));			
 	}
 
 	__device__  __host__
-	T peek4(int i, int j) //// move current index position////
+	T peek4(int i, int j) ////view data without moving current index position
 	{
-		int _idx = idx +  getIndex(i, j);
-		return dev_arr[_idx];			
+		return peekFrom(idx, peekOffset(i, j));			
 	}
 
 	__device__  __host__
-	T peek4(int i, int j, int k) //// move current index position////
+	T peek4(int i, int j, int k) ////view data without moving current index position
 	{
-		int _idx = idx +  getIndex(i, j, k);
-		return dev_arr[_idx];			
+		return peekFrom(idx, peekOffset(i, j, k));			
 	}
 
 	__device__  __host__
-	T peek4(int i, int j, int k, int w) //// move current index position////
+	T peek4(int i, int j, int k, int w) ////view data without moving current index position
 	{
-		int _idx = idx +  getIndex(i, j, k, w);
-		return dev_arr[_idx];			
+		return peekFrom(idx, peekOffset(i, j, k, w));			
 	}
 
 
@@ -2672,8 +2692,7 @@ template <typename custom>
 	__device__  __host__
 	T vpeek(int adv = 1) ////view data from advance without moving current index position
 	{
-		unsigned int temp = vidx + adv;
-		return dev_arr[temp];			
+		return peekFrom(vidx, adv);			
 	}
 
 	__device__  __host__
@@ -2705,10 +2724,9 @@ template <typename custom>
 	}
 
 	__device__  __host__
-	T vpeek4(int i, int j=0, int k=0, int w=0) //// move current index position////
+	T vpeek4(int i, int j=0, int k=0, int w=0) ////view data without moving current view position
 	{
-		int _idx = vidx +  getViewIndex(i, j, k, w);
-		return dev_arr[_idx];			
+		return peekFrom(vidx, peekViewOffset(i, j, k, w));			
 	}
 
 
