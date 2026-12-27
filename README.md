@@ -565,6 +565,8 @@ releaseDefaultRand(); //// called when done using defaultStates to release memor
 ``` 
 
 
+`smartRandu` gives values between 0 and 1. `smartRandr` gives values between `min` and `max`; for integer types `min` is included and `max` is not, so `smartRandr(d_a, 1, 7, size)` rolls a die. Always call `initDefaultRand` first. If you pass your own states, provide at least 4096.
+
 * Other Smart Random library functions and kernels
 ```C++ 
 __global__ void setup_rand_kernel(curandState *state, unsigned int size, unsigned int seed);

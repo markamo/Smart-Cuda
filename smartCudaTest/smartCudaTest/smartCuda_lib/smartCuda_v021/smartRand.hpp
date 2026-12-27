@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <limits>
 
 #include "cuda_runtime.h"
 #include "device_launch_parameters.h"
@@ -54,6 +55,37 @@ __global__ void setup_rand_kernel(State *state, unsigned int size, unsigned int 
 	}
 }
 
+////one random value of type T. double uses a double precision draw
+template <typename T> struct smartUniform
+{
+	template <typename State> __device__ static T get(State *state) { return (T) curand_uniform(state); }
+};
+template <> struct smartUniform<double>
+{
+	template <typename State> __device__ static double get(State *state) { return curand_uniform_double(state); }
+};
+
+////one random value between lower and upper
+template <typename T, bool is_integer> struct smartUniformRange ////floating point
+{
+	template <typename State> __device__ static T get(State *state, T lower, T upper)
+	{
+		return lower + smartUniform<T>::get(state) * (upper - lower);
+	}
+};
+template <typename T> struct smartUniformRange<T, true> ////integers: lower is included, upper is not
+{
+	template <typename State> __device__ static T get(State *state, T lower, T upper)
+	{
+		if (upper <= lower) return lower;
+		////unsigned 64-bit arithmetic, so that wide and negative ranges do not overflow
+		unsigned long long range = (unsigned long long)upper - (unsigned long long)lower;
+		unsigned long long offset = (unsigned long long)(curand_uniform_double(state) * (double)range);
+		if (offset >= range) offset = range - 1; ////the draw can be exactly 1
+		return (T)((unsigned long long)lower + offset);
+	}
+};
+
 template <typename T, typename State>
 __global__ void generate_uniform_kernel(T* result, smartSize size, State *state )
 {
@@ -67,7 +99,7 @@ __global__ void generate_uniform_kernel(T* result, smartSize size, State *state 
 	/* Generate pseudo-random uniforms */
 	while (id < size)
 	{
-		result[id] = (T) (curand_uniform(&localState));	
+		result[id] = smartUniform<T>::get(&localState);
 		id += blockDim.x * gridDim.x;
 	}
 
@@ -88,7 +120,7 @@ __global__ void generate_uniform_range_kernel(T* result, T lower, T upper, smart
 	/* Generate pseudo-random uniforms */
 	while (id < size)
 	{
-		result[id] = (T) (lower + (curand_uniform(&localState) * (upper - lower)));	
+		result[id] = smartUniformRange<T, std::numeric_limits<T>::is_integer>::get(&localState, lower, upper);
 		id += blockDim.x * gridDim.x;
 	}
 
@@ -101,7 +133,7 @@ template <typename T, typename State>
 __device__ 
 inline T unif_grand(State *state,  int id)
 {
-	return (T) curand_uniform(&state[id]);
+	return smartUniform<T>::get(&state[id]);
 }
 
 
@@ -109,151 +141,137 @@ template <typename T, typename State>
 __device__ 
 inline T unif_grand(State &state)
 {
-	return (T) curand_uniform(&state);
+	return smartUniform<T>::get(&state);
 }
 
 
-////MRG32k3a versions of the launchers. pass defaultMRG32kstate or your own states.
+////checks shared by the launchers below
+__host__ inline bool _validRandStates(const void *state)
+{
+	if (state != NULL) {return true;}
+	printf("Random states are not initialized. Call initDefaultRand() or initDefaultRand_MRG32k() first\n");
+	return false;
+}
+
+__host__ inline cudaError_t _randLaunchStatus()
+{
+	cudaError_t cudaStatus = cudaGetLastError();
+	if (cudaStatus != cudaSuccess) {
+		printf("Random number launch failed: %s\n", cudaGetErrorString(cudaStatus));
+	}
+	return cudaStatus;
+}
+
+////LAUNCHERS. state needs at least SMART_RAND_THREADS elements.
+////smartRandu: values between 0 and 1. for integers use smartRandr, since all values between 0 and 1 become 0.
+////smartRandr: values between min and max. for integers, min is included and max is not.
+
+////default generator (XORWOW)
+template <typename T> 
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState *state = defaultStates)
+{
+	if (!_validRandStates(state)) {return cudaErrorInvalidValue;}
+	generate_uniform_kernel<<<64, 64>>>(dev_Array, size, state);
+	return _randLaunchStatus();
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates)
+{
+	return smartRandu(dev_Array, sizeX * sizeY, state);
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates)
+{
+	return smartRandu(dev_Array, sizeX * sizeY * sizeZ, state);
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates)
+{
+	return smartRandu(dev_Array, sizeX * sizeY * sizeZ * sizeW, state);
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandState *state = defaultStates)
+{
+	if (!_validRandStates(state)) {return cudaErrorInvalidValue;}
+	generate_uniform_range_kernel<<<64, 64>>>(dev_Array, min, max, size, state);
+	return _randLaunchStatus();
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates)
+{
+	return smartRandr(dev_Array, min, max, sizeX * sizeY, state);
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates)
+{
+	return smartRandr(dev_Array, min, max, sizeX * sizeY * sizeZ, state);
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates)
+{
+	return smartRandr(dev_Array, min, max, sizeX * sizeY * sizeZ * sizeW, state);
+}
+
+////MRG32k3a: pass defaultMRG32kstate or your own states
 template <typename T> 
 __host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandStateMRG32k3a *state)
 {
+	if (!_validRandStates(state)) {return cudaErrorInvalidValue;}
 	generate_uniform_kernel<<<64, 64>>>(dev_Array, size, state);
-	return cudaGetLastError();
+	return _randLaunchStatus();
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandStateMRG32k3a *state)
+{
+	return smartRandu(dev_Array, sizeX * sizeY, state);
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandStateMRG32k3a *state)
+{
+	return smartRandu(dev_Array, sizeX * sizeY * sizeZ, state);
+}
+
+template <typename T> 
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandStateMRG32k3a *state)
+{
+	return smartRandu(dev_Array, sizeX * sizeY * sizeZ * sizeW, state);
 }
 
 template <typename T> 
 __host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandStateMRG32k3a *state)
 {
+	if (!_validRandStates(state)) {return cudaErrorInvalidValue;}
 	generate_uniform_range_kernel<<<64, 64>>>(dev_Array, min, max, size, state);
-	return cudaGetLastError();
+	return _randLaunchStatus();
 }
-
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState *state = defaultStates)
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandStateMRG32k3a *state)
 {
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_kernel<<<64, 64>>>(dev_Array, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
+	return smartRandr(dev_Array, min, max, sizeX * sizeY, state);
 }
-
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates)
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandStateMRG32k3a *state)
 {
-	smartSize size = sizeX * sizeY;
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_kernel<<<64, 64>>>(dev_Array, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
+	return smartRandr(dev_Array, min, max, sizeX * sizeY * sizeZ, state);
 }
-
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates)
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandStateMRG32k3a *state)
 {
-	smartSize size = sizeX * sizeY * sizeZ;
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_kernel<<<64, 64>>>(dev_Array, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
+	return smartRandr(dev_Array, min, max, sizeX * sizeY * sizeZ * sizeW, state);
 }
 
-
-template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates)
-{
-	smartSize size = sizeX * sizeY * sizeZ * sizeW;
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_kernel<<<64, 64>>>(dev_Array, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
-}
-
-
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandState *state = defaultStates)
-{
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_range_kernel<<<64, 64>>>(dev_Array, min, max, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
-}
-
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates)
-{
-	smartSize size = sizeX * sizeY;
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_range_kernel<<<64, 64>>>(dev_Array, min, max, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
-}
-
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates)
-{
-	smartSize size = sizeX * sizeY * sizeZ;
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_range_kernel<<<64, 64>>>(dev_Array, min, max, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
-}
-
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates)
-{
-	smartSize size = sizeX * sizeY * sizeZ * sizeW;
-	cudaError_t cudaStatus = cudaSuccess;
-    generate_uniform_range_kernel<<<64, 64>>>(dev_Array, min, max, size, state);
-	////check for launch errors
-	cudaStatus = cudaGetLastError();
-	if (cudaStatus != cudaSuccess) {
-		printf("Memory initialization launch failed: %s\n", cudaGetErrorString(cudaStatus));
-		//////goto Error;
-	}
-	return cudaStatus;
-}
 
 ////the host keeps its own copy of the default state pointers, which nvcc warns about
 #pragma nv_diagnostic push
