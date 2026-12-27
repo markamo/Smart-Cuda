@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (in development)
+
+A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. Needs C++17.
+
+- `smartOwn`, `smartKeep` and `smartBorrow`: memory that knows who frees it.
+- `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
+- `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
+- `smartOnDevice`: uses a GPU until the end of the scope.
+- Mistakes that used to crash or leak are reported: accidental copies and CPU memory passed to a kernel do not compile; wrong sizes, wrong kinds of pointer and double cleaning throw a `smartError`; kept memory that was never cleaned is listed when the program ends.
+
 ## 0.2.1 (unreleased)
 
 Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Windows.

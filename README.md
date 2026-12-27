@@ -646,7 +646,48 @@ __host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size
 * [SmartCUDA v 0.0.1(draft-release) - 16th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.0.1d)
 
 
+## v0.3 (in development)
+v0.3 is a new core built around one idea: **memory knows who owns it, and data moves with `=`**.
+
+```C++
+#include "smartCuda_lib/smartCuda_030.h"
+
+__global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
+{
+	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	if (i < c.size()) c[i] = a[i] + b[i];
+}
+
+int main()
+{
+	std::vector<float> x(1000, 1.5f), y(1000, 2.0f);
+
+	auto a = smartOwn<float>(1000); // GPU memory, freed automatically
+	auto b = smartOwn<float>(1000);
+	auto c = smartOwn<float>(1000);
+
+	a = x; // to the GPU
+	b = y;
+	add<<<4, 256>>>(a, b, c);
+	smartBorrow(x) = c; // and back, into the vector
+}
+```
+
+| | Who frees the memory | v0.2 |
+|---|---|---|
+| `smartOwn<T>(n)` | the variable, at the end of its scope | `scopeLocal` |
+| `smartKeep<T>(n)` | you, later, with `clean()`, `smartClean(pointer)` or `smartCleanAll()` | `scopeGlobal` |
+| `smartBorrow(pointer, n)` | someone else | `scopeBorrowed` |
+
+* Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartBorrow<smartHost>(pointer, n)`.
+* All of them take up to 4 dimensions. `slice(start, count)` borrows a part: elements in 1D, rows in 2D, planes in 3D. A slice or `borrow()` must not be used after the memory is freed.
+* `=` always copies data, and the sizes must match. `toVector()` copies everything to the CPU, and `get(i)` one element.
+* `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
+* Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed. Index checks in kernels are removed when `NDEBUG` is defined, as in CMake Release builds.
+
 ### Features under consideration for future releases
+- [ ] Live visualization of GPU data
+- [ ] Managed memory
 - [-] Smart Kernel
 - [-] Smart Device
 - [-] SmartArrayWrapper.apply_func()
