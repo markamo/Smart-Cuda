@@ -12,7 +12,6 @@
 
 #include <math.h>
 #include <atomic>
-#include <chrono>
 
 #define SMART_CPU 1
 
@@ -135,11 +134,35 @@ namespace smartDetail
 
 	class Mark
 	{
-		std::chrono::steady_clock::time_point time;
+		double time = 0;
 	public:
-		void record() { time = std::chrono::steady_clock::now(); }
-		static float milliseconds(const Mark &first, const Mark &last) { return std::chrono::duration<float, std::milli>(last.time - first.time).count(); }
+		void record() { time = seconds(); }
+		static float milliseconds(const Mark &first, const Mark &last) { return (float)((last.time - first.time) * 1000); }
 	};
+
+	inline void beginLabel(const char *) {}
+	inline void endLabel() {}
+
+	inline void describeDevice(char *text, size_t size)
+	{
+		char line[200];
+		findLine("/proc/cpuinfo", "model name", line, sizeof(line));
+		const char *name = strchr(line, ':');
+#ifdef _OPENMP
+		const int threads = omp_get_max_threads();
+#else
+		const int threads = 1;
+#endif
+		snprintf(text, size, "%s, %d thread%s", name != NULL ? name + 2 : "CPU", threads, threads == 1 ? "" : "s");
+	}
+	inline void describeSoftware(char *text, size_t size)
+	{
+#if defined(__clang__) || !defined(__GNUC__)
+		snprintf(text, size, "CPU version");
+#else
+		snprintf(text, size, "CPU version, GCC %d.%d", __GNUC__, __GNUC_MINOR__);
+#endif
+	}
 }
 
 SMART_END

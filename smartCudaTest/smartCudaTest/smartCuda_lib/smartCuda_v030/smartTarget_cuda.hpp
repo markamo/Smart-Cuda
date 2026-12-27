@@ -5,6 +5,10 @@
 #pragma once
 
 #include <cuda_runtime.h>
+#if __has_include(<nvtx3/nvToolsExt.h>)
+#include <nvtx3/nvToolsExt.h>
+#define SMART_LABELS
+#endif
 
 #define SMART_CUDA 1
 
@@ -139,4 +143,33 @@ namespace smartDetail
 			return result;
 		}
 	};
+
+	// names in the NVIDIA profilers
+	inline void beginLabel(const char *name)
+	{
+#ifdef SMART_LABELS
+		nvtxRangePushA(name);
+#else
+		(void)name;
+#endif
+	}
+	inline void endLabel()
+	{
+#ifdef SMART_LABELS
+		nvtxRangePop();
+#endif
+	}
+
+	inline void describeDevice(char *text, size_t size)
+	{
+		cudaDeviceProp info;
+		smartCheck(cudaGetDeviceProperties(&info, currentDevice()), "reading the name of the GPU");
+		snprintf(text, size, "%s", info.name);
+	}
+	inline void describeSoftware(char *text, size_t size)
+	{
+		char driver[64];
+		findLine("/sys/module/nvidia/version", "", driver, sizeof(driver));
+		snprintf(text, size, "CUDA %d.%d%s%s", CUDART_VERSION / 1000, CUDART_VERSION / 10 % 100, driver[0] ? ", driver " : "", driver);
+	}
 }

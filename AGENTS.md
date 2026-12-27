@@ -1,12 +1,12 @@
 # Writing code with Smart CUDA v0.3
 
-Smart CUDA is a header-only C++17 library for CUDA. Memory knows who frees it, `=` moves data, and you write normal kernels. This page is the whole API. Do not use names that are not listed here, and do not mix in the older v0.2 API (`smartArray`, `smartArrayWrapper`, `scopeLocal`).
+Smart CUDA is a header-only C++17 library for CUDA. The same program can also be compiled for the CPU. Memory knows who frees it, `=` moves data, and you write normal kernels. This page is the whole API. Do not use names that are not listed here, and do not mix in the older v0.2 API (`smartArray`, `smartArrayWrapper`, `scopeLocal`).
 
 ```C++
 #include "smartCuda_lib/smartCuda_030.h"
 
 // out[i, j] = in[i, j] * factor
-__global__ void scale(smartView<const float> in, smartView<float> out, float factor)
+smartCompute scale(smartView<const float> in, smartView<float> out, float factor)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return; // always check: there can be extra threads
@@ -28,7 +28,9 @@ int main()
 }
 ```
 
-Compile: `nvcc -std=c++17 -I<repo>/smartCudaTest/smartCudaTest file.cu`. Or with CMake: link to `smartCuda`.
+Compile: `nvcc -std=c++17 -I<repo>/smartCudaTest/smartCudaTest file.cu`. Or with CMake: link to `smartCuda`. Add `-O2 -DNDEBUG` for full speed (no index checks), and `-arch=sm_75` or whatever fits the GPU, or the first run can be slow.
+
+For the CPU, without CUDA: `g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -I<repo>/smartCudaTest/smartCudaTest -x c++ file.cu`. Or with CMake: `smartCudaCpuExecutable(name file.cu)`.
 
 ## Memory
 `T` is any plain data type. Sizes are `x`, or `x, y`, up to 4 dimensions. Without a location, memory is on the current GPU.
@@ -56,20 +58,27 @@ A copy is a snapshot, a borrow is the live state: `before = now;` keeps this mom
 * `a.size()`, `a.sizeX()`..`a.sizeW()`, `a.data()` (the pointer), `a.device()`, `a.owns()`, `a.clean()` (free now).
 
 ## Kernels
+* `smartCompute name(...)` starts a kernel. It means `__global__ void`, which works too. `smartAnywhere float name(...)` starts a function that kernels and normal code can call (`__host__ __device__`).
 * Parameters: `smartView<const T>` to read, `smartView<T>` to write, and plain values. Pass the `smartMemory` itself in the call, not `.data()`.
 * In a kernel: `a[i]` is the position in memory order, `a(x, y, z)` the element. `x` is the fastest direction: `a(x, y)` is `a[x + sizeX * y]`. Also `a.size()`, `a.sizeX()`...
 * `smartLaunch(kernel, n, arguments...)` runs it for every `smartX()` below `n`. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. It runs on the GPU that holds the arrays, and returns before the kernel is done.
-* Name the types of a template kernel: `smartLaunch(twice<float>, n, a);`
+* Name the types of a template kernel: `smartLaunch(twice<float>, n, a);`. With a comma, add parentheses: `smartLaunch((convert<int, float>), n, a, b);`
 * Atomics: `atomicAdd(&a[i], 1);`. `<<<blocks, threads>>>` works too, for example for shared memory.
+* Only on the GPU, so put them inside `#ifdef SMART_CUDA` if the program must also run on the CPU: `<<<>>>`, `threadIdx`, `blockIdx`, shared memory, Thrust, and all functions that start with `cuda`.
 * Do not read and write the same array if a thread needs its neighbours: write to a second array, then `swap`.
 
 ## Sorting, sums and scans
-Use Thrust, which comes with CUDA, on the pointers:
 ```C++
-#include <thrust/execution_policy.h>
-#include <thrust/reduce.h>
-float total = thrust::reduce(thrust::device, a.data(), a.data() + a.size());
+#include "smartCuda_lib/smartCuda_algorithms.h" // instead of smartCuda_030.h. compiles slower
+struct Above { float level; smartAnywhere bool operator()(float v) const { return v > level; } };
+
+double total = smartSum(a);                      // integers give a 64-bit integer
+float low = smartLowest(a), high = smartHighest(a); // NaN is left out. an empty array is an error
+smartSort(a);                                    // the array itself, smallest first, NaN last
+smartScan(a, out);                               // running total: a[0], a[0] + a[1]... out can be a
+auto big = smartFilter(a, Above{0.5f});          // new array with the elements for which it is true, in order
 ```
+They take a `smartMemory` in any location, also a `slice`, and run where the data is. For anything else on the GPU, use Thrust with the pointers: `thrust::reduce(thrust::device, a.data(), a.data() + a.size())`.
 
 ## Several GPUs
 `smartDeviceCount()` is the number of GPUs. Memory made inside `{ smartOnDevice gpu(1); ... }` is on GPU 1. All arrays of one kernel must be on the same GPU.
@@ -80,6 +89,22 @@ Failures throw `smartError` (a `std::exception`) with an explanation. `smartWait
 ## Checking results
 * `smartSave(a, "a.png");` saves 1D or 2D data as a picture, one pixel for each element. Optional: `low, high, smartGray`.
 * `smartStats s = smartMeasure(a);` gives `s.low`, `s.high`, `s.mean`, `s.count`, and `s.bad`, the number of NaN and infinite values.
+
+## Measuring time
+```C++
+smartTimer timer;                // starts now
+smartLaunch(scale, a.shape(), a, b, 2.0f);
+timer.print("scale");            // waits for the kernel. or timer.milliseconds(), timer.gpuMilliseconds(), timer.restart()
+
+smartBenchmark bench("scale");   // optional: the number of rounds, 31
+bench.add("before", [&] { ... });// the first is what the others are compared with
+bench.add("after", [&] { ... }); // each must do the same work every time it is called
+bench.run();
+bench.check(before, after, 1e-5);// are the results the same? with the largest difference allowed
+bench.print();                   // median, range, times faster
+bench.save("report.csv");        // or append. also bench.passed(), bench.milliseconds(1), bench.timesFaster(1)
+```
+The benchmark waits for kernels itself. `smartLabel label("name");` names a part of the program in NVIDIA Nsight, until the end of the scope. Pipelines name their stages by themselves.
 
 ## Pipelines
 For several steps on data of the same type and size. Each kernel has the input first, the output second, then its extra arguments:

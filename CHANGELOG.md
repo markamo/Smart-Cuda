@@ -8,6 +8,10 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
 - `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
 - `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
+- The same program can be compiled for the CPU with any C++17 compiler, without CUDA. Kernels run on all cores with OpenMP. All hardware calls are in one file for each target.
+- `smartCompute` and `smartAnywhere`: words for kernels and for functions that kernels can call, on every target.
+- `smartCuda_algorithms.h`: `smartSum`, `smartLowest`, `smartHighest`, `smartSort`, `smartScan` and `smartFilter`.
+- `smartTimer`, `smartBenchmark` with a check of the results and a CSV report, and `smartLabel` for NVIDIA Nsight.
 - `benchmarks/speed` compares the speed with plain CUDA and Thrust.
 - `AGENTS.md`: the whole API on one page, for AI agents. `benchmarks/agents` compares it with plain CUDA.
 - `smartWindow` in `smartCuda_window.h`: shows 1D and 2D data live. Optional, needs GLFW and OpenGL. `examples/heat.cu` is a live heat simulation.

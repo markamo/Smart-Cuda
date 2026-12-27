@@ -652,7 +652,7 @@ v0.3 is a new core built around one idea: **memory knows who owns it, and data m
 ```C++
 #include "smartCuda_lib/smartCuda_030.h"
 
-__global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
+smartCompute add(smartView<const float> a, smartView<const float> b, smartView<float> c)
 {
 	smartSize i = smartX();
 	if (i < c.size()) c[i] = a[i] + b[i];
@@ -684,12 +684,51 @@ int main()
 * **A copy is a snapshot, a borrow is the live state.** `before = now;` keeps this moment. `now.borrow()` always shows the current values.
 * `=` always copies data, and the sizes must match. `toVector()` copies everything to the CPU, and `get(i)` one element.
 * `smartLaunch(kernel, n, arguments...)` runs a kernel for each `smartX()` below `n`, and chooses the blocks and threads. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. There can be a few more threads than elements, so kernels must check their position. It runs on the GPU that holds the arrays. `<<<blocks, threads>>>` still works too.
+* `smartCompute` starts a kernel, and `smartAnywhere` a function that kernels and normal code can call. They stand for `__global__ void` and `__host__ __device__`, which work too.
 * `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
 * Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed. Index checks in kernels are removed when `NDEBUG` is defined, as in CMake Release builds.
 
 **Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline of 4 stages about 9 us. Define `NDEBUG` for full speed: it removes the index checks.
 
 **Using an AI agent?** Give it [AGENTS.md](AGENTS.md): the whole v0.3 API on one page. In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
+
+### Without a GPU
+The same `.cu` file can be compiled for the CPU, with no CUDA installed. Kernels then run on all cores:
+```
+g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -IsmartCudaTest/smartCudaTest -x c++ examples/add_v030.cu -o add
+```
+With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler, `cmake -B build` builds the CPU versions of the examples and tests, whose names end with `Cpu`.
+
+* Own, keep, borrow, `=`, `smartLaunch`, atomics, pipelines, windows and everything below mean the same on both.
+* `<<<>>>`, `threadIdx`, shared memory and calls to CUDA or Thrust only exist on the GPU. Put them inside `#ifdef SMART_CUDA`. A kernel started with `<<<>>>` must be changed to `smartLaunch`.
+* "GPU" memory is normal memory here, but the rules stay the same. One mistake is not noticed: borrowing a CPU pointer as GPU memory.
+* All hardware calls are in `smartTarget_cuda.hpp` and `smartTarget_cpu.hpp`. Another kind of accelerator needs one more file like them.
+
+### Algorithms
+```C++
+#include "smartCuda_lib/smartCuda_algorithms.h"
+
+struct Above { float level; smartAnywhere bool operator()(float v) const { return v > level; } };
+
+double total = smartSum(a);
+float low = smartLowest(a), high = smartHighest(a); // NaN is left out
+smartSort(a);                                       // smallest first, NaN last
+smartScan(a, out);                                  // running total
+auto big = smartFilter(a, Above{0.5f});             // the elements for which it is true
+```
+On the GPU they use Thrust, which comes with CUDA. On the CPU they use all cores. They have their own header because Thrust takes long to compile: about 9 s more for a small program.
+
+### Measuring
+```C++
+smartBenchmark bench("blur, 1024 x 1024");
+bench.add("before", [&] { ... });
+bench.add("after", [&] { ... });
+bench.run();                         // many rounds, in which they take turns
+bench.check(before, after, 1e-5);    // are the results the same?
+bench.print();
+bench.save("report.csv");            // with the GPU, the versions and the date
+```
+It shows the median, the range of the middle 80% of the rounds, and how many times faster each version is, or that there is no clear difference. `smartTimer` measures any part of a program, and `smartLabel` names it in NVIDIA Nsight. The [example](examples/benchmark.cu) compares a normal loop with a kernel: `./build/benchmarkExample` on the GPU, and `./build/benchmarkExampleCpu` on all cores.
 
 ### Live view
 ![Heat simulation](docs/heat.png)
@@ -721,8 +760,8 @@ Run the [heat simulation](examples/heat.cu) with `./build/heatExample`, and hold
 
 A pipeline runs your own functions one after the other. You write the kernels, and it owns the memory in between:
 ```C++
-__global__ void blur(smartView<const float> in, smartView<float> out, int radius);
-__global__ void edges(smartView<const float> in, smartView<float> out);
+smartCompute blur(smartView<const float> in, smartView<float> out, int radius);
+smartCompute edges(smartView<const float> in, smartView<float> out);
 
 smartPipeline<float> p;
 p.add("blur", blur, 3);              // a kernel, and its extra arguments
@@ -748,14 +787,14 @@ Run the [example](examples/pipeline.cu) with `./build/pipelineExample`.
 - [-] Smart Device
 - [-] SmartArrayWrapper.apply_func()
 - [ ] SmartArrayWrapper.apply_funcAsync()
-- [ ] SmartArrayWrapper.sort()
+- [-] SmartArrayWrapper.sort() (`smartSort` in v0.3)
 - [ ] SmartArrayWrapper.sortAsync()
-- [ ] SmartArrayWrapper.reduce()
-- [ ] SmartArrayWrapper.scan()
+- [-] SmartArrayWrapper.reduce() (`smartSum`, `smartLowest` and `smartHighest` in v0.3)
+- [-] SmartArrayWrapper.scan() (`smartScan` in v0.3)
 - [ ] Smart Array Wrapper basic mathematical operators
 - [-] Full integration with STL::array and STL::vector
 - [-] Full integration with Thrust::host_vector and Thrust::device_vector
-- [ ] Basic integration with OpenCL, OpenMP, TBB, and C++ AMP 
+- [-] Basic integration with OpenCL, OpenMP, TBB, and C++ AMP (v0.3 runs on the CPU with OpenMP; AMD and others to do) 
 - [ ] Integration with other CUDA libraries 
 - [-] Multi-Host and Multi-Device data allocation and management
 - [ ] Etc.
