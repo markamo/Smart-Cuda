@@ -692,6 +692,73 @@ int main()
 
 **Using an AI agent?** Give it [AGENTS.md](AGENTS.md): the whole v0.3 API on one page. In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
 
+### Compared with CUDA and Thrust
+The same small program, which copies a picture to the GPU, blurs it and copies it back. All four are in [benchmarks/compare](benchmarks/compare) and give the same result:
+
+| | Lines | Characters, without spaces |
+|---|---|---|
+| Plain CUDA | 30 | 938 |
+| Thrust | 27 | 680 |
+| Smart CUDA, with a kernel | 16 | 452 |
+| Smart CUDA, with `smartFor` | 13 | 279 |
+
+| What you have to do | Plain CUDA | Thrust | Smart CUDA |
+|---|---|---|---|
+| Free the memory | yourself | automatic | automatic |
+| Copy data | pointer, bytes and direction | `=` or `copy` | `=` |
+| Choose blocks and threads | yourself | automatic | automatic |
+| Find a 2D position | `i + w * j` | `k % w`, `k / w` | `in(i, j)` |
+| Find errors | check every call | exceptions | exceptions |
+| Use memory of other code | pointer | wrapped pointer | `smartBorrow` |
+| See the data live | build it yourself | build it yourself | `window.show(a)` |
+
+This is one small example, written by the authors of Smart CUDA. Thrust has many more algorithms, and plain CUDA gives full control over shared memory, streams and textures. Both have more users, documentation and testing. You can use them together with Smart CUDA.
+
+### A for loop on the GPU
+```C++
+std::vector<float> a(n), b(n), c(n);
+float factor = 2;
+smartFor(i, n, a, b, c) { c[i] = a[i] * factor + b[i]; };              // note the ; at the end
+smartFor2D(i, j, w, h, in, out) { out(i, j) = in(i, j) * 2; };
+```
+After the size come the names of the arrays that the loop uses, up to 8. Everything else, such as `factor`, is copied into the loop and cannot be changed there. With nvcc, add `--extended-lambda`. With CMake, this is automatic.
+
+* **GPU arrays** are used directly. **CPU arrays** (`std::vector`, C arrays, `smartHost` memory) are copied to the GPU, and back afterwards unless they are `const`. That happens for every loop, so keep data for several loops on the GPU with `smartOwn`.
+* `return` skips to the next step, like `continue`. There is no `break`.
+* Use `smartSum` instead of `sum += a[i]`, which does not compile.
+
+**When is it worth it?** Compared with a normal `for` on one core, TITAN RTX, from the [example](examples/loop.cu):
+
+| Loop | `smartFor` with vectors | with data on the GPU |
+|---|---|---|
+| 1000 elements, `a * 2 + 1` | 350 times **slower** | 26 times **slower** |
+| 10 million elements, `a * 2 + 1` | 5 times **slower** | 52 times faster |
+| 100 000 elements, a sum of 200 sines | 365 times faster | |
+
+So it pays if there is a lot of work for each element, or if the data stays on the GPU.
+
+**Choosing where it runs:** `smartForOn(place, i, n, ...)` and `smartForOn2D(place, i, j, w, h, ...)`:
+
+| Place | |
+|---|---|
+| `smartGpu` | on the GPU, like `smartFor` |
+| `smartCores` | on all cores of the CPU. With nvcc and without CMake, add `-Xcompiler -fopenmp -lgomp` |
+| `smartInOrder` | on one core, step by step, like a normal `for` |
+| `smartOrderCheck` | in order, and once more backwards: an error if the results are different |
+| `smartGroups(d)` | step `i` may use results of step `i - d` and before: `d` steps at a time. In 2D, `d` rows at a time |
+| `smartWave()` | 2D: a step may use the results to the left, above, and above left. One diagonal at a time |
+
+In a program compiled by nvcc, light loops on the CPU are much slower than a normal `for`, because the compiler cannot simplify them. The CPU places are for comparing, checking and heavy loops.
+
+**If steps depend on each other**, a parallel loop gives wrong results without any error. Test a loop with `smartOrderCheck` before you trust it. It finds a dependency such as `a[i] = a[i - 1] + 1`, but only if it matters for the data you test with. Then:
+
+* a running total is `smartScan`, and a sum is `smartSum`
+* neighbours from the state before: write to a second array, then `swap`
+* needs results from further back, the row above, or the left and upper neighbours: `smartGroups` or `smartWave`. Add `smartOrderCheck` to check these too: `smartGroups(4, smartOrderCheck)`
+* anything else: `smartInOrder`
+
+Groups and waves need a kernel for each part, so the parts must be large. A wave over 8000 x 8000 elements was 3.8 times faster than a normal loop on the GPU, but one over 1000 x 1000 was 2.2 times slower. On the CPU, waves were slower at both sizes.
+
 ### Without a GPU
 The same `.cu` file can be compiled for the CPU, with no CUDA installed. Kernels then run on all cores:
 ```

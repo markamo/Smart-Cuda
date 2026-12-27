@@ -9,6 +9,8 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
 - `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
 - The same program can be compiled for the CPU with any C++17 compiler, without CUDA. Kernels run on all cores with OpenMP. All hardware calls are in one file for each target.
+- `smartFor` and `smartFor2D`: a for loop that runs on the GPU, also with a `std::vector`. `smartForOn` chooses the GPU or the CPU, checks if the steps depend on each other, and runs loops with some dependencies in groups or waves.
+- `benchmarks/compare`: the same program in plain CUDA, Thrust and Smart CUDA.
 - `smartCompute` and `smartAnywhere`: words for kernels and for functions that kernels can call, on every target.
 - `smartCuda_algorithms.h`: `smartSum`, `smartLowest`, `smartHighest`, `smartSort`, `smartScan` and `smartFilter`.
 - `smartTimer`, `smartBenchmark` with a check of the results and a CSV report, and `smartLabel` for NVIDIA Nsight.

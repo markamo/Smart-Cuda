@@ -116,6 +116,31 @@ namespace smartDetail
 #endif
 		for (int part = 0; part < parts; part++) work(part, partStart(size, part, parts), partStart(size, part + 1, parts));
 	}
+
+	// runs work(from, to) for all steps below total, on all cores with OpenMP.
+	// starts on one core, and only wakes the others if about 1 ms of work is left: on a busy computer that takes a while
+	template <typename F> void onAllCores(smartSize total, const F &work)
+	{
+#ifdef _OPENMP
+		smartSize done = 0;
+		const double start = seconds();
+		for (smartSize count = 1; done < total; count *= 2)
+		{
+			const smartSize end = total - done < count ? total : done + count;
+			work(done, end);
+			done = end;
+			const double spent = seconds() - start;
+			if (spent > 50e-6 && spent / done * (total - done) > 1e-3) break;
+		}
+		if (done == total) return;
+		// a few parts for each core, so that one with little work can take over from others
+		const smartSize left = total - done, wanted = (smartSize)omp_get_max_threads() * 8, parts = left < wanted ? left : wanted;
+		#pragma omp parallel for schedule(dynamic, 1)
+		for (smartSize part = 0; part < parts; part++) work(done + partStart(left, part, parts), done + partStart(left, part + 1, parts));
+#else
+		work((smartSize)0, total);
+#endif
+	}
 }
 
 SMART_END

@@ -13,10 +13,19 @@ endif()
 # Header-only library: link to smartCuda, then #include "smartCuda_lib/smartCuda.h"
 add_library(smartCuda INTERFACE)
 target_include_directories(smartCuda INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/smartCudaTest/smartCudaTest)
+target_compile_options(smartCuda INTERFACE $<$<COMPILE_LANGUAGE:CUDA>:--extended-lambda>) # for smartFor
+
+# all cores of the CPU, also in programs for the GPU
+find_package(OpenMP COMPONENTS CXX)
+if(OpenMP_CXX_FOUND)
+  target_link_libraries(smartCuda INTERFACE OpenMP::OpenMP_CXX)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(smartCuda INTERFACE $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-fopenmp>)
+  endif()
+endif()
 
 # v0.3 without a GPU: the same .cu file, compiled for the CPU
 #     smartCudaCpuExecutable(name file.cu)
-find_package(OpenMP COMPONENTS CXX)
 function(smartCudaCpuExecutable name)
   set(sources)
   foreach(file ${ARGN})
@@ -29,9 +38,6 @@ function(smartCudaCpuExecutable name)
   add_executable(${name} ${sources})
   target_link_libraries(${name} PRIVATE smartCuda)
   target_compile_features(${name} PRIVATE cxx_std_17)
-  if(OpenMP_CXX_FOUND)
-    target_link_libraries(${name} PRIVATE OpenMP::OpenMP_CXX)
-  endif()
 endfunction()
 
 # smartWindow, for live views: link to smartCudaWindow, then #include "smartCuda_lib/smartCuda_window.h"
@@ -83,6 +89,9 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 
     smartProgram(smartCudaTestsV030 tests/tests_v030.cu)
     smartProgram(addExample examples/add_v030.cu)
+    smartProgram(smartCudaTestsFor tests/tests_for.cu)
+    add_test(NAME smartCudaTestsFor${end} COMMAND smartCudaTestsFor${end})
+    smartProgram(loopExample examples/loop.cu)
     smartProgram(benchmarkExample examples/benchmark.cu)
     smartProgram(smartCudaTestsTimer tests/tests_timer.cu)
     add_test(NAME smartCudaTestsTimer${end} COMMAND smartCudaTestsTimer${end})
