@@ -137,6 +137,13 @@ static void testCopy()
 	a = a;
 	CHECK(a.get(11) == 11);
 
+	auto s = smartOwn<int>(2), t = smartOwn<int>(3);
+	s = {1, 2};
+	t = {3, 4, 5};
+	int *sBefore = s.data(), *tBefore = t.data();
+	swap(s, t);
+	CHECK(s.data() == tBefore && t.data() == sBefore && s.size() == 3 && s.get(2) == 5 && t.get(0) == 1);
+
 	CHECK_ERROR(a = std::vector<float>(5));
 	CHECK_ERROR((h(0, 3)));
 	CHECK_ERROR(a.get(12));

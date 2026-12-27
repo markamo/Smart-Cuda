@@ -685,8 +685,31 @@ int main()
 * `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
 * Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed. Index checks in kernels are removed when `NDEBUG` is defined, as in CMake Release builds.
 
+### Live view
+![Heat simulation](docs/heat.png)
+
+`smartWindow` shows data while it is being computed:
+```C++
+#include "smartCuda_lib/smartCuda_window.h"
+
+smartWindow window(800, 800, "heat");
+while (window.isOpen())              // until it is closed, or Escape is pressed
+{
+	spread<<<blocks, threads>>>(now, next);
+	swap(now, next);                 // exchanges the arrays without copying
+	window.show(now, 0, 1);          // black is 0, yellow is 1
+}
+```
+The window lends its graphics memory to CUDA, so data on the GPU that draws the screen never passes through the CPU. Data on the CPU or on another GPU is copied first, and it also works where CUDA cannot share with the display, such as a virtual screen.
+
+* `show(data)` without a range uses the smallest and largest values. `show(data.slice(z, 1))` shows one plane of a 3D array.
+* `mouse(i, j)` tells which element is being clicked, and `save("picture.ppm")` saves the picture.
+* Needs GLFW and OpenGL. It is built if GLFW is installed (`sudo apt install libglfw3-dev`). Otherwise `cmake -B build -DSMARTCUDA_WINDOW=ON` downloads it.
+
+Run the [heat simulation](examples/heat.cu) with `./build/heatExample`, and hold the left mouse button to add heat.
+
 ### Features under consideration for future releases
-- [ ] Live visualization of GPU data
+- [-] Live visualization of GPU data (heatmaps done; line plots and 3D points to do)
 - [ ] Managed memory
 - [-] Smart Kernel
 - [-] Smart Device

@@ -7,6 +7,8 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `smartOwn`, `smartKeep` and `smartBorrow`: memory that knows who frees it.
 - `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
 - `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
+- `smartWindow` in `smartCuda_window.h`: shows 1D and 2D data live. Optional, needs GLFW and OpenGL. `examples/heat.cu` is a live heat simulation.
+- `swap(a, b)`: exchanges two arrays without copying.
 - `smartOnDevice`: uses a GPU until the end of the scope.
 - Mistakes that used to crash or leak are reported: accidental copies and CPU memory passed to a kernel do not compile; wrong sizes, wrong kinds of pointer and double cleaning throw a `smartError`; kept memory that was never cleaned is listed when the program ends.
 
