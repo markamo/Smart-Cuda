@@ -131,6 +131,51 @@ namespace smartDetail
 	}
 
 	////////////////////////////////////////////////////////////////////////////
+	// solid balls: for each pixel, the smallest number wins. the distance is in its high half, the color in the low half
+
+	const unsigned long long nothing = ~0ull;
+
+	template <typename P>
+	smartCompute addBall(smartView<const P> points, smartView<const float> values, smartView<unsigned long long> nearest, int w, int h, Eye eye, PointStyle style)
+	{
+		smartSize n = smartX();
+		if (n >= points.size()) return;
+		float px, py, depth;
+		if (!eye.project(Vector{points[n].x, points[n].y, points[n].z}, px, py, depth) || depth <= style.radius) return;
+		float r = style.radius * eye.focal / depth;
+		if (r < 0.75f) r = 0.75f; // far away: still one pixel
+		if (!(px > -r && py > -r && px < w + r && py < h + r)) return;
+		uchar4 color = style.colored ? colorOf(scaled(values[n], style.range), smartHeat) : make_uchar4(130, 190, 255, 255);
+		int x0 = (int)floorf(px - r), x1 = (int)(px + r), y0 = (int)floorf(py - r), y1 = (int)(py + r);
+		if (x0 < 0) x0 = 0;
+		if (y0 < 0) y0 = 0;
+		if (x1 >= w) x1 = w - 1;
+		if (y1 >= h) y1 = h - 1;
+		for (int y = y0; y <= y1; y++)
+			for (int x = x0; x <= x1; x++)
+			{
+				float dx = (x + 0.5f - px) / r, dy = (y + 0.5f - py) / r, rest = 1 - dx * dx - dy * dy;
+				if (rest <= 0) continue;
+				float front = sqrtf(rest), distance = depth - style.radius * front;
+				float above = eye.up.y * -dy + eye.right.y * dx - eye.forward.y * front;
+				uchar4 c = shade(color, 0.2f + 0.45f * front + 0.35f * (0.5f + 0.5f * above));
+				unsigned int bits;
+				memcpy(&bits, &distance, sizeof(bits)); // larger positive floats have larger bits
+				atomicMin(&nearest[x + (smartSize)w * y], (unsigned long long)bits << 32 | (unsigned int)c.x << 16 | (unsigned int)c.y << 8 | c.z);
+			}
+	}
+	template <typename Pixel>
+	smartCompute ballsToPixels(smartView<unsigned long long> nearest, smartView<Pixel> pixels)
+	{
+		smartSize i = smartX();
+		if (i >= pixels.size()) return;
+		unsigned long long v = nearest[i];
+		pixels[i] = v == nothing ? background() : make_uchar4((unsigned char)(v >> 16 & 255), (unsigned char)(v >> 8 & 255), (unsigned char)(v & 255), 255);
+	}
+	template <typename Number>
+	smartCompute emptyPixels(smartView<Number> nearest) { if (smartX() < nearest.size()) nearest[smartX()] = nothing; }
+
+	////////////////////////////////////////////////////////////////////////////
 	// volumes: follows a ray through the elements for each pixel. positions are in elements
 
 	struct VolumeStyle { smartVolumeStyle style; float level; Range range; };
@@ -307,6 +352,14 @@ namespace smartDetail
 		smartLaunch(addPoint<typename std::remove_const<P>::type>, points.size(), points, values, light, (int)w, (int)h, eye, style);
 		smartLaunch(lightToPixels<uchar4>, pixels.size(), light, pixels);
 	}
+	template <typename P>
+	void drawBalls(const smartMemory<P> &points, const smartMemory<float> &values, const smartMemory<unsigned long long> &nearest, const smartMemory<uchar4> &pixels,
+		smartSize w, smartSize h, const Eye &eye, const PointStyle &style)
+	{
+		smartLaunch(emptyPixels<unsigned long long>, nearest.size(), nearest);
+		smartLaunch(addBall<typename std::remove_const<P>::type>, points.size(), points, values, nearest, (int)w, (int)h, eye, style);
+		smartLaunch(ballsToPixels<uchar4>, pixels.size(), nearest, pixels);
+	}
 	template <typename T>
 	void drawVolume(const smartMemory<T> &data, const smartMemory<uchar4> &pixels, smartSize w, smartSize h, smartCamera camera, const VolumeStyle &how)
 	{
@@ -364,6 +417,31 @@ template <typename P, int location>
 	const smartCamera &camera = smartCamera(), float radius = 0.01f, float brightness = 1)
 {
 	return smartDrawPoints(points, smartMemory<float, location>(), w, h, camera, radius, brightness);
+}
+
+// points as solid balls, which hide what is behind them. values, one for each point, choose the colors
+template <typename P, int location>
+[[nodiscard]] smartMemory<uchar4> smartDrawBalls(const smartMemory<P, location> &points, const smartMemory<float, location> &values, smartSize w, smartSize h,
+	const smartCamera &camera = smartCamera(), float radius = 0.02f, float low = NAN, float high = NAN)
+{
+	smartDetail::checkSize(w, h);
+	smartDetail::checkPoints(points, values);
+	return smartDetail::withDevice(points, [&](const auto &p) {
+		return smartDetail::withDevice(values, [&](const auto &v) {
+			auto pixels = smartOwn<uchar4>(w, h);
+			auto nearest = smartOwn<unsigned long long>(w * h);
+			const bool colored = v.size() > 0;
+			smartDetail::PointStyle style = {radius, 1, colored ? smartDetail::rangeOf(v, low, high) : smartDetail::Range{0, 1}, colored};
+			smartDetail::drawBalls(p, v, nearest, pixels, w, h, smartDetail::eyeOf(camera, w, h), style);
+			smartWait();
+			return pixels;
+		});
+	});
+}
+template <typename P, int location>
+[[nodiscard]] smartMemory<uchar4> smartDrawBalls(const smartMemory<P, location> &points, smartSize w, smartSize h, const smartCamera &camera = smartCamera(), float radius = 0.02f)
+{
+	return smartDrawBalls(points, smartMemory<float, location>(), w, h, camera, radius);
 }
 
 // 3D data. the longest side goes from -1 to 1. without a level, it is halfway between low and high

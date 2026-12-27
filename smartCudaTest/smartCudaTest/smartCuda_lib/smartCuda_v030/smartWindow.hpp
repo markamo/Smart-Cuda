@@ -108,6 +108,7 @@ class smartWindow
 	smartDetail::Vector box = {1, 1, 1}, voxels = {0, 0, 0}; // half the size of the scene, and the elements of a volume
 	smartDetail::Eye eye = {};
 	smartMemory<unsigned int> light;       // for points
+	smartMemory<unsigned long long> nearest; // for balls
 	double scrolled = 0, dragX = 0, dragY = 0;
 	bool dragging = false;
 	struct Axes { bool on; char name[3][48]; float from[3], to[3]; } axis = {};
@@ -507,6 +508,33 @@ class smartWindow
 	static void onScroll(GLFWwindow *w, double, double y) { ((smartWindow *)glfwGetWindowUserPointer(w))->scrolled += y; }
 	smartDetail::Vector middle = {0, 0, 0}; // of the scene
 
+	// points or balls. buffer has some numbers for each pixel, for the drawing
+	template <typename P, int location, typename B, typename F>
+	void showScene(const smartMemory<P, location> &points, const smartMemory<float, location> &values, smartMemory<B> &buffer, smartSize numbers,
+		float radius, float brightness, float low, float high, const F &drawing)
+	{
+		smartDetail::checkPoints(points, values);
+		smartDetail::withDevice(points, [&](const auto &p) {
+			smartDetail::withDevice(values, [&](const auto &v) {
+				const bool colored = v.size() > 0;
+				smartDetail::PointStyle style = {radius, brightness, colored ? smartDetail::rangeOf(v, low, high) : smartDetail::Range{0, 1}, colored};
+				smartSize w, h;
+				turnCamera();
+				prepareScene(w, h, camera);
+				middle = {camera.x, camera.y, camera.z};
+				box = {camera.radius, camera.radius, camera.radius};
+				voxels = {0, 0, 0};
+				if (buffer.size() != w * h * numbers || buffer.device() != p.device())
+				{
+					smartOnDevice on(p.device());
+					auto fresh = smartOwn<B>(w * h * numbers);
+					swap(buffer, fresh);
+				}
+				present(w, h, p.device(), [&](const smartMemory<uchar4> &pixels) { drawing(p, v, buffer, pixels, w, h, eye, style); });
+			});
+		});
+	}
+
 public:
 	smartCamera camera; // for 3D. the mouse changes it, and so can you
 
@@ -612,31 +640,35 @@ public:
 	template <typename P, int location>
 	void showPoints(const smartMemory<P, location> &points, const smartMemory<float, location> &values, float radius = 0.01f, float brightness = 1, float low = NAN, float high = NAN)
 	{
-		smartDetail::checkPoints(points, values);
-		smartDetail::withDevice(points, [&](const auto &p) {
-			smartDetail::withDevice(values, [&](const auto &v) {
-				const bool colored = v.size() > 0;
-				smartDetail::PointStyle style = {radius, brightness, colored ? smartDetail::rangeOf(v, low, high) : smartDetail::Range{0, 1}, colored};
-				smartSize w, h;
-				turnCamera();
-				prepareScene(w, h, camera);
-				middle = {camera.x, camera.y, camera.z};
-				box = {camera.radius, camera.radius, camera.radius};
-				voxels = {0, 0, 0};
-				if (light.size() != w * h * 3 || light.device() != p.device())
-				{
-					smartOnDevice on(p.device());
-					auto fresh = smartOwn<unsigned int>(w * h * 3);
-					swap(light, fresh);
-				}
-				present(w, h, p.device(), [&](const smartMemory<uchar4> &pixels) { smartDetail::drawPoints(p, v, light, pixels, w, h, eye, style); });
-			});
-		});
+		showScene(points, values, light, 3, radius, brightness, low, high, [](const auto &...all) { smartDetail::drawPoints(all...); });
 	}
 	template <typename P, int location>
 	void showPoints(const smartMemory<P, location> &points, float radius = 0.01f, float brightness = 1)
 	{
 		showPoints(points, smartMemory<float, location>(), radius, brightness);
+	}
+
+	// 3D points as solid balls, which hide what is behind them
+	template <typename P, int location>
+	void showBalls(const smartMemory<P, location> &points, const smartMemory<float, location> &values, float radius = 0.02f, float low = NAN, float high = NAN)
+	{
+		showScene(points, values, nearest, 1, radius, 1, low, high, [](const auto &...all) { smartDetail::drawBalls(all...); });
+	}
+	template <typename P, int location>
+	void showBalls(const smartMemory<P, location> &points, float radius = 0.02f)
+	{
+		showBalls(points, smartMemory<float, location>(), radius);
+	}
+
+	// a finished picture, with your own colors
+	template <int location>
+	void show(const smartMemory<uchar4, location> &picture)
+	{
+		if (picture.size() == 0 || picture.sizeZ() > 1 || picture.sizeW() > 1) smartFail("this is not a picture");
+		smartDetail::withDevice(picture, [&](const auto &p) {
+			show2D(p.sizeX(), p.sizeY());
+			present(p.sizeX(), p.sizeY(), p.device(), [&](const smartMemory<uchar4> &pixels) { pixels.borrow() = p; });
+		});
 	}
 
 	// 3D data: smartGlow, smartSurface or smartVoxels. without a level, it is halfway between low and high
@@ -730,6 +762,9 @@ public:
 		marks.push_back(m);
 	}
 	void clearLabels() { marks.clear(); }
+
+	// how far the mouse wheel was turned since the last call, for 2D. in 3D it zooms
+	double scroll() { double s = scrolled; scrolled = 0; return s; }
 
 	// true once each time a key is pressed: pressed(GLFW_KEY_SPACE), pressed('A')
 	bool pressed(int key)

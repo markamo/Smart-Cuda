@@ -74,6 +74,7 @@ smartFor(i, n, a, b) { b[i] = a[i] * factor; };                 // names of the 
 smartFor2D(i, j, w, h, in, out) { out(i, j) = in(i, j) * 2; };
 ```
 * The arrays are `smartMemory`, `std::vector` or C arrays, by variable name only (no `a.slice(...)`: name it first). Inside, they are a `smartView`. CPU arrays are copied to the GPU and back for every loop, not back if `const`: use `smartOwn` memory for several loops. After a loop with only GPU arrays, call `smartWait()` if you need it to be done.
+* Not inside a constructor or a private function of a class: nvcc refuses it.
 * Every array must be listed. Other variables are copied in and are read-only. `return` skips a step. No bounds check is needed for `i` and `j` themselves.
 * All steps run at the same time. `smartForOn(place, i, n, ...)` and `smartForOn2D(place, i, j, w, h, ...)` choose: `smartGpu`, `smartCores` (all CPU cores), `smartInOrder` (like a normal loop), `smartOrderCheck` (throws if steps depend on each other), `smartGroups(d)` (a step may use results from `d` or more steps, or rows in 2D, before), `smartWave()` (2D: from the left, above, above left). No atomics in `smartForOn`.
 
@@ -98,7 +99,7 @@ Failures throw `smartError` (a `std::exception`) with an explanation. `smartWait
 
 ## Checking results
 * `smartSave(a, "a.png");` saves 1D or 2D data as a picture, one pixel for each element. Optional: `low, high, smartGray`.
-* `smartSave(smartDrawVolume(a, 800, 600, camera, smartSurface, level), "a.png");` draws 3D data without a window. Also `smartDrawPoints(points, 800, 600, camera, radius)` or `smartDrawPoints(points, values, 800, 600, camera, radius)`, and `smartDrawContours(a, 800, 600, levels)`. `smartCamera camera;` has `x, y, z` (where it looks), `radius` (size of the scene), `yaw`, `pitch` and `zoom`, and is optional.
+* `smartSave(smartDrawVolume(a, 800, 600, camera, smartSurface, level), "a.png");` draws 3D data without a window. Also `smartDrawBalls(points, 800, 600, camera, radius)`, `smartDrawPoints(points, 800, 600, camera, radius)` or `smartDrawPoints(points, values, 800, 600, camera, radius)`, and `smartDrawContours(a, 800, 600, levels)`. `smartCamera camera;` has `x, y, z` (where it looks), `radius` (size of the scene), `yaw`, `pitch` and `zoom`, and is optional.
 * `smartStats s = smartMeasure(a);` gives `s.low`, `s.high`, `s.mean`, `s.count`, and `s.bad`, the number of NaN and infinite values.
 
 ## Measuring time
@@ -135,6 +136,6 @@ The input is borrowed if it is on the GPU: do not free or change it while you lo
 smartWindow window(800, 600, "title");
 while (window.isOpen()) { /* launch kernels */ window.show(a, 0, 1); }
 ```
-`showContours(a, levels, low, high)` for 2D, `showPoints(points, radius)` or `showPoints(points, values, radius)` for `float3` or `float4` points in a scene from -1 to 1 (else set `window.camera.radius`), `showVolume(a, style, level, low, high)` for 3D data, with style `smartGlow`, `smartSurface` or `smartVoxels`. The mouse turns and zooms 3D. `axes("x", "y", x0, x1, y0, y1)` or `axes3D("x", "y", "z", x0, x1, y0, y1, z0, z1)` stay until `noAxes()`, `label(x, y, "text")` or `label(x, y, z, "text")` until `clearLabels()`, and `label("text")` writes in the corner. `saveWindow("a.png")` saves all of it.
+`showContours(a, levels, low, high)` for 2D, `showPoints(points, radius)` or `showPoints(points, values, radius)` for `float3` or `float4` points in a scene from -1 to 1 (else set `window.camera.radius`), `showBalls(points, radius)` or `showBalls(points, values, radius)` for solid balls, `show(picture)` for your own colors in a 2D `smartMemory<uchar4>`, `showVolume(a, style, level, low, high)` for 3D data, with style `smartGlow`, `smartSurface` or `smartVoxels`. The mouse turns and zooms 3D. `axes("x", "y", x0, x1, y0, y1)` or `axes3D("x", "y", "z", x0, x1, y0, y1, z0, z1)` stay until `noAxes()`, `label(x, y, "text")` or `label(x, y, z, "text")` until `clearLabels()`, and `label("text")` writes in the corner. `saveWindow("a.png")` saves all of it. `mouse(i, j)` is true while the left button is held, with the element under it (2D only). `scroll()` is how far the wheel was turned since the last call (2D), and `pressed(GLFW_KEY_SPACE)` is true once for each press.
 
 `show(a, low, high)` draws 1D or 2D data as colors. Without `low` and `high` it uses the smallest and largest values. `window.show(p)` shows a pipeline, `window.compare(before, after)` two arrays with a divider, and `window.overlay(data, effect)` an effect on top of the data. Link to `smartCudaWindow` with CMake, or add `-lglfw -lGL`.

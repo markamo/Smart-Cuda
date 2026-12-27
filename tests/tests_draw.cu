@@ -77,6 +77,34 @@ static void testPoints()
 	CHECK(find(smartDrawPoints(smartMemory<float3>(), w, h).toVector(), w).count == 0);
 }
 
+static void testBalls()
+{
+	const int w = 200, h = 160;
+	smartCamera front = fromTheFront();
+	auto two = smartOwn<float3>(2);
+	auto values = smartOwn<float>(2);
+	values = {0, 1};
+	Pixels pictures[2];
+	for (int order = 0; order < 2; order++) // the closer one hides the other, in any order
+	{
+		two = std::vector<float3>{make_float3(0, 0, order ? 0.5f : -0.5f), make_float3(0, 0, order ? -0.5f : 0.5f)};
+		values = std::vector<float>{order ? 1.0f : 0.0f, order ? 0.0f : 1.0f};
+		pictures[order] = smartDrawBalls(two, values, w, h, front, 0.2f, 0, 1).toVector();
+	}
+	CHECK(same(pictures[0], pictures[1]));
+	uchar4 middle = pictures[0][100 + w * 80];
+	CHECK(middle.x > 150 && middle.y > 150); // yellow, not black
+	Found f = find(pictures[0], w);
+	const double radius = 0.2 * smartDetail::eyeOf(front, w, h).focal / 3.5;
+	CHECK(fabs(f.count - 3.14159 * radius * radius) < 0.05 * f.count && fabs(f.x - 100) < 1 && fabs(f.y - 80) < 1);
+	CHECK(pictures[0][100 + w * (80 - (int)(radius * 0.8))].y > pictures[0][100 + w * (80 + (int)(radius * 0.8))].y); // light from above
+
+	std::vector<float4> far = {make_float4(0, 0, -200, 0), make_float4(0, 0, 50, 0), make_float4(NAN, 0, 0, 0)};
+	CHECK(find(smartDrawBalls(smartBorrow(far), w, h, front, 0.02f).toVector(), w).count >= 1); // never smaller than a pixel
+	CHECK(find(smartDrawBalls(smartMemory<float3>(), w, h).toVector(), w).count == 0);
+	CHECK_ERROR((void)smartDrawBalls(smartBorrow(far), smartOwn<float, smartHost>(2), w, h));
+}
+
 static void testVolumes()
 {
 	const int w = 200, h = 160;
@@ -164,7 +192,7 @@ static void testContours()
 
 int main()
 {
-	try { testPoints(); testVolumes(); testContours(); smartWait(); }
+	try { testPoints(); testBalls(); testVolumes(); testContours(); smartWait(); }
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All drawing tests passed\n", failures);
 	return failures ? 1 : 0;
