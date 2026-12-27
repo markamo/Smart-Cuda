@@ -67,6 +67,16 @@ A copy is a snapshot, a borrow is the live state: `before = now;` keeps this mom
 * Only on the GPU, so put them inside `#ifdef SMART_CUDA` if the program must also run on the CPU: `<<<>>>`, `threadIdx`, `blockIdx`, shared memory, Thrust, and all functions that start with `cuda`.
 * Do not read and write the same array if a thread needs its neighbours: write to a second array, then `swap`.
 
+## Loops
+For simple work, no kernel is needed. nvcc needs `--extended-lambda` (CMake adds it):
+```C++
+smartFor(i, n, a, b) { b[i] = a[i] * factor; };                 // names of the arrays after the size, up to 8. ends with };
+smartFor2D(i, j, w, h, in, out) { out(i, j) = in(i, j) * 2; };
+```
+* The arrays are `smartMemory`, `std::vector` or C arrays, by variable name only (no `a.slice(...)`: name it first). Inside, they are a `smartView`. CPU arrays are copied to the GPU and back for every loop, not back if `const`: use `smartOwn` memory for several loops. After a loop with only GPU arrays, call `smartWait()` if you need it to be done.
+* Every array must be listed. Other variables are copied in and are read-only. `return` skips a step. No bounds check is needed for `i` and `j` themselves.
+* All steps run at the same time. `smartForOn(place, i, n, ...)` and `smartForOn2D(place, i, j, w, h, ...)` choose: `smartGpu`, `smartCores` (all CPU cores), `smartInOrder` (like a normal loop), `smartOrderCheck` (throws if steps depend on each other), `smartGroups(d)` (a step may use results from `d` or more steps, or rows in 2D, before), `smartWave()` (2D: from the left, above, above left). No atomics in `smartForOn`.
+
 ## Sorting, sums and scans
 ```C++
 #include "smartCuda_lib/smartCuda_algorithms.h" // instead of smartCuda_030.h. compiles slower

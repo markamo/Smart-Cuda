@@ -120,16 +120,7 @@ namespace smartDetail
 	template <typename Call, typename... P, typename... A>
 	void startKernel(void (*)(P...), const Call &call, smartShape shape, const A &...arguments)
 	{
-		const smartSize total = shape.x * shape.y * shape.z;
-#ifdef _OPENMP
-		// a few parts for each core, so that one with little work can take over from others
-		const smartSize wanted = (smartSize)omp_get_max_threads() * 8, parts = total < wanted ? total : wanted;
-		#pragma omp parallel for schedule(dynamic, 1) if (total > 1)
-		for (smartSize part = 0; part < parts; part++)
-			runRange<P...>(call, shape, partStart(total, part, parts), partStart(total, part + 1, parts), arguments...);
-#else
-		runRange<P...>(call, shape, 0, total, arguments...);
-#endif
+		onAllCores(shape.x * shape.y * shape.z, [&](smartSize from, smartSize to) { runRange<P...>(call, shape, from, to, arguments...); });
 	}
 
 	class Mark
