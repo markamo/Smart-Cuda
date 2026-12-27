@@ -10,7 +10,7 @@ Eight agents each wrote the ten programs in [tasks.md](tasks.md) without compili
 | Raw CUDA memory and device calls per program | 0.2 | 5.2 |
 | Compile time of tasks 1 and 2 (one program each) | 5.4 s | 2.8 s |
 
-**Result: no difference in correctness.** The tasks were too easy to show one. The agents had never seen the library, and one page was enough for them to use it without mistakes. Their code was about half as long, but it took about twice as long to compile.
+**Result: no difference in correctness.** The tasks were too easy to show one. The agents had never seen the library, and one page was enough for them to use it without mistakes. Their code was about half as long, but it took about twice as long to compile. (Since then, compiling small programs has become about 40% faster.)
 
 Limits: a small test, written by the makers of the library, with tasks about memory and data movement.
 

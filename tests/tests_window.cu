@@ -61,6 +61,36 @@ int main()
 		window.show(a); // no range at all
 		CHECK(same(window.image()[0], smartDetail::heatColor(0)));
 
+		// before and after, with the divider in the middle, and an overlay
+		auto first = smartOwn<float>(8, 2), after = smartOwn<float>(8, 2);
+		after = std::vector<float>(16, 1.0f);
+		window.compare(first, after, 0, 1);
+		image = window.image();
+		CHECK(same(image[0], make_uchar4(0, 0, 0, 255)) && same(image[11], make_uchar4(0, 0, 0, 255)));
+		CHECK(same(image[4], make_uchar4(255, 160, 0, 255)) && same(image[5], make_uchar4(255, 255, 255, 255)));
+		std::vector<float> v(16, 1.0f), w(16, 0.0f);
+		v[1] = 0; w[0] = 3;
+		first = v;
+		after = w;
+		window.overlay(first, after);
+		image = window.image();
+		CHECK(same(image[0], smartDetail::heatColor(1)) && same(image[1], make_uchar4(0, 0, 0, 255)) && same(image[2], make_uchar4(255, 255, 255, 255)));
+		CHECK_ERROR(window.compare(first, a));
+
+		smartPipeline<float> p;
+		p.add("copy", [](const smartMemory<float> &in, smartMemory<float> &out) { out = in; });
+		for (int device = 0; device < smartDeviceCount(); device++) // also from the other GPU
+		{
+			smartOnDevice on(device);
+			smartMemory<float> input;
+			input = first;
+			p.run(input);
+			window.show(p, 0, 1);
+			image = window.image();
+			CHECK(same(image[0], make_uchar4(255, 255, 255, 255)) && same(image[1], make_uchar4(0, 0, 0, 255)));
+		}
+		window.label("");
+
 		auto cube = smartOwn<float>(4, 4, 4);
 		CHECK_ERROR(window.show(cube));
 		window.show(cube.slice(1, 1));

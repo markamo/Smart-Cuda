@@ -3,7 +3,7 @@
 #include "smartCuda_lib/smartCuda.h" // v0.2.1 can be used in the same file
 
 static int failures = 0;
-#define CHECK(x) do { if (!(x)) { failures++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
+#define CHECK(...) do { if (!(__VA_ARGS__)) { failures++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
 #define CHECK_ERROR(x) do { bool _thrown = false; try { x; } catch (const smartError &) { _thrown = true; } \
 	if (!_thrown) { failures++; printf("FAILED %s:%d: no error from %s\n", __FILE__, __LINE__, #x); } } while (0)
 
@@ -249,6 +249,90 @@ static void testDevices()
 	printf("copies between two GPUs: tested\n");
 }
 
+static void testMeasure()
+{
+	for (int n : {1, 255, 4096, 300001}) // fewer and more elements than threads
+	{
+		auto a = smartOwn<int>(n);
+		std::vector<int> v(n);
+		for (int i = 0; i < n; i++) v[i] = i - 5;
+		a = v;
+		smartStats s = smartMeasure(a), h = smartMeasure(smartBorrow(v));
+		CHECK(s.low == -5 && s.high == n - 6 && s.count == n && s.bad == 0 && fabs(s.mean - ((n - 1) / 2.0 - 5)) < 1e-6);
+		CHECK(h.low == s.low && h.high == s.high && h.mean == s.mean && h.count == s.count);
+	}
+	auto b = smartOwn<float>(4);
+	b = {NAN, 2, INFINITY, 4};
+	smartStats s = smartMeasure(b);
+	CHECK(s.low == 2 && s.high == 4 && s.mean == 3 && s.bad == 2 && s.count == 2);
+}
+
+__global__ void addTo(smartView<const float> in, smartView<float> out, float value)
+{
+	if (smartX() < in.sizeX() && smartY() < in.sizeY()) out(smartX(), smartY()) = in(smartX(), smartY()) + value;
+}
+__global__ void multiply(smartView<const float> in, smartView<float> out, smartView<const float> by)
+{
+	if (smartX() < in.size()) out[smartX()] = in[smartX()] * by[smartX()];
+}
+
+static void testPipeline()
+{
+	auto by = smartOwn<float>(4);
+	by = {1, 2, 3, 4};
+	int calls = 0;
+	smartPipeline<float> p;
+	CHECK_ERROR(p.layer(0)); // not run yet
+	p.add("add", addTo, 1); // an int for a float parameter
+	p.add("multiply", multiply, by);
+	p.add("own function", [&calls](const smartMemory<float> &in, smartMemory<float> &out) { calls++; smartLaunch(addTo, in.shape(), in, out, 0.5f); });
+
+	std::vector<float> input = {1, 1, 1, 1};
+	auto result = p.run(smartBorrow(input)); // from the CPU
+	CHECK(result.toVector() == std::vector<float>({2.5f, 4.5f, 6.5f, 8.5f}) && calls == 1);
+	CHECK(p.size() == 3 && p.layer(0).get(3) == 1 && p.layer("add").get(3) == 2 && p.layer(2).get(3) == 8 && p.layer("input").get(0) == 1);
+	CHECK(!strcmp(p.name(2), "multiply") && p.milliseconds(1) >= 0 && p.milliseconds() >= p.milliseconds(1));
+
+	float *before = p.layer(1).data();
+	input[0] = 9;
+	auto onGpu = smartOwn<float>(4);
+	onGpu = input;
+	CHECK(p.run(onGpu).get(0) == 10.5f && p.layer(1).data() == before && p.layer(0).data() != onGpu.data()); // memory is used again
+
+	p.enable("multiply", false);
+	CHECK(p.run(onGpu).get(3) == 2.5f && p.layer("multiply").data() == p.layer("add").data());
+	p.enable("own function", false);
+	CHECK(p.run(onGpu).get(3) == 2);
+	p.enable("multiply");
+	CHECK_ERROR(p.enable("nothing"));
+	CHECK_ERROR(p.enable("input", false));
+	CHECK_ERROR(p.layer(4));
+	CHECK_ERROR(p.run(smartMemory<float>()));
+
+	auto grid = smartOwn<float>(30, 20); // another size
+	smartPipeline<float> q;
+	q.add("add", addTo, 2.0f);
+	q.run(onGpu);
+	CHECK(q.run(grid).sizeY() == 20);
+	q.add("again", addTo, 2.0f); // after a run
+	CHECK(q.run(grid.slice(0, 1)).get(5) == 4);
+
+	q.add("wrong", [](const smartMemory<float> &, smartMemory<float> &out) { (void)out.slice(0, 1000000); });
+	try { q.run(grid); CHECK(false); }
+	catch (const smartError &e) { CHECK(strstr(e.what(), "Smart CUDA: stage wrong: slice of") == e.what()); }
+	CHECK(smartPipeline<float>().run(grid.slice(0, 2)).data() != NULL);
+
+	if (smartDeviceCount() < 2) return;
+	int current = smartCurrentDevice();
+	smartMemory<float> other;
+	{ smartOnDevice gpu(current == 0 ? 1 : 0); other = onGpu; }
+	smartPipeline<float> r;
+	r.add("add", addTo, 1.0f);
+	auto there = r.run(other);
+	CHECK(there.device() != current && there.get(0) == 10 && r.milliseconds() >= 0 && smartCurrentDevice() == current);
+	CHECK(r.run(onGpu).device() == current); // and back
+}
+
 static void testWithV02()
 {
 	auto a = smartOwn<int>(10);
@@ -266,7 +350,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testLaunch(); testDevices(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

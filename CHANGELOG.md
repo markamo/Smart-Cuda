@@ -10,6 +10,10 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
 - `AGENTS.md`: the whole API on one page, for AI agents. `benchmarks/agents` compares it with plain CUDA.
 - `smartWindow` in `smartCuda_window.h`: shows 1D and 2D data live. Optional, needs GLFW and OpenGL. `examples/heat.cu` is a live heat simulation.
+- `smartPipeline`: runs a chain of your own kernels, and keeps every layer to look at. `examples/pipeline.cu` finds the outlines of cells in a noisy picture.
+- `compare`, `overlay`, `label` and `pressed` in `smartWindow`, and a view of all stages of a pipeline.
+- `smartSave` writes arrays as PNG or PPM pictures, and `smartMeasure` gives their smallest, largest and average value. Neither needs a window.
+- Faster compilation, by avoiding large standard headers and Thrust: 2.9 s instead of 4.9 s for a small program, and 4.8 s instead of 14.8 s for the heat example.
 - `swap(a, b)`: exchanges two arrays without copying.
 - `smartOnDevice`: uses a GPU until the end of the scope.
 - Mistakes that used to crash or leak are reported: accidental copies and CPU memory passed to a kernel do not compile; wrong sizes, wrong kinds of pointer and double cleaning throw a `smartError`; kept memory that was never cleaned is listed when the program ends.

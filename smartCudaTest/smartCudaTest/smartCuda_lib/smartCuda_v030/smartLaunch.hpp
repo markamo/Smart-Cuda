@@ -29,14 +29,14 @@ namespace smartDetail
 	{
 		if (memory.data() == NULL) return;
 		if (device >= 0 && device != memory.device())
-			throw smartError("the arrays of this kernel are on different GPUs (" + std::to_string(device) + " and " + std::to_string(memory.device()) + "). copy them to one GPU with =");
+			smartFail("the arrays of this kernel are on different GPUs (%d and %d). copy them to one GPU with =", device, memory.device());
 		device = memory.device();
 	}
 
 	inline unsigned int blocksFor(smartSize size, unsigned int threads, smartSize limit)
 	{
 		smartSize blocks = (size + threads - 1) / threads;
-		if (blocks > limit) throw smartError("cannot start a kernel this large in one direction: " + std::to_string(size));
+		if (blocks > limit) smartFail("cannot start a kernel this large in one direction: %lld", size);
 		return (unsigned int)blocks;
 	}
 }
