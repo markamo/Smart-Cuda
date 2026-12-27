@@ -7,6 +7,7 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 ### Added
 - From the author's local v0.2.0: `getLaunchConfig`, `autoSelectDevice`, `printDeviceInfo`, `printDeviceInfoFull`, the MRG32k3a random generator, `smartBlockReduceSUM` and `smartBlockReduceMUL`.
 - `smartArray(size..., cudaStatus)`, which v0.1.0 had. In v0.2.0 the status was taken as a second dimension and the array had 0 bytes.
+- `slice`, `sliceY`, `sliceZ` and `sliceW`: views of part of an array. `copySlice`: copies any box of a 1D to 4D array.
 - CMake build, tests, MIT license.
 
 ### Fixed
@@ -30,7 +31,7 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 - The library can be included from several source files.
 
 ### Changed
-- A copy of a wrapper is a view: only the original frees the data.
+- A copy of a wrapper is a view: only the original frees the data, also when `destroy` or `smartFree` is called on the copy.
 - `smartFree(wrapper)` also resets the wrapper.
 - `initDefaultRand` creates at least 4096 states.
 - Removed the internal kernels `smartReduce_core` and `warpReduce`, which could not give correct results.
