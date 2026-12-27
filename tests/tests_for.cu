@@ -71,6 +71,22 @@ void testMemory()
 	CHECK_ERROR((smartFor(i, 1, there, count) { there[i] = count[i]; }));
 }
 
+void testUnified()
+{
+	auto a = smartOwn<int, smartUnified>(50000);
+	for (smartPlace place : {smartGpu, smartCores, smartInOrder, smartOrderCheck})
+	{
+		for (int i = 0; i < 50000; i++) a(i) = i;
+		smartForOn(place, i, 50000, a) { a[i] = a[i] * 2; };
+		int wrong = 0; // no smartWait needed after a loop
+		for (int i = 0; i < 50000; i++) wrong += a(i) != i * 2;
+		CHECK(wrong == 0);
+	}
+	auto pinned = smartOwn<int, smartPinnedHost>(3000000);
+	smartFor(i, 3000000, pinned) { pinned[i] = 7; };
+	CHECK(pinned(2999999) == 7);
+}
+
 void testPlaces()
 {
 	const int w = 301, h = 400, n = w * h;
@@ -173,7 +189,7 @@ void testPhases()
 
 int main()
 {
-	try { testVectors(); testMemory(); testPlaces(); testPhases(); smartWait(); }
+	try { testVectors(); testMemory(); testUnified(); testPlaces(); testPhases(); smartWait(); }
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All loop tests passed\n", failures);
 	return failures ? 1 : 0;

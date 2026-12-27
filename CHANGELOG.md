@@ -6,6 +6,7 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 
 - `smartOwn`, `smartKeep` and `smartBorrow`: memory that knows who frees it.
 - `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
+- `smartUnified`: memory that the CPU and the GPUs use directly.
 - `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
 - `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
 - The same program can be compiled for the CPU with any C++17 compiler, without CUDA. Kernels run on all cores with OpenMP. All hardware calls are in one file for each target.

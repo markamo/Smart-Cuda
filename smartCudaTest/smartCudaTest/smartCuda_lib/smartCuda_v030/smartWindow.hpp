@@ -351,6 +351,7 @@ public:
 				smartLaunch(smartDetail::colorKernel<Value>, data.size(), data, pixels, range, how);
 			});
 		}
+		else if constexpr (location == smartUnified) show(smartDetail::asDevice(data), low, high, how);
 		else
 		{
 			smartOnDevice on(gpu >= 0 ? gpu : smartCurrentDevice());

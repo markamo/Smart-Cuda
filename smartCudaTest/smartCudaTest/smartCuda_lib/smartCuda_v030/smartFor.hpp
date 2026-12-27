@@ -75,17 +75,17 @@ namespace smartDetail
 		void begin(bool onGpu)
 		{
 #ifdef SMART_CUDA
-			if (location == smartPinnedHost ? true : (location == smartDevice) == onGpu) return;
+			if (location == smartPinnedHost || location == smartUnified || (location == smartDevice) == onGpu) return;
 			copy = memory;
 			used = copy.data();
 #else
 			(void)onGpu;
 #endif
 		}
-		// returns true if the results were copied
+		// returns true if the CPU can use the results, so the loop must be done
 		bool finish()
 		{
-			if (copy.data() == NULL) return false;
+			if (copy.data() == NULL) return location != smartDevice;
 			if constexpr (!std::is_const<T>::value) memory = copy;
 			return true;
 		}

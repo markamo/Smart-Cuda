@@ -163,6 +163,11 @@ public:
 	template <typename U, int location>
 	smartMemory<T> run(const smartMemory<U, location> &input)
 	{
+		if constexpr (location == smartUnified)
+		{
+			const auto onGpu = smartDetail::asDevice(input);
+			return run(onGpu);
+		}
 		smartOnDevice on(location == smartDevice ? input.device() : smartCurrentDevice());
 		if constexpr (location == smartDevice && std::is_same<U, T>::value)
 			if (!mine(input)) return start(input.borrow());

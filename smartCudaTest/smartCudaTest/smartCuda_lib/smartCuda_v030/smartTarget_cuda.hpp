@@ -67,7 +67,7 @@ namespace smartDetail
 	inline const char *release(void *ptr, int location) noexcept
 	{
 		if (location == smartHost) { free(ptr); return NULL; }
-		cudaError_t status = location == smartDevice ? cudaFree(ptr) : cudaFreeHost(ptr);
+		cudaError_t status = location == smartPinnedHost ? cudaFreeHost(ptr) : cudaFree(ptr);
 		return status == cudaSuccess ? NULL : cudaGetErrorString(status);
 	}
 
@@ -78,16 +78,17 @@ namespace smartDetail
 		cudaError_t status = cudaSuccess;
 		if (location == smartDevice) status = cudaMalloc(&ptr, bytes);
 		else if (location == smartPinnedHost) status = cudaMallocHost(&ptr, bytes);
+		else if (location == smartUnified) status = cudaMallocManaged(&ptr, bytes);
 		else ptr = calloc(bytes, 1);
 
 		if (status == cudaSuccess && ptr == NULL) status = cudaErrorMemoryAllocation;
 		smartCheck(status, "allocating %zu bytes of %s memory", bytes, name(location));
 
 		if (location == smartPinnedHost) memset(ptr, 0, bytes);
-		if (location == smartDevice && (status = cudaMemset(ptr, 0, bytes)) != cudaSuccess)
+		if ((location == smartDevice || location == smartUnified) && (status = cudaMemset(ptr, 0, bytes)) != cudaSuccess)
 		{
 			cudaFree(ptr);
-			smartCheck(status, "clearing new device memory");
+			smartCheck(status, "clearing new memory");
 		}
 		return ptr;
 	}

@@ -30,6 +30,7 @@
 #define smartDevice 1
 #define smartPinnedHost 2
 #endif
+#define smartUnified 3 // one array for the CPU and all GPUs. CUDA moves it to where it is used
 
 // the CPU version has other names for the linker, so files compiled for different targets cannot be mixed up
 #ifdef __CUDACC__
@@ -75,7 +76,7 @@ namespace smartDetail
 {
 	inline const char *name(int location)
 	{
-		return location == smartHost ? "host" : location == smartDevice ? "device" : "pinned host";
+		return location == smartHost ? "host" : location == smartDevice ? "device" : location == smartUnified ? "unified" : "pinned host";
 	}
 	enum PointerKind { cpuPointer, gpuPointer, otherPointer }; // other: usable by both, or not known
 

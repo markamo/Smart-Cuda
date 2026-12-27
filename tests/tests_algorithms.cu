@@ -101,8 +101,8 @@ int main()
 	{
 		check<float, smartDevice>(); check<double, smartDevice>(); check<int, smartDevice>();
 		check<unsigned int, smartDevice>(); check<short, smartDevice>(); check<long long, smartDevice>();
-		check<float, smartHost>(); check<int, smartHost>(); check<long long, smartHost>(); check<float, smartPinnedHost>();
-		checkSpecial<smartDevice>(); checkSpecial<smartHost>(); checkSpecial<smartPinnedHost>();
+		check<float, smartHost>(); check<int, smartHost>(); check<long long, smartHost>(); check<float, smartPinnedHost>(); check<float, smartUnified>(); check<int, smartUnified>();
+		checkSpecial<smartDevice>(); checkSpecial<smartHost>(); checkSpecial<smartPinnedHost>(); checkSpecial<smartUnified>();
 
 		if (smartDeviceCount() > 1)
 		{

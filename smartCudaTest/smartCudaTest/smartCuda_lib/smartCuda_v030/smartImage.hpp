@@ -224,9 +224,13 @@ smartStats smartMeasure(const smartMemory<T, location> &data)
 	smartStats all;
 #ifdef SMART_CUDA
 	if constexpr (location == smartDevice) all = smartDetail::measureDevice(data);
+	else if constexpr (location == smartUnified) all = smartDetail::measureDevice(smartDetail::asDevice(data));
 	else
 #endif
+	{
+		smartDetail::beforeReading<location>();
 		all = smartDetail::measureHost(data.data(), data.size());
+	}
 	all.mean = all.count > 0 ? all.sum / all.count : NAN;
 	return all;
 }
@@ -250,6 +254,7 @@ void smartSave(const smartMemory<T, location> &data, const char *path, float low
 	smartDetail::checkPicture(data);
 	smartDetail::Range range = smartDetail::rangeOf(data, low, high);
 	std::vector<uchar4> pixels((size_t)data.size());
+	smartDetail::beforeReading<location>();
 	if constexpr (location == smartDevice)
 	{
 		smartOnDevice on(data.device());

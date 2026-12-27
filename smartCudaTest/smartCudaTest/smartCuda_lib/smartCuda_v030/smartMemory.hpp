@@ -144,9 +144,11 @@ namespace smartDetail
 		PointerKind kind = kindOf(ptr, device);
 		if (location == smartDevice && kind == cpuPointer)
 			throw smartError("this is a normal CPU pointer, which the GPU cannot use. borrow it with smartBorrow<smartHost>");
-		if (location != smartDevice && kind == gpuPointer)
+		if ((location == smartHost || location == smartPinnedHost) && kind == gpuPointer)
 			throw smartError("this is a GPU pointer, which the CPU cannot use. borrow it with smartBorrow<smartDevice>");
-		return location == smartDevice ? device : 0;
+		if (location == smartUnified && kind != otherPointer)
+			throw smartError("this is not unified memory. borrow it with smartBorrow<smartHost> or smartBorrow<smartDevice>");
+		return location == smartDevice || location == smartUnified ? device : 0;
 	}
 }
 
@@ -158,7 +160,7 @@ class smartMemory
 {
 	typedef typename std::remove_const<T>::type Value;
 	static_assert(std::is_trivially_copyable<Value>::value, "Smart CUDA: the elements must be plain data that can be copied byte by byte");
-	static_assert(location == smartHost || location == smartDevice || location == smartPinnedHost, "Smart CUDA: unknown memory location");
+	static_assert(location == smartHost || location == smartDevice || location == smartPinnedHost || location == smartUnified, "Smart CUDA: unknown memory location");
 
 	T *ptr = NULL;
 	smartSize n[4] = {0, 1, 1, 1};
@@ -191,7 +193,7 @@ public:
 		: n{x, y, z, w}, owner(_owner)
 	{
 		if (x < 0 || y < 0 || z < 0 || w < 0) throw smartError("sizes cannot be negative");
-		if (location == smartDevice) gpu = smartCurrentDevice();
+		if (location == smartDevice || location == smartUnified) gpu = smartCurrentDevice();
 		if (size() == 0) return;
 		ptr = (T *)smartDetail::allocate(size() * sizeof(T), location);
 		if (owner == smartDetail::kept) smartDetail::keptList().add(const_cast<Value *>(ptr), size() * sizeof(T), location, file, line);
@@ -253,7 +255,7 @@ public:
 		return value;
 	}
 
-	// direct access, for CPU memory
+	// direct access, for CPU memory. pinned and unified memory: call smartWait() first if a kernel uses it
 	T &operator()(smartSize i, smartSize j = 0, smartSize k = 0, smartSize w = 0) const
 	{
 		static_assert(location != smartDevice, "Smart CUDA: the CPU cannot access GPU memory directly. use get(i), or copy it with =");
@@ -301,12 +303,12 @@ public:
 	}
 
 	// for kernels: smartMemory converts to a smartView parameter by itself.
-	// pinned host memory can also be used in kernels, normal host memory cannot
+	// pinned host and unified memory can also be used in kernels, normal host memory cannot
 	smartView<T, location> view() const { return smartView<T, location>(ptr, n[0], n[1], n[2], n[3]); }
 
 	template <typename U, int to, typename = typename std::enable_if<
 		(std::is_same<U, T>::value || std::is_same<U, const T>::value) &&
-		(to == location || (to == smartDevice && location == smartPinnedHost))>::type>
+		(to == location || (to == smartDevice && (location == smartPinnedHost || location == smartUnified)))>::type>
 	operator smartView<U, to>() const { return smartView<U, to>(ptr, n[0], n[1], n[2], n[3]); }
 
 private:
@@ -369,6 +371,16 @@ template <typename T>
 [[nodiscard]] smartMemory<T, smartHost> smartBorrow(std::vector<T> &v) { return smartMemory<T, smartHost>(v.data(), (smartSize)v.size(), 1, 1, 1, 0); }
 template <typename T>
 [[nodiscard]] smartMemory<const T, smartHost> smartBorrow(const std::vector<T> &v) { return smartMemory<const T, smartHost>(v.data(), (smartSize)v.size(), 1, 1, 1, 0); }
+
+namespace smartDetail
+{
+	// unified memory, used as memory of the GPU it was made on
+	template <typename T, int location>
+	smartMemory<T> asDevice(const smartMemory<T, location> &m) { return smartMemory<T>(m.data(), m.sizeX(), m.sizeY(), m.sizeZ(), m.sizeW(), m.device()); }
+
+	// before the CPU reads memory that kernels may still be writing to
+	template <int location> void beforeReading() { if (location == smartPinnedHost || location == smartUnified) smartWait(); }
+}
 
 // cleans memory from smartKeep, by its pointer or all of it
 template <typename T> void smartClean(T *ptr) { smartDetail::keptList().clean((void *)ptr); }
