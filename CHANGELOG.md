@@ -18,6 +18,9 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `benchmarks/speed` compares the speed with plain CUDA and Thrust.
 - `AGENTS.md`: the whole API on one page, for AI agents. `benchmarks/agents` compares it with plain CUDA.
 - `smartWindow` in `smartCuda_window.h`: shows 1D and 2D data live. Optional, needs GLFW and OpenGL. `examples/heat.cu` is a live heat simulation.
+- 3D in `smartWindow`: `showPoints` and `showVolume` (glow, surface or voxels), turned and zoomed with the mouse. `showContours` for 2D data. `axes`, `axes3D` with numbers and a color bar, labels at positions in the data, and `saveWindow`.
+- `smartDrawPoints`, `smartDrawVolume` and `smartDrawContours`: the same pictures without a window.
+- `examples/nbody.cu` (colliding galaxies), `examples/volume.cu` and `examples/contours.cu`.
 - `smartPipeline`: runs a chain of your own kernels, and keeps every layer to look at. It borrows input that is on the GPU. `examples/pipeline.cu` finds the outlines of cells in a noisy picture.
 - `compare`, `overlay`, `label` and `pressed` in `smartWindow`, and a view of all stages of a pipeline.
 - `smartSave` writes arrays as PNG or PPM pictures, and `smartMeasure` gives their smallest, largest and average value. Neither needs a window.

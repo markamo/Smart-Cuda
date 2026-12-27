@@ -841,6 +841,38 @@ Use `save("picture.png")` for PNG. `compare(before, after)` shows two arrays wit
 
 Run the [heat simulation](examples/heat.cu) with `./build/heatExample`, and hold the left mouse button to add heat.
 
+### 3D, contours, axes and labels
+![The same 3D data as glow, surface and voxels](docs/volume.png)
+```C++
+window.showVolume(density, smartSurface, 0.5f); // 3D data: smartGlow, smartSurface or smartVoxels. 0.5 is the level
+window.showPoints(points, values, 0.01f);       // float3 or float4. the values choose the colors, and are optional
+window.showContours(heights, 10);               // 2D data, with lines between 10 levels
+window.axes("x (mm)", "y (mm)", 0, 20, 0, 12);  // names, numbers and a color bar. axes3D(...) for 3D
+window.label(50, 40, "peak");                   // text at a position in the data. x, y, z in 3D
+window.saveWindow("figure.png");                // with the axes and labels
+```
+![Waves in a pond, with contours, axes and labels](docs/contours.png)
+
+* Drag to turn a 3D scene, and scroll to zoom. `window.camera` does the same from the program.
+* Without a window, also on a computer without a display: `smartSave(smartDrawVolume(density, 800, 600), "a.png")`. `smartDrawPoints` and `smartDrawContours` work the same way, without axes and labels.
+* All of it is drawn by normal kernels, so it also works in the CPU version, but slower.
+* Points shine through each other, so they do not hide what is behind them.
+
+Run the [volume](examples/volume.cu) and [contours](examples/contours.cu) examples with `./build/volumeExample` and `./build/contoursExample`.
+
+### A larger example: colliding galaxies
+![Two galaxies before, during and after they meet](docs/nbody.png)
+
+The [n-body simulation](examples/nbody.cu) uses most of the library: a kernel for the gravity, `smartFor` for the movement, `smartSum` to check the energy, and `window.showPoints` to see it. Every body pulls on every other one. `./build/nbodyExample` shows it live, and `./build/nbodyExample benchmark` compares the same gravity code in three places:
+
+| One step with 8192 bodies, 67 million pulls | Time | |
+|---|---|---|
+| `for`, one core | 615 ms | |
+| `smartForOn(smartCores, ...)`, 24 threads | 61 ms | 10 times faster |
+| `smartLaunch`, TITAN RTX | 1.9 ms | 322 times faster |
+
+The computer was also busy with other work, so the times for the CPU could be somewhat better. With 16 384 bodies a step takes 2.8 ms, and after 3000 steps the energy, which should stay the same, had changed by 0.007 %.
+
 ### Pipelines
 ![The input and the edges, with a divider, and the outlines on top of the input](docs/pipeline.png)
 
@@ -867,7 +899,7 @@ p.save("snapshots");                 // every layer as a picture, and layers.txt
 Run the [example](examples/pipeline.cu) with `./build/pipelineExample`.
 
 ### Features under consideration for future releases
-- [-] Live visualization of GPU data (heatmaps done; line plots and 3D points to do)
+- [-] Live visualization of GPU data (heatmaps, contours, 3D points and volumes done; line plots to do)
 - [-] Managed memory (`smartUnified` in v0.3)
 - [-] Smart Kernel
 - [-] Smart Device
