@@ -1,7 +1,7 @@
 // Adds two arrays on the GPU
 #include "smartCuda_lib/smartCuda_030.h"
 
-__global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
+smartCompute add(smartView<const float> a, smartView<const float> b, smartView<float> c)
 {
 	smartSize i = smartX();
 	if (i < c.size()) c[i] = a[i] + b[i];

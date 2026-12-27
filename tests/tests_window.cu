@@ -102,7 +102,7 @@ int main()
 		second.show(cube.slice(0, 1));
 		window.show(a);
 		CHECK(window.image().size() == 4 && second.image().size() == 16);
-		CHECK(cudaGetLastError() == cudaSuccess);
+		smartWait(); // no errors left behind
 		if (window.device() >= 0) printf("drawn directly by GPU %d\n", window.device());
 		else printf("drawn through the CPU\n");
 	}

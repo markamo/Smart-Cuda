@@ -29,27 +29,34 @@ namespace smartDetail
 			smartFail("the arrays of this kernel are on different GPUs (%d and %d). copy them to one GPU with =", device, memory.device());
 		device = memory.device();
 	}
+
+	template <typename Call, typename... P, typename... A>
+	void launch(void (*kernel)(P...), const Call &call, smartShape shape, const A &...arguments)
+	{
+		static_assert(sizeof...(P) == sizeof...(A), "Smart CUDA: the number of arguments does not match the kernel");
+		if constexpr (sizeof...(P) == sizeof...(A))
+		{
+			static_assert((std::is_convertible<const A &, P>::value && ...),
+				"Smart CUDA: an argument does not match the kernel. check the element type, and that CPU memory is copied to the GPU first");
+			if (shape.x < 0 || shape.y < 0 || shape.z < 0) throw smartError("sizes cannot be negative");
+			if (shape.x == 0 || shape.y == 0 || shape.z == 0) return;
+
+			int device = -1;
+			(findDevice(device, arguments), ...);
+			smartOnDevice on(device >= 0 ? device : smartCurrentDevice());
+			startKernel(kernel, call, shape, arguments...);
+		}
+	}
 }
 
 // runs a kernel on the GPU that holds its arrays, or on the current one if it has none.
-// returns at once, like <<<>>>. errors in starting it are thrown here, errors while it runs by smartWait()
+// returns at once, like <<<>>>. errors in starting it are thrown here, errors while it runs by smartWait().
+// on the CPU, it returns when the kernel is done
+#ifdef SMART_CUDA
 template <typename... P, typename... A>
-void smartLaunch(void (*kernel)(P...), smartShape shape, const A &...arguments)
-{
-	static_assert(sizeof...(P) == sizeof...(A), "Smart CUDA: the number of arguments does not match the kernel");
-	if constexpr (sizeof...(P) == sizeof...(A))
-	{
-		static_assert((std::is_convertible<const A &, P>::value && ...),
-			"Smart CUDA: an argument does not match the kernel. check the element type, and that CPU memory is copied to the GPU first");
-		if (shape.x < 0 || shape.y < 0 || shape.z < 0) throw smartError("sizes cannot be negative");
-		if (shape.x == 0 || shape.y == 0 || shape.z == 0) return;
-
-		int device = -1;
-		(smartDetail::findDevice(device, arguments), ...);
-		smartOnDevice on(device >= 0 ? device : smartCurrentDevice());
-
-		smartDetail::startKernel(kernel, shape, arguments...);
-	}
-}
+void smartLaunch(void (*kernel)(P...), smartShape shape, const A &...arguments) { smartDetail::launch(kernel, 0, shape, arguments...); }
+#else
+#define smartLaunch(kernel, ...) smartDetail::launch(kernel, [&](const auto &...smartArguments) { kernel(smartArguments...); }, __VA_ARGS__)
+#endif
 
 SMART_END

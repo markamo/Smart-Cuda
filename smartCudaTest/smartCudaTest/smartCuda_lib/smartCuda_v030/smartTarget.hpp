@@ -1,9 +1,9 @@
 /*
  *  SMART CUDA 0.3.0: what the library runs on
  *
- *  Everything that depends on the hardware is in smartTarget_cuda.hpp, and smartTarget_cuda_gl.hpp for
- *  windows. The rest of the library only uses the names defined there, so another target needs
- *  one more file like it.
+ *  nvcc compiles for NVIDIA GPUs, and any other C++ compiler for the CPU. Everything that depends on
+ *  this is in smartTarget_cuda.hpp and smartTarget_cpu.hpp, and for windows in the files with _gl.
+ *  The rest of the library only uses the names defined there, so another target needs one more file like them.
  */
 
 #pragma once
@@ -15,6 +15,9 @@
 #include <cstring>
 #include <exception>
 #include <type_traits>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 // memory locations, the same as in v0.2
 #ifndef smartHost
@@ -23,8 +26,14 @@
 #define smartPinnedHost 2
 #endif
 
+// the CPU version has other names for the linker, so files compiled for different targets cannot be mixed up
+#ifdef __CUDACC__
 #define SMART_BEGIN
 #define SMART_END
+#else
+#define SMART_BEGIN inline namespace smartOnCpu {
+#define SMART_END }
+#endif
 
 SMART_BEGIN
 
@@ -64,8 +73,27 @@ namespace smartDetail
 		return location == smartHost ? "host" : location == smartDevice ? "device" : "pinned host";
 	}
 	enum PointerKind { cpuPointer, gpuPointer, otherPointer }; // other: usable by both, or not known
+
+	inline smartSize partStart(smartSize size, smartSize part, smartSize parts) { return size / parts * part + (part < size % parts ? part : size % parts); }
+
+	// CPU work on many elements: calls work(part, from, to) for up to hostParts parts, on all cores with OpenMP.
+	// the parts do not depend on the number of cores, so neither do the results
+	const int hostParts = 64;
+	inline int partsFor(smartSize size) { return size < 65536 ? 1 : hostParts; }
+	template <typename F> void inParts(smartSize size, const F &work)
+	{
+		const int parts = partsFor(size);
+#ifdef _OPENMP
+		#pragma omp parallel for schedule(static) if (parts > 1)
+#endif
+		for (int part = 0; part < parts; part++) work(part, partStart(size, part, parts), partStart(size, part + 1, parts));
+	}
 }
 
 SMART_END
 
+#ifdef __CUDACC__
 #include "smartTarget_cuda.hpp"
+#else
+#include "smartTarget_cpu.hpp"
+#endif

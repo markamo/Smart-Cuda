@@ -1,6 +1,8 @@
-// Tests for the v0.3 core: own, keep, borrow and =
+// Tests for the v0.3 core: own, keep, borrow and =. Compiled for the GPU and for the CPU
 #include "smartCuda_lib/smartCuda_030.h"
+#ifdef SMART_CUDA
 #include "smartCuda_lib/smartCuda.h" // v0.2.1 can be used in the same file
+#endif
 
 static int failures = 0;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { failures++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
@@ -9,7 +11,7 @@ static int failures = 0;
 
 __global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
 {
-	smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
+	smartSize i = smartX();
 	if (i < c.size()) c[i] = a[i] + b[i];
 }
 __global__ void markCell(smartView<int> a) { a(1, 2) = 7; }
@@ -19,11 +21,17 @@ static_assert(std::is_move_constructible<smartMemory<float>>::value, "memory can
 static_assert(!std::is_convertible<smartMemory<float, smartHost>, smartView<float>>::value, "CPU memory must not reach a kernel");
 static_assert(!std::is_convertible<smartMemory<const float>, smartView<float>>::value, "read-only memory must stay read-only");
 
+#ifdef SMART_CUDA
 static bool onGpu(const void *p)
 {
 	cudaPointerAttributes info;
 	return cudaPointerGetAttributes(&info, p) == cudaSuccess && info.type == cudaMemoryTypeDevice;
 }
+static bool freed(const void *p) { return !onGpu(p); }
+#else // there is no way to ask. leaks and double frees are found with -fsanitize=address
+static bool onGpu(const void *p) { return p != NULL; }
+static bool freed(const void *) { return true; }
+#endif
 
 static void testOwn()
 {
@@ -38,14 +46,14 @@ static void testOwn()
 		std::vector<smartMemory<float>> list; // several arrays in a container
 		for (int i = 0; i < 10; i++) list.push_back(smartOwn<float>(10));
 	}
-	CHECK(!onGpu(old)); // freed
+	CHECK(freed(old));
 	auto c = smartOwn<int>(8);
 	old = c.data();
 	c.clean();
-	CHECK(!onGpu(old) && c.size() == 0);
+	CHECK(freed(old) && c.size() == 0);
 	c.clean(); // nothing left to do
 	CHECK_ERROR((void)smartOwn<float>(-1));
-	CHECK_ERROR((void)smartOwn<float>(1LL << 50));
+	CHECK_ERROR((void)smartOwn<float>(1LL << 50)); // more than there is
 	CHECK(smartOwn<float>(0).size() == 0);
 }
 
@@ -59,7 +67,7 @@ static void testKeep()
 	}
 	CHECK(smartKeptCount() == 1 && onGpu(p) && smartBorrow(p, 10).get(0) == 5); // still alive
 	smartClean(p);
-	CHECK(smartKeptCount() == 0 && !onGpu(p));
+	CHECK(smartKeptCount() == 0 && freed(p));
 	CHECK_ERROR(smartClean(p)); // not freed twice
 
 	auto k = smartKeep<int, smartHost>(4);
@@ -73,6 +81,7 @@ static void testKeep()
 
 static void testBorrow()
 {
+#ifdef SMART_CUDA
 	int *device, onStack[4] = {1, 2, 3, 4};
 	CHECK(cudaMalloc((void **)&device, sizeof(onStack)) == cudaSuccess);
 	{
@@ -88,6 +97,7 @@ static void testBorrow()
 	CHECK_ERROR((void)smartBorrow<smartHost>(device, 4));
 	CHECK_ERROR((void)smartBorrow((int *)NULL, 4));
 	CHECK(cudaFree(device) == cudaSuccess); // ours to free, exactly once
+#endif
 
 	const std::vector<int> fixed = {1, 2, 3};
 	CHECK(smartBorrow(fixed)(2) == 3);
@@ -174,14 +184,21 @@ static void testKernels()
 	auto pinned = smartOwn<float, smartPinnedHost>(n); // the GPU can use it directly
 	for (int i = 0; i < n; i++) pinned(i) = i;
 	a = pinned;
-	add<<<8, 128>>>(a, pinned, c);
+	smartLaunch(add, n, a, pinned, c);
 	smartWait();
 	CHECK(c.get(999) == 1998);
+	auto grid = smartOwn<int>(4, 5);
+#ifdef SMART_CUDA
+	add<<<8, 128>>>(a, c, c);
+	smartWait();
+	CHECK(c.get(999) == 2997);
 	add<<<1, 1 << 20>>>(a, a, c); // too many threads for a block
 	CHECK_ERROR(smartWait());
 	smartWait(); // and only reported once
-	auto grid = smartOwn<int>(4, 5);
 	markCell<<<1, 1>>>(grid);
+#else
+	smartLaunch(markCell, 1, grid);
+#endif
 	CHECK(grid.get(1, 2) == 7 && grid.get(9) == 7);
 }
 
@@ -191,6 +208,19 @@ __global__ void count3(smartView<int> a)
 {
 	if (smartX() < a.sizeX() && smartY() < a.sizeY() && smartZ() < a.sizeZ()) atomicAdd(&a(smartX(), smartY(), smartZ()), 1);
 }
+// a function for both, small vectors and the other atomics
+smartAnywhere float lengthOf(float3 v) { return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); }
+smartCompute limits(smartView<const float> a, smartView<float> low, smartView<float> high, smartView<unsigned int> first)
+{
+	smartSize i = smartX();
+	if (i >= a.size()) return;
+	atomicMin((int *)&low[0], (int)a[i]);
+	atomicMax((int *)&high[0], (int)a[i]);
+	if (atomicCAS(&first[0], 0u, (unsigned int)i + 1) == 0) atomicExch(&first[1], 1u); // only one thread gets here
+	atomicSub(&first[2], 1u);
+	atomicAdd(&high[1], 0.5f);
+}
+template <typename A, typename B> smartCompute convert(smartView<const A> a, smartView<B> b) { if (smartX() < a.size()) b[smartX()] = (B)a[smartX()]; }
 template <typename T> __global__ void twice(smartView<T> a) { if (smartX() < a.size()) a[smartX()] *= 2; }
 
 static bool allEqual(const std::vector<int> &v, int value) { for (int x : v) if (x != value) return false; return !v.empty(); }
@@ -211,10 +241,26 @@ static void testLaunch()
 	CHECK(allEqual(b.toVector(), 1) && allEqual(c.toVector(), 1) && allEqual(d.toVector(), 1) && allEqual(e.toVector(), 1));
 	smartLaunch(twice<int>, c.sizeX(), c.slice(16, 1)); // a temporary slice, and a template kernel
 	CHECK(c.get(32, 16) == 2 && c.get(32, 15) == 1);
+	auto whole = smartOwn<int>(1000);
+	auto real = smartOwn<float>(1000);
+	smartLaunch(count1, 1000, whole, 7);
+	smartLaunch((convert<int, float>), 1000, whole, real); // parentheses, because of the comma
+	CHECK(real.get(999) == 7 && lengthOf(make_float3(2, 3, 6)) == 7);
+	real.slice(500, 2) = {-20, 90};
+	auto low = smartOwn<float>(1), high = smartOwn<float>(2);
+	auto first = smartOwn<unsigned int>(3);
+	smartLaunch(limits, 1000, real, low, high, first);
+	auto lowest = low.toVector(), highest = high.toVector();
+	int bits[2];
+	memcpy(&bits[0], &lowest[0], 4);
+	memcpy(&bits[1], &highest[0], 4);
+	CHECK(bits[0] == -20 && bits[1] == 90 && highest[1] == 500 && first.get(0) >= 1 && first.get(1) == 1 && first.get(2) == 0u - 1000u);
 	smartLaunch(count1, 0, b, 1);
 	CHECK(allEqual(b.toVector(), 1));
 	CHECK_ERROR(smartLaunch(count1, -1, b, 1));
+#ifdef SMART_CUDA
 	CHECK_ERROR(smartLaunch(count2, {1, 1LL << 40}, b));
+#endif
 	CHECK_ERROR((void)smartOwn<int>(2, 2, 2, 2).shape());
 
 	if (smartDeviceCount() < 2) return;
@@ -234,7 +280,7 @@ static void testDevices()
 	int before = smartCurrentDevice();
 	CHECK_ERROR(smartOnDevice gpu(9999));
 	CHECK(smartCurrentDevice() == before);
-	CHECK(cudaGetLastError() == cudaSuccess); // reported once, not again by the next call
+	smartWait(); // reported once, not again by the next call
 	if (smartDeviceCount() < 2) { printf("copies between two GPUs: skipped, only one GPU\n"); return; }
 	auto a = smartOwn<int>(1000);
 	std::vector<int> v(1000, 42);
@@ -358,10 +404,12 @@ static void testPipeline()
 
 static void testWithV02()
 {
+#ifdef SMART_CUDA
 	auto a = smartOwn<int>(10);
 	smartArrayWrapper<int, smartDevice> old(a.data(), 10, scopeBorrowed);
 	CHECK(smartFillAsync(old.inner_ptr(), 10, 3) == cudaSuccess);
 	CHECK(a.get(9) == 3);
+#endif
 }
 
 int main(int argc, char **argv)
