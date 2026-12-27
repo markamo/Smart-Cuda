@@ -681,6 +681,7 @@ int main()
 
 * Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartBorrow<smartHost>(pointer, n)`.
 * All of them take up to 4 dimensions. `slice(start, count)` borrows a part: elements in 1D, rows in 2D, planes in 3D. A slice or `borrow()` must not be used after the memory is freed.
+* **A copy is a snapshot, a borrow is the live state.** `before = now;` keeps this moment. `now.borrow()` always shows the current values.
 * `=` always copies data, and the sizes must match. `toVector()` copies everything to the CPU, and `get(i)` one element.
 * `smartLaunch(kernel, n, arguments...)` runs a kernel for each `smartX()` below `n`, and chooses the blocks and threads. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. There can be a few more threads than elements, so kernels must check their position. It runs on the GPU that holds the arrays. `<<<blocks, threads>>>` still works too.
 * `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
