@@ -67,6 +67,16 @@ return EXIT_FAILURE;}} while(0)
 
 //#define parfor(int e_idx = start_idx; e_idx < end_index; e_idx++ ) \
 
+////sizes, lengths and positions. 64-bit, so arrays can have more than 2^31 elements.
+////signed, because navigation uses negative steps.
+typedef long long smartSize;
+
+////used to tell a size from a bool flag: f(ptr, 100, 10) is 2D, f(ptr, 100, false) is 1D with a flag
+template <typename B> struct smartOnlyBool {};
+template <> struct smartOnlyBool<bool> { typedef int type; };
+template <typename N> struct smartNotBool { typedef int type; };
+template <> struct smartNotBool<bool> {};
+
  struct launchConfig
  {
 	 int blocks;
@@ -75,7 +85,7 @@ return EXIT_FAILURE;}} while(0)
  };
 
  
-inline launchConfig getLaunchConfig (int datasize, int num_shared = 1, int deviceID = __device_id)
+inline launchConfig getLaunchConfig (smartSize datasize, int num_shared = 1, int deviceID = __device_id)
  {
 	 int temp_blocks = 65536, temp_threads = 1024;
 	 int t_idx = 0; int b_idx = 0;
@@ -118,7 +128,7 @@ inline launchConfig getLaunchConfig (int datasize, int num_shared = 1, int devic
 
 		 temp_threads = (1 << t_idx);
 		 printf("\nInsufficient threads to compute given data! Please revise kernel algorithm!! Launching with maximum thread configuration\n");
-		 printf("\nRequired Threads \t= \t%d \nTotal threads Launched \t= \t%d  \nBlocks per grid\t=\t%d \nThreads per block\t=\t%d\n",datasize,temp_threads * temp_blocks,temp_blocks,temp_threads);
+		 printf("\nRequired Threads \t= \t%lld \nTotal threads Launched \t= \t%d  \nBlocks per grid\t=\t%d \nThreads per block\t=\t%d\n",datasize,temp_threads * temp_blocks,temp_blocks,temp_threads);
 	 }
 
 	 launchConfig lc;
@@ -129,9 +139,9 @@ inline launchConfig getLaunchConfig (int datasize, int num_shared = 1, int devic
  }
 
 template <typename T> 
-__host__ __device__ void smartFill(T *dev_Array, const int size, const T init)
+__host__ __device__ void smartFill(T *dev_Array, const smartSize size, const T init)
 {
-    int i = 0;
+    smartSize i = 0;
 	for (i = 0; i < size; i++)
 	{
 		dev_Array[i] = init;
@@ -141,9 +151,9 @@ __host__ __device__ void smartFill(T *dev_Array, const int size, const T init)
 }
 
 template <typename T> 
-__host__ __device__ void smartSequence(T *dev_Array, const int size, const T init, T step = 1)
+__host__ __device__ void smartSequence(T *dev_Array, const smartSize size, const T init, T step = 1)
 {
-    int i = 0;
+    smartSize i = 0;
 	for (i = 0; i < size; i++)
 	{
 		dev_Array[i] = init + i * step;
@@ -152,9 +162,9 @@ __host__ __device__ void smartSequence(T *dev_Array, const int size, const T ini
 }
 
 template <typename T> 
-__global__ void smartFillAsync_core(T *dev_Array, const int size, const T init)
+__global__ void smartFillAsync_core(T *dev_Array, const smartSize size, const T init)
 {
-    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dev_Array[i] = init;
@@ -164,9 +174,9 @@ __global__ void smartFillAsync_core(T *dev_Array, const int size, const T init)
 }
 
 template <typename T> 
-__global__ void smartSequenceAsync_core(T *dev_Array, const int size, const T init, T step = 1)
+__global__ void smartSequenceAsync_core(T *dev_Array, const smartSize size, const T init, T step = 1)
 {
-    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    smartSize i = threadIdx.x + (smartSize)blockIdx.x * blockDim.x;
 	while(i < size)
 	{
 		dev_Array[i] = init + i * step;
@@ -176,7 +186,7 @@ __global__ void smartSequenceAsync_core(T *dev_Array, const int size, const T in
 
 
 template <typename T> 
-__host__ __device__ cudaError_t smartFillAsync35(T *dev_Array, const int size, const T init)
+__host__ __device__ cudaError_t smartFillAsync35(T *dev_Array, const smartSize size, const T init)
 {
 	cudaError_t cudaStatus = cudaSuccess;
     smartFillAsync_core<<<128, 128>>>(dev_Array, size, init);
@@ -190,7 +200,7 @@ __host__ __device__ cudaError_t smartFillAsync35(T *dev_Array, const int size, c
 }
 
 template <typename T> 
-__host__ __device__ cudaError_t smartSequenceAsync35(T *dev_Array, const int size, const T init, T step = 1)
+__host__ __device__ cudaError_t smartSequenceAsync35(T *dev_Array, const smartSize size, const T init, T step = 1)
 {
 	cudaError_t cudaStatus = cudaSuccess;
     smartSequenceAsync_core<<<128, 128>>>(dev_Array, size, init,step);
@@ -204,7 +214,7 @@ __host__ __device__ cudaError_t smartSequenceAsync35(T *dev_Array, const int siz
 }
 
 template <typename T> 
-__host__ cudaError_t smartFillAsync(T *dev_Array, const int size, const T init)
+__host__ cudaError_t smartFillAsync(T *dev_Array, const smartSize size, const T init)
 {
 	cudaError_t cudaStatus = cudaSuccess;
     smartFillAsync_core<<<128, 128>>>(dev_Array, size, init);
@@ -218,7 +228,7 @@ __host__ cudaError_t smartFillAsync(T *dev_Array, const int size, const T init)
 }
 
 template <typename T> 
-__host__ cudaError_t smartSequenceAsync(T *dev_Array, const int size, const T init, T step = 1)
+__host__ cudaError_t smartSequenceAsync(T *dev_Array, const smartSize size, const T init, T step = 1)
 {
 	cudaError_t cudaStatus = cudaSuccess;
     smartSequenceAsync_core<<<128, 128>>>(dev_Array, size, init,step);
@@ -366,7 +376,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY;
+	smartSize size = (smartSize)sizeX * sizeY;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(2D) failed!\n");
@@ -409,7 +419,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY;
+	smartSize size = (smartSize)sizeX * sizeY;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(2D) failed!\n");
@@ -452,7 +462,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY;
+	smartSize size = (smartSize)sizeX * sizeY;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(2D) failed!\n");
@@ -476,7 +486,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY;
+	smartSize size = (smartSize)sizeX * sizeY;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(2D) failed!\n");
@@ -500,7 +510,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(3D) failed!\n");
@@ -543,7 +553,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(3D) failed!\n");
@@ -586,7 +596,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(3D) failed!\n");
@@ -610,7 +620,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(3D) failed!\n");
@@ -634,7 +644,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ * sizeW;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ * sizeW;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(4D) failed!\n");
@@ -677,7 +687,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ * sizeW;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ * sizeW;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(4D) failed!\n");
@@ -720,7 +730,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ * sizeW;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ * sizeW;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(4D) failed!\n");
@@ -744,7 +754,7 @@ template <typename T>
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ * sizeW;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ * sizeW;
 	 cudaStatus = cudaMalloc((void**)&dev_Array, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
         printf("CUDA Memory Allocation(4D) failed!\n");
@@ -929,7 +939,7 @@ template <typename T>
 	}
 
 	template <typename T>
-cudaError_t smartCopyHost2Device(T* dev_mem, const T* host_mem, unsigned int size, cudaError_t cudaStatus = cudaSuccess)
+cudaError_t smartCopyHost2Device(T* dev_mem, const T* host_mem, size_t size, cudaError_t cudaStatus = cudaSuccess)
 {
 	cudaStatus = cudaMemcpy(dev_mem, host_mem, size * sizeof(T), cudaMemcpyHostToDevice);
     if (cudaStatus != cudaSuccess) {
@@ -940,7 +950,7 @@ cudaError_t smartCopyHost2Device(T* dev_mem, const T* host_mem, unsigned int siz
 }
 
 template <typename T>
-cudaError_t smartCopyDevice2Host(T* host_mem, T* dev_mem, unsigned int size, cudaError_t cudaStatus = cudaSuccess)
+cudaError_t smartCopyDevice2Host(T* host_mem, T* dev_mem, size_t size, cudaError_t cudaStatus = cudaSuccess)
 {
 	cudaStatus = cudaMemcpy(host_mem, dev_mem, size * sizeof(T), cudaMemcpyDeviceToHost);
     if (cudaStatus != cudaSuccess) {
@@ -951,7 +961,7 @@ cudaError_t smartCopyDevice2Host(T* host_mem, T* dev_mem, unsigned int size, cud
 }
 
 template <typename T>
-cudaError_t smartCopyDevice2DevicePeer(T* host_mem, int host_id, T* dev_mem, int src_id, unsigned int size, cudaError_t cudaStatus = cudaSuccess)
+cudaError_t smartCopyDevice2DevicePeer(T* host_mem, int host_id, T* dev_mem, int src_id, size_t size, cudaError_t cudaStatus = cudaSuccess)
 {
 	cudaStatus = cudaMemcpyPeer(host_mem, host_id, dev_mem, src_id, size * sizeof(T));
     if (cudaStatus != cudaSuccess) {
@@ -962,7 +972,7 @@ cudaError_t smartCopyDevice2DevicePeer(T* host_mem, int host_id, T* dev_mem, int
 }
 
 template <typename T>
-cudaError_t smartCopyDevice2Device(T* host_mem, T* dev_mem, unsigned int size, cudaError_t cudaStatus = cudaSuccess)
+cudaError_t smartCopyDevice2Device(T* host_mem, T* dev_mem, size_t size, cudaError_t cudaStatus = cudaSuccess)
 {
 	cudaStatus = cudaMemcpy(host_mem, dev_mem, size * sizeof(T), cudaMemcpyDeviceToDevice);
     if (cudaStatus != cudaSuccess) {
@@ -974,7 +984,7 @@ cudaError_t smartCopyDevice2Device(T* host_mem, T* dev_mem, unsigned int size, c
 
 
 template <typename T>
-cudaError_t smartCopyHost2Host(T* host_mem, T* dev_mem, unsigned int size, cudaError_t cudaStatus = cudaSuccess)
+cudaError_t smartCopyHost2Host(T* host_mem, T* dev_mem, size_t size, cudaError_t cudaStatus = cudaSuccess)
 {
 	cudaStatus = cudaMemcpy(host_mem, dev_mem, size * sizeof(T), cudaMemcpyHostToHost);
     if (cudaStatus != cudaSuccess) {
@@ -989,29 +999,29 @@ cudaError_t smartCopyHost2Host(T* host_mem, T* dev_mem, unsigned int size, cudaE
 class smartIndex
 {
 private: 
-	int dimX; int dimY; int dimZ; int dimW;
+	smartSize dimX; smartSize dimY; smartSize dimZ; smartSize dimW;
 public:
 	__device__  __host__ smartIndex() 
 	{
 		
 	}
-	__device__  __host__  smartIndex(int i,int j=1, int k=1, int w=1) 
+	__device__  __host__  smartIndex(smartSize i,smartSize j=1, smartSize k=1, smartSize w=1) 
 	{
 		if((i < 0 || j < 0 || k < 0) || (w < 0)) 
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("Array Dimensions [%d][%d][%d][%d] of smart Array is out of bounds\n",i,j,k,w);			
+			printf("Array Dimensions [%lld][%lld][%lld][%lld] of smart Array is out of bounds\n",i,j,k,w);			
 			//////exit(1);
 		}
 		dimX = i;dimY = j; dimZ = k; dimW = w;
 	}
 	
-	__device__  __host__ int operator()(int i=1,int j=1, int k=1, int w=1) 
+	__device__  __host__ smartSize operator()(smartSize i=1,smartSize j=1, smartSize k=1, smartSize w=1) 
 	{
 		if((i < 0 || j < 0 || k < 0) || (w < 0)) 
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("Array Dimensions [%d][%d][%d][%d] of smart Array is out of bounds\n",i,j,k,w);			
+			printf("Array Dimensions [%lld][%lld][%lld][%lld] of smart Array is out of bounds\n",i,j,k,w);			
 			//////exit(1);
 		}
 		dimX = i;dimY = j; dimZ = k; dimW = w;
@@ -1019,22 +1029,22 @@ public:
 	}
 
 	__device__  __host__
-	int getDimX() { return dimX; }
+	smartSize getDimX() { return dimX; }
 	__device__  __host__
-	int getDimY() { return dimY; }
+	smartSize getDimY() { return dimY; }
 	__device__  __host__
-	int getDimZ() { return dimZ; }
+	smartSize getDimZ() { return dimZ; }
 	__device__  __host__
-	int getDimW() { return dimW; }
+	smartSize getDimW() { return dimW; }
 };
 /////End BETA Code/////// 
 
 template <typename T, int mem_loc> 
-	inline __host__ __device__ T* smartArray( int sizeX) ////, cudaError_t &cudaStatus)
+	inline __host__ __device__ T* smartArray( smartSize sizeX) ////, cudaError_t &cudaStatus)
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX;
+	smartSize size = (smartSize)sizeX;
 
 	if (mem_loc == smartHost)
 	{
@@ -1090,11 +1100,11 @@ template <typename T, int mem_loc>
 }
 
 template <typename T, int mem_loc> 
-	inline  __host__ __device__ T* smartArray( int sizeX, int sizeY) ////, cudaError_t &cudaStatus)
+	inline  __host__ __device__ T* smartArray( smartSize sizeX, smartSize sizeY) ////, cudaError_t &cudaStatus)
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY;
+	smartSize size = (smartSize)sizeX * sizeY;
 
 	if (mem_loc == smartHost)
 	{
@@ -1150,11 +1160,11 @@ template <typename T, int mem_loc>
 }
 
 template <typename T, int mem_loc> 
-	inline  __host__ __device__ T* smartArray( int sizeX, int sizeY, int sizeZ) ////, cudaError_t &cudaStatus)
+	inline  __host__ __device__ T* smartArray( smartSize sizeX, smartSize sizeY, smartSize sizeZ) ////, cudaError_t &cudaStatus)
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ;
 
 	if (mem_loc == smartHost)
 	{
@@ -1210,11 +1220,11 @@ template <typename T, int mem_loc>
 }
 
 template <typename T, int mem_loc> 
-	inline  __host__ __device__ T* smartArray( int sizeX, int sizeY, int sizeZ, int sizeW) ////, cudaError_t &cudaStatus)
+	inline  __host__ __device__ T* smartArray( smartSize sizeX, smartSize sizeY, smartSize sizeZ, smartSize sizeW) ////, cudaError_t &cudaStatus)
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ * sizeW;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ * sizeW;
 
 	if (mem_loc == smartHost)
 	{
@@ -1274,7 +1284,7 @@ template <typename T, int mem_loc>
 ////without these, smartArray<T,loc>(size, cudaStatus) silently converts the
 ////status to an int and allocates a (size x 0) array.
 template <typename T, int mem_loc> 
-	inline T* smartArray( int sizeX, cudaError_t &cudaStatus)
+	inline T* smartArray( smartSize sizeX, cudaError_t &cudaStatus)
 {
 	T* arr = smartArray<T,mem_loc>(sizeX);
 	cudaStatus = (arr != NULL) ? cudaSuccess : cudaErrorMemoryAllocation;
@@ -1282,7 +1292,7 @@ template <typename T, int mem_loc>
 }
 
 template <typename T, int mem_loc> 
-	inline T* smartArray( int sizeX, int sizeY, cudaError_t &cudaStatus)
+	inline T* smartArray( smartSize sizeX, smartSize sizeY, cudaError_t &cudaStatus)
 {
 	T* arr = smartArray<T,mem_loc>(sizeX, sizeY);
 	cudaStatus = (arr != NULL) ? cudaSuccess : cudaErrorMemoryAllocation;
@@ -1290,7 +1300,7 @@ template <typename T, int mem_loc>
 }
 
 template <typename T, int mem_loc> 
-	inline T* smartArray( int sizeX, int sizeY, int sizeZ, cudaError_t &cudaStatus)
+	inline T* smartArray( smartSize sizeX, smartSize sizeY, smartSize sizeZ, cudaError_t &cudaStatus)
 {
 	T* arr = smartArray<T,mem_loc>(sizeX, sizeY, sizeZ);
 	cudaStatus = (arr != NULL) ? cudaSuccess : cudaErrorMemoryAllocation;
@@ -1298,7 +1308,7 @@ template <typename T, int mem_loc>
 }
 
 template <typename T, int mem_loc> 
-	inline T* smartArray( int sizeX, int sizeY, int sizeZ, int sizeW, cudaError_t &cudaStatus)
+	inline T* smartArray( smartSize sizeX, smartSize sizeY, smartSize sizeZ, smartSize sizeW, cudaError_t &cudaStatus)
 {
 	T* arr = smartArray<T,mem_loc>(sizeX, sizeY, sizeZ, sizeW);
 	cudaStatus = (arr != NULL) ? cudaSuccess : cudaErrorMemoryAllocation;
@@ -1306,11 +1316,11 @@ template <typename T, int mem_loc>
 }
 
 template <typename T> 
-	inline __device__ T* smartInlineArrayArray(int sizeX) 
+	inline __device__ T* smartInlineArrayArray(smartSize sizeX) 
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX;
+	smartSize size = (smartSize)sizeX;
 
 	{
 		////allocatekernel global memory
@@ -1328,11 +1338,11 @@ template <typename T>
 }
 
 template <typename T> 
-	inline __device__ T* smartInlineArrayArray( int sizeX, int sizeY) ////, cudaError_t &cudaStatus)
+	inline __device__ T* smartInlineArrayArray( smartSize sizeX, smartSize sizeY) ////, cudaError_t &cudaStatus)
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY;
+	smartSize size = (smartSize)sizeX * sizeY;
 
 	{
 		////allocatekernel global memory
@@ -1351,11 +1361,11 @@ template <typename T>
 }
 
 template <typename T>
-	inline __device__ T* smartInlineArrayArray( int sizeX, int sizeY, int sizeZ) ////, cudaError_t &cudaStatus)
+	inline __device__ T* smartInlineArrayArray( smartSize sizeX, smartSize sizeY, smartSize sizeZ) ////, cudaError_t &cudaStatus)
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ;
 
 	{
 		////allocatekernel global memory
@@ -1373,11 +1383,11 @@ template <typename T>
 }
 
 template <typename T>
-	inline __device__ T* smartInlineArrayArray( int sizeX, int sizeY, int sizeZ, int sizeW) ////, cudaError_t &cudaStatus)
+	inline __device__ T* smartInlineArrayArray( smartSize sizeX, smartSize sizeY, smartSize sizeZ, smartSize sizeW) ////, cudaError_t &cudaStatus)
 {
 	cudaError_t cudaStatus = cudaSuccess;
 	T* dev_Array = 0;	
-	int size = sizeX * sizeY * sizeZ * sizeW;
+	smartSize size = (smartSize)sizeX * sizeY * sizeZ * sizeW;
 
 	{
 		////allocatekernel global memory
@@ -1508,14 +1518,14 @@ private:
 	//const T* dev_arr;
 
 	////array dimensions
-	int lengthX;
-	int lengthY;
-	int lengthZ;
-	int lengthW;
+	smartSize lengthX;
+	smartSize lengthY;
+	smartSize lengthZ;
+	smartSize lengthW;
 	size_t array_size;
 
 	////specialize views
-	int vX,vY,vZ,vW; 
+	smartSize vX,vY,vZ,vW; 
 
 	////array wrapper type ////0= host, 1 = device
 	////useful for copies
@@ -1536,7 +1546,7 @@ private:
 	int device_id; 
 	
 	__device__  __host__
-	void initializeArray(T* dev=NULL, int lenX=1,int lenY=1,int lenZ=1,int lenW=1, bool global_scope = true ) 
+	void initializeArray(T* dev=NULL, smartSize lenX=1,smartSize lenY=1,smartSize lenZ=1,smartSize lenW=1, bool global_scope = true ) 
 	{
 		dev_arr = dev;
 		lengthX = lenX;
@@ -1572,7 +1582,7 @@ private:
 	
 	////a view of part of this array that never frees the data
 	__device__  __host__
-	smartArrayWrapper makeSlice(long long offset, int lenX, int lenY, int lenZ, int lenW) const
+	smartArrayWrapper makeSlice(smartSize offset, smartSize lenX, smartSize lenY, smartSize lenZ, smartSize lenW) const
 	{
 		smartArrayWrapper part(dev_arr + offset, lenX, lenY, lenZ, lenW, scopeGlobal);
 		part._is_cleaned = true;
@@ -1590,31 +1600,31 @@ private:
 	}
 
 	__device__  __host__
-	bool validSlice(int start, int count, long long length) const
+	bool validSlice(smartSize start, smartSize count, smartSize length) const
 	{
-		if (dev_arr != NULL && start >= 0 && count >= 0 && (long long)start + count <= length) {return true;}
-		printf("Array not INITIALIZED or slice [start %d, count %d] is out of bounds for length %lld\n",start,count,length);
+		if (dev_arr != NULL && start >= 0 && count >= 0 && start <= length && count <= length - start) {return true;}
+		printf("Array not INITIALIZED or slice [start %lld, count %lld] is out of bounds for length %lld\n",start,count,length);
 		return false;
 	}
 
 	////offsets and reads for the peek methods. these never change the current position
 	__device__  __host__
-	long long peekOffset(int i, int j=0, int k=0, int w=0) const
+	smartSize peekOffset(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) const
 	{
-		return i + (long long)lengthX * (j + (long long)lengthY * (k + (long long)lengthZ * w));
+		return i + (smartSize)lengthX * (j + (smartSize)lengthY * (k + (smartSize)lengthZ * w));
 	}
 
 	__device__  __host__
-	long long peekViewOffset(int i, int j=0, int k=0, int w=0) const
+	smartSize peekViewOffset(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) const
 	{
-		return i + (long long)vX * (j + (long long)vY * (k + (long long)vZ * w));
+		return i + (smartSize)vX * (j + (smartSize)vY * (k + (smartSize)vZ * w));
 	}
 
 	__device__  __host__
-	T peekFrom(unsigned int position, long long offset) const
+	T peekFrom(smartSize position, smartSize offset) const
 	{
-		long long _idx = (long long)(int)position + offset;
-		if (dev_arr == NULL || _idx < 0 || _idx >= (long long)array_size)
+		smartSize _idx = position + offset;
+		if (dev_arr == NULL || _idx < 0 || _idx >= (smartSize)array_size)
 		{
 			printf("Array not INITIALIZED or peek at Index [%lld] of smart Array is out of bounds\n",_idx);
 			return T();
@@ -1623,57 +1633,57 @@ private:
 	}
 
 	__device__  __host__
-	int getIndex(int i) 
+	smartSize getIndex(smartSize i) 
 	{	
 		ix = i; ////iy = j; iz = k; iw = w;
-		int j = 0; int k = 0; int w = 0;
+		smartSize j = 0; smartSize k = 0; smartSize w = 0;
 		
-		int _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
+		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
 		return _idx;
 	}
 
 	__device__  __host__
-	int getIndex(int i, int j) 
+	smartSize getIndex(smartSize i, smartSize j) 
 	{	
 		ix = i; iy = j; ////iz = k; iw = w;
-		int k = 0; int w = 0;
+		smartSize k = 0; smartSize w = 0;
 		
-		int _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
+		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
 		return _idx;
 	}
 
 	__device__  __host__
-	int getIndex(int i, int j, int k) 
+	smartSize getIndex(smartSize i, smartSize j, smartSize k) 
 	{	
 		ix = i; iy = j; iz = k; ////iw = w;
-		int w = 0;
+		smartSize w = 0;
 		
-		int _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
+		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
 		return _idx;
 	}
 
 	__device__  __host__
-	int getIndex(int i, int j, int k, int w) 
+	smartSize getIndex(smartSize i, smartSize j, smartSize k, smartSize w) 
 	{		
 		ix = i; iy = j; iz = k; iw = w;
-		int _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
+		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;		
 		return _idx;
 	}
 
 	__device__  __host__
-	int getViewIndex(int i, int j=0, int k=0, int w=0) 
+	smartSize getViewIndex(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) 
 	{		
 		vix = i; viy = j; viz = k; viw = w;
 		return i + j * vX + k * vX * vY + w * vX * vY * vZ;
 	}
 
 	__device__  __host__
-	cudaError_t inner_copy(T* src_array, int src_type, int src_size, int src_device_id)
+	cudaError_t inner_copy(T* src_array, int src_type, size_t src_size, int src_device_id)
 	{
 		cudaError_t cudaStatus = cudaSuccess;
 		
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)src_size) ? getlen() : src_size;
+		size_t copySize = ((size_t)getlen() < (size_t)src_size) ? getlen() : src_size;
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -1732,10 +1742,10 @@ private:
 public: 
 
 	////increment and decrement operators for navigation of the data array
-	unsigned int idx; /////current location
-	unsigned int ix,iy,iz,iw; ////current index access
-	unsigned int vidx; /////current specialized view location
-	unsigned int vix,viy,viz,viw; ////current index access for views
+	smartSize idx; /////current location
+	smartSize ix,iy,iz,iw; ////current index access
+	smartSize vidx; /////current specialized view location
+	smartSize vix,viy,viz,viw; ////current index access for views
 
 
 	__device__  __host__
@@ -1766,8 +1776,9 @@ public:
 	}
 
 
+	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(T* dev, int lenX, bool global_scope = true ) 
+	smartArrayWrapper(T* dev, smartSize lenX, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,1,1,1,global_scope);
 
@@ -1787,8 +1798,9 @@ public:
 		//_is_copy = true;
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(T* dev, int lenX,int lenY, bool global_scope = true ) 
+	smartArrayWrapper(T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,1,1,global_scope);
 
@@ -1808,8 +1820,9 @@ public:
 		//_is_copy = true;
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(T* dev, int lenX,int lenY,int lenZ, bool global_scope = true ) 
+	smartArrayWrapper(T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,lenZ,1,global_scope);
 
@@ -1829,8 +1842,9 @@ public:
 		//_is_copy = true;
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(T* dev, int lenX,int lenY,int lenZ,int lenW, bool global_scope = true ) 
+	smartArrayWrapper(T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,lenZ,lenW,global_scope);
 
@@ -1851,26 +1865,30 @@ public:
 	}	
 
 	////constant version initializers///////
+	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(const T* dev, int lenX, bool global_scope = true ) 
+	smartArrayWrapper(const T* dev, smartSize lenX, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,1,1,1,scopeGlobal);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(const T* dev, int lenX,int lenY, bool global_scope = true ) 
+	smartArrayWrapper(const T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,lenY,1,1,scopeGlobal);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(const T* dev, int lenX,int lenY,int lenZ, bool global_scope = true ) 
+	smartArrayWrapper(const T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,1,scopeGlobal);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	smartArrayWrapper(const T* dev, int lenX,int lenY,int lenZ,int lenW, bool global_scope = true ) 
+	smartArrayWrapper(const T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,lenW,scopeGlobal);
 	}	
@@ -1951,26 +1969,30 @@ public:
 	}
 	*/
 
+	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(T* dev, int lenX, bool global_scope = true ) 
+	void wrap(T* dev, smartSize lenX, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,1,1,1,global_scope);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(T* dev, int lenX,int lenY, bool global_scope = true ) 
+	void wrap(T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,1,1,global_scope);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(T* dev, int lenX,int lenY,int lenZ, bool global_scope = true ) 
+	void wrap(T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,lenZ,1,global_scope);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(T* dev, int lenX,int lenY,int lenZ,int lenW, bool global_scope = true ) 
+	void wrap(T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,lenZ,lenW,global_scope);
 	}
@@ -1981,7 +2003,7 @@ public:
 	void wrapCustom( custom &other, bool global_scope = true ) 
 	{
 		T* dev = other.inner_ptr();
-		int lenX = other.size();
+		smartSize lenX = other.size();
 		initializeArray(dev,lenX,1,1,1,global_scope);
 	}
 
@@ -1990,31 +2012,35 @@ public:
 	void wrapSTL( custom &other, bool global_scope = true ) 
 	{
 		T* dev = &other[0];
-		int lenX = other.size();
+		smartSize lenX = other.size();
 		initializeArray(dev,lenX,1,1,1,global_scope);
 	}
 
 	/////const versions of the wrap function /////
+	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(const T* dev, int lenX, bool global_scope = true ) 
+	void wrap(const T* dev, smartSize lenX, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,1,1,1,scopeGlobal);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(const T* dev, int lenX,int lenY, bool global_scope = true ) 
+	void wrap(const T* dev, smartSize lenX,N lenY, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,lenY,1,1,scopeGlobal);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(const T* dev, int lenX,int lenY,int lenZ, bool global_scope = true ) 
+	void wrap(const T* dev, smartSize lenX,smartSize lenY,N lenZ, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,1,scopeGlobal);
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	void wrap(const T* dev, int lenX,int lenY,int lenZ,int lenW, bool global_scope = true ) 
+	void wrap(const T* dev, smartSize lenX,smartSize lenY,smartSize lenZ,N lenW, B global_scope = true ) 
 	{
 		initializeArray(const_cast<T*>(dev),lenX,lenY,lenZ,lenW,scopeGlobal);
 	}
@@ -2043,13 +2069,14 @@ public:
 	/////end of const versions ///////
 
 
+	template <typename B = bool, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	T &operator()(int i, bool check_bounds = true) 
+	T &operator()(smartSize i, B check_bounds = true) 
 	{
 		if(((i < 0 || i > lengthX-1) || dev_arr==NULL) && check_bounds)
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("Array not INITIALIZED or Index [%d] of smart Array is out of bounds\n",i);			
+			printf("Array not INITIALIZED or Index [%lld] of smart Array is out of bounds\n",i);			
 			////exit(1);
 		}
 		//T temp = dev_arr[i];
@@ -2057,55 +2084,61 @@ public:
 		return dev_arr[i];
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	T &operator()(int i, int j, bool check_bounds = true)
+	T &operator()(smartSize i, N _j, B check_bounds = true)
 	{
+		smartSize j = _j;
 		if((((i < 0 || i > lengthX-1) || (j < 0 || j > lengthY-1))|| dev_arr==NULL) && check_bounds)
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("Array not INITIALIZED or Index [%d][%d] of smart Array is out of bounds\n",i,j);			
+			printf("Array not INITIALIZED or Index [%lld][%lld] of smart Array is out of bounds\n",i,j);			
 			////exit(1);
 		}
-		int _idx = i + j * lengthX;
+		smartSize _idx = i + j * lengthX;
 		idx = _idx;
 		return dev_arr[_idx];
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	T &operator()(int i, int j, int k, bool check_bounds = true)
+	T &operator()(smartSize i, smartSize j, N _k, B check_bounds = true)
 	{
+		smartSize k = _k;
 		if((((i < 0 || i > lengthX-1) || (j < 0 || j > lengthY-1) || (k < 0 || k > lengthZ-1))|| dev_arr==NULL)&& check_bounds)
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("Array not INITIALIZED or Index [%d][%d][%d] of smart Array is out of bounds\n",i,j,k);			
+			printf("Array not INITIALIZED or Index [%lld][%lld][%lld] of smart Array is out of bounds\n",i,j,k);			
 			////exit(1);
 		}
-		int _idx = i + j * lengthX + k * lengthX * lengthY;
+		smartSize _idx = i + j * lengthX + k * lengthX * lengthY;
 		idx = _idx;
 		return dev_arr[_idx];
 	}
 
+	template <typename N, typename B = bool, typename smartNotBool<N>::type = 0, typename smartOnlyBool<B>::type = 0>
 	__device__  __host__
-	T &operator()(int i, int j, int k, int w, bool check_bounds = true)
+	T &operator()(smartSize i, smartSize j, smartSize k, N _w, B check_bounds = true)
 	{
+		smartSize w = _w;
 		if(((((i < 0 || i > lengthX-1) || (j < 0 || j > lengthY-1) || (k < 0 || k > lengthZ-1)) ||(w < 0 || w > lengthW-1))|| dev_arr==NULL) && check_bounds)
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("Array not INITIALIZED or Index [%d][%d][%d][%d] of smart Array is out of bounds\n",i,j,k,w);			
+			printf("Array not INITIALIZED or Index [%lld][%lld][%lld][%lld] of smart Array is out of bounds\n",i,j,k,w);			
 			////exit(1);
 		}
-		int _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;
+		smartSize _idx = i + j * lengthX + k * lengthX * lengthY + w * lengthX * lengthY * lengthZ;
 		idx = _idx;
 		return dev_arr[_idx];
 	}
 
 	__device__  __host__
-	T &operator[](int _idx)
+	T &operator[](smartSize _idx)
 	{
 		if((_idx < 0 || _idx > lengthX * lengthY * lengthZ * lengthW -1) || dev_arr==NULL)
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("Array not INITIALIZED or Index [%d] of smart Array is out of bounds\n",_idx);			
+			printf("Array not INITIALIZED or Index [%lld] of smart Array is out of bounds\n",_idx);			
 			////exit(1);
 		}
 		idx = _idx;
@@ -2154,7 +2187,7 @@ public:
 		//}
 		
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -2233,7 +2266,7 @@ public:
 		//}
 
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -2313,7 +2346,7 @@ public:
 		//}
 
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -2393,7 +2426,7 @@ public:
 		//}
 
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -2456,11 +2489,11 @@ template <typename custom>
 		cudaError_t cudaStatus = cudaSuccess;
 		//// size of data to copy, using the least of the 2 to avoid errors
 		T* arr = &other[0];
-		int size = other.size();
+		smartSize size = other.size();
 		int type = smartHost;
 		int dev_id = 0; //// __device_id; //// global device id
 
-		unsigned int copySize = ((size_t)getlen() < (size_t)size) ? getlen() : size;
+		size_t copySize = ((size_t)getlen() < (size_t)size) ? getlen() : size;
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -2558,25 +2591,25 @@ template <typename custom>
 
 	//////smartArrayWrapper.At() Implementations //////
 	__device__  __host__
-	T &at(int i) 
+	T &at(smartSize i) 
 	{		
 		return operator()(i);
 	}
 
 	__device__  __host__
-	T &at(int i, int j)
+	T &at(smartSize i, smartSize j)
 	{
 		return operator()(i,j);
 	}
 
 	__device__  __host__
-	T &at(int i, int j, int k)
+	T &at(smartSize i, smartSize j, smartSize k)
 	{
 		return operator()(i,j,k);
 	}
 
 	__device__  __host__
-	T &at(int i, int j, int k, int w)
+	T &at(smartSize i, smartSize j, smartSize k, smartSize w)
 	{
 		return operator()(i,j,k,w);
 	}
@@ -2585,20 +2618,20 @@ template <typename custom>
 
 	////PEEK, ADVANCE, SEEK
 	__device__  __host__
-	T peek(int adv = 1) ////view data from advance without moving current index position
+	T peek(smartSize adv = 1) ////view data from advance without moving current index position
 	{
 		return peekFrom(idx, adv);			
 	}
 
 	__device__  __host__
-	T adv(int adv = 1) //// advance adv steps from current index position////
+	T adv(smartSize adv = 1) //// advance adv steps from current index position////
 	{
 		idx = idx + adv;
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T seek(int adv = 1) //// move current index position////
+	T seek(smartSize adv = 1) //// move current index position////
 	{
 		idx = adv;
 		return dev_arr[idx];			
@@ -2606,35 +2639,35 @@ template <typename custom>
 
 	/////4 DIMENSIONAL SEEK,PEEK, ADVANCE
 	__device__  __host__
-	T seek4(int i) //// move current index position////
+	T seek4(smartSize i) //// move current index position////
 	{
 		idx = getIndex(i);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T seek4(int i, int j) //// move current index position////
+	T seek4(smartSize i, smartSize j) //// move current index position////
 	{
 		idx = getIndex(i, j);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T seek4(int i, int j, int k) //// move current index position////
+	T seek4(smartSize i, smartSize j, smartSize k) //// move current index position////
 	{
 		idx = getIndex(i, j, k);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T seek4(int i, int j, int k, int w) //// move current index position////
+	T seek4(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
 		idx = getIndex(i, j, k, w);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T* seek4_ref(int i, int j, int k, int w) //// reference to move current index position////
+	T* seek4_ref(smartSize i, smartSize j, smartSize k, smartSize w) //// reference to move current index position////
 	{
 		idx = getIndex(i, j, k, w);
 		return &dev_arr[idx];			
@@ -2642,35 +2675,35 @@ template <typename custom>
 
 	////4D advance
 	__device__  __host__
-	T adv4(int i) //// move current index position////
+	T adv4(smartSize i) //// move current index position////
 	{
 		idx += getIndex(i);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T adv4(int i, int j) //// move current index position////
+	T adv4(smartSize i, smartSize j) //// move current index position////
 	{
 		idx += getIndex(i, j);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T adv4(int i, int j, int k) //// move current index position////
+	T adv4(smartSize i, smartSize j, smartSize k) //// move current index position////
 	{
 		idx += getIndex(i, j, k);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T adv4(int i, int j, int k, int w) //// move current index position////
+	T adv4(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
 		idx += getIndex(i, j, k, w);
 		return dev_arr[idx];			
 	}
 
 	__device__  __host__
-	T* adv4_ref(int i, int j, int k, int w) //// move current index position////
+	T* adv4_ref(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
 		idx += getIndex(i, j, k, w);
 		return &dev_arr[idx];			
@@ -2678,25 +2711,25 @@ template <typename custom>
 
 	////4D Peek
 	__device__  __host__
-	T peek4(int i) ////view data without moving current index position
+	T peek4(smartSize i) ////view data without moving current index position
 	{
 		return peekFrom(idx, peekOffset(i));			
 	}
 
 	__device__  __host__
-	T peek4(int i, int j) ////view data without moving current index position
+	T peek4(smartSize i, smartSize j) ////view data without moving current index position
 	{
 		return peekFrom(idx, peekOffset(i, j));			
 	}
 
 	__device__  __host__
-	T peek4(int i, int j, int k) ////view data without moving current index position
+	T peek4(smartSize i, smartSize j, smartSize k) ////view data without moving current index position
 	{
 		return peekFrom(idx, peekOffset(i, j, k));			
 	}
 
 	__device__  __host__
-	T peek4(int i, int j, int k, int w) ////view data without moving current index position
+	T peek4(smartSize i, smartSize j, smartSize k, smartSize w) ////view data without moving current index position
 	{
 		return peekFrom(idx, peekOffset(i, j, k, w));			
 	}
@@ -2704,54 +2737,54 @@ template <typename custom>
 
 	////return current index position
 	__device__  __host__
-	int pos()
+	smartSize pos()
 	{		
 		return idx;			
 	}
 
 	/////specialized views section for navigation
 	__device__  __host__
-	int vpos()
+	smartSize vpos()
 	{		
 		return vidx;			
 	}
 
 	__device__  __host__
-	T vpeek(int adv = 1) ////view data from advance without moving current index position
+	T vpeek(smartSize adv = 1) ////view data from advance without moving current index position
 	{
 		return peekFrom(vidx, adv);			
 	}
 
 	__device__  __host__
-	T vadv(int adv = 1) //// advance adv steps from current index position////
+	T vadv(smartSize adv = 1) //// advance adv steps from current index position////
 	{
 		vidx = vidx + adv;
 		return dev_arr[vidx];			
 	}
 
 	__device__  __host__
-	T vseek(int adv = 1) //// move current index position////
+	T vseek(smartSize adv = 1) //// move current index position////
 	{
 		vidx = adv;
 		return dev_arr[vidx];			
 	}
 
 	__device__  __host__
-	T vadv4(int i, int j=0, int k=0, int w=0) //// move current index position////
+	T vadv4(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) //// move current index position////
 	{
 		vidx += getViewIndex(i, j, k, w);
 		return dev_arr[vidx];			
 	}
 
 	__device__  __host__
-	T vseek4(int i, int j, int k, int w) //// move current index position////
+	T vseek4(smartSize i, smartSize j, smartSize k, smartSize w) //// move current index position////
 	{
 		vidx = getViewIndex(i, j, k, w);
 		return dev_arr[vidx];			
 	}
 
 	__device__  __host__
-	T vpeek4(int i, int j=0, int k=0, int w=0) ////view data without moving current view position
+	T vpeek4(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0) ////view data without moving current view position
 	{
 		return peekFrom(vidx, peekViewOffset(i, j, k, w));			
 	}
@@ -2842,7 +2875,7 @@ template <typename custom>
 		//}
 		
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -2914,7 +2947,7 @@ template <typename custom>
 		//}
 
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -2987,7 +3020,7 @@ template <typename custom>
 		//}
 
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -3061,7 +3094,7 @@ template <typename custom>
 		//}
 
 		//// size of data to copy, using the least of the 2 to avoid errors
-		unsigned int copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
+		size_t copySize = ((size_t)getlen() < (size_t)other.getlen()) ? getlen() : other.getlen();
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -3112,7 +3145,7 @@ template <typename custom>
 
 
 	__device__  __host__
-	cudaError_t copy(T* other, unsigned int other_size, int other_array_type = 1)
+	cudaError_t copy(T* other, size_t other_size, int other_array_type = 1)
 	{
 		cudaError_t cudaStatus = cudaSuccess;
 		//if (this != &other)
@@ -3124,7 +3157,7 @@ template <typename custom>
 		//}
 		
 		//// size of data to copy, using the least of the 2 to avoid errors
-		int copySize = ((size_t)getlen() < (size_t)other_size) ? getlen() : other_size;
+		size_t copySize = ((size_t)getlen() < (size_t)other_size) ? getlen() : other_size;
 
 		if(array_type == smartHost || array_type == smartPinnedHost) ////host -> host/device copies
 		{
@@ -3204,9 +3237,9 @@ template <typename custom>
 	size_t size() { return lengthX * lengthY * lengthZ * lengthW; }
 	
 	__device__  __host__
-	int getlen(int _index = -1) 
+	smartSize getlen(int _index = -1) 
 	{
-		int len = 0;
+		smartSize len = 0;
 		switch (_index)
 		{
 		case 0:
@@ -3232,22 +3265,22 @@ template <typename custom>
 
 
 	__device__  __host__
-	int getlenX() { return lengthX; }
+	smartSize getlenX() { return lengthX; }
 	__device__  __host__
-	int getlenY() { return lengthY; }
+	smartSize getlenY() { return lengthY; }
 	__device__  __host__
-	int getlenZ() { return lengthZ; }
+	smartSize getlenZ() { return lengthZ; }
 	__device__  __host__
-	int getlenW() { return lengthW; }
+	smartSize getlenW() { return lengthW; }
 
 	__device__  __host__
 	int deviceID() { return device_id; }
 
 	// Specialized views of the array.
 	__device__  __host__
-	int getViewLen(int _index = -1) 
+	smartSize getViewLen(int _index = -1) 
 	{
-		int len = 0;
+		smartSize len = 0;
 		switch (_index)
 		{
 		case 0:
@@ -3272,16 +3305,16 @@ template <typename custom>
 	}
 
 	__device__  __host__
-	int getViewLenX() { return vX; }
+	smartSize getViewLenX() { return vX; }
 	__device__  __host__
-	int getViewLenY() { return vY; }
+	smartSize getViewLenY() { return vY; }
 	__device__  __host__
-	int getViewLenZ() { return vZ; }
+	smartSize getViewLenZ() { return vZ; }
 	__device__  __host__
-	int getViewLenW() { return vW; }
+	smartSize getViewLenW() { return vW; }
 
 	__device__  __host__
-	bool setViewDim(int X = 1, int Y = 1, int Z = 1, int W = 1 ) 
+	bool setViewDim(smartSize X = 1, smartSize Y = 1, smartSize Z = 1, smartSize W = 1 ) 
 	{ 
 		bool setSuccess = true;
 		if (X < 0) {setSuccess = false; return setSuccess;}
@@ -3303,12 +3336,12 @@ template <typename custom>
 	}
 
 	__device__  __host__
-	T viewAt_1D(int i)
+	T viewAt_1D(smartSize i)
 	{
 		if(i < 0 || i > vX * vY * vZ * vW -1) 
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("View Index [%d] of smart Array is out of bounds\n",i);			
+			printf("View Index [%lld] of smart Array is out of bounds\n",i);			
 			////exit(1);
 		}
 		vidx = i;
@@ -3316,57 +3349,57 @@ template <typename custom>
 	}
 
 	__device__  __host__
-	T viewAt_2D(int i, int j)
+	T viewAt_2D(smartSize i, smartSize j)
 	{
 		if((i < 0 || i > vX-1) || (j < 0 || j > vY-1))
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("View Index [%d][%d] of smart Array is out of bounds\n",i,j);			
+			printf("View Index [%lld][%lld] of smart Array is out of bounds\n",i,j);			
 			////exit(1);
 		}
-		int _idx = i + j * vX;
+		smartSize _idx = i + j * vX;
 		vidx = _idx;
 		return dev_arr[_idx];
 	}
 
 	__device__  __host__
-	T viewAt_3D(int i, int j, int k)
+	T viewAt_3D(smartSize i, smartSize j, smartSize k)
 	{
 		if((i < 0 || i > vX-1) || (j < 0 || j > vY-1) || (k < 0 || k > vZ-1))
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("View Index [%d][%d][%d] of smart Array is out of bounds\n",i,j,k);			
+			printf("View Index [%lld][%lld][%lld] of smart Array is out of bounds\n",i,j,k);			
 			////exit(1);
 		}
-		int _idx = i + j * vX + k * vX * vY;
+		smartSize _idx = i + j * vX + k * vX * vY;
 		vidx = _idx;
 		return dev_arr[_idx];
 	}
 
 	__device__  __host__
-	T viewAt_4D(int i, int j, int k, int w)
+	T viewAt_4D(smartSize i, smartSize j, smartSize k, smartSize w)
 	{
 		if(((i < 0 || i > vX-1) || (j < 0 || j > vY-1) || (k < 0 || k > vZ-1)) ||(w < 0 || w > vW-1))
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("View Index [%d][%d][%d][%d] of smart Array is out of bounds\n",i,j,k,w);			
+			printf("View Index [%lld][%lld][%lld][%lld] of smart Array is out of bounds\n",i,j,k,w);			
 			////exit(1);
 		}
-		int _idx = i + j * vX + k * vX * vY + w * vX * vY * vZ;
+		smartSize _idx = i + j * vX + k * vX * vY + w * vX * vY * vZ;
 		vidx = _idx;
 		return dev_arr[_idx];
 	}
 
 	__device__  __host__
-	T viewAt(int i, int j=0, int k=0, int w=0)
+	T viewAt(smartSize i, smartSize j=0, smartSize k=0, smartSize w=0)
 	{
 		if(((i < 0 || i > vX-1) || (j < 0 || j > vY-1) || (k < 0 || k > vZ-1)) ||(w < 0 || w > vW-1))
 		{
 			// Take appropriate action here. This is just a placeholder response.
-			printf("View Index [%d][%d][%d][%d] of smart Array is out of bounds\n",i,j,k,w);			
+			printf("View Index [%lld][%lld][%lld][%lld] of smart Array is out of bounds\n",i,j,k,w);			
 			////exit(1);
 		}
-		int _idx = i + j * vX + k * vX * vY + w * vX * vY * vZ;
+		smartSize _idx = i + j * vX + k * vX * vY + w * vX * vY * vZ;
 		vidx = _idx;
 		return dev_arr[_idx];
 	}
@@ -3378,15 +3411,15 @@ template <typename custom>
 
 	////count elements in memory order, as a 1D array
 	__device__  __host__
-	smartArrayWrapper slice(int start, int count) const
+	smartArrayWrapper slice(smartSize start, smartSize count) const
 	{
-		if (!validSlice(start, count, (long long)array_size)) {return emptySlice();}
+		if (!validSlice(start, count, (smartSize)array_size)) {return emptySlice();}
 		return makeSlice(start, count, 1, 1, 1);
 	}
 
 	////count rows of a 2D array
 	__device__  __host__
-	smartArrayWrapper sliceY(int start, int count) const
+	smartArrayWrapper sliceY(smartSize start, smartSize count) const
 	{
 		if (lengthZ != 1 || lengthW != 1)
 		{
@@ -3394,12 +3427,12 @@ template <typename custom>
 			return emptySlice();
 		}
 		if (!validSlice(start, count, lengthY)) {return emptySlice();}
-		return makeSlice((long long)start * lengthX, lengthX, count, 1, 1);
+		return makeSlice((smartSize)start * lengthX, lengthX, count, 1, 1);
 	}
 
 	////count planes of a 3D array
 	__device__  __host__
-	smartArrayWrapper sliceZ(int start, int count) const
+	smartArrayWrapper sliceZ(smartSize start, smartSize count) const
 	{
 		if (lengthW != 1)
 		{
@@ -3407,15 +3440,15 @@ template <typename custom>
 			return emptySlice();
 		}
 		if (!validSlice(start, count, lengthZ)) {return emptySlice();}
-		return makeSlice((long long)start * lengthX * lengthY, lengthX, lengthY, count, 1);
+		return makeSlice((smartSize)start * lengthX * lengthY, lengthX, lengthY, count, 1);
 	}
 
 	////count 3D volumes of a 4D array
 	__device__  __host__
-	smartArrayWrapper sliceW(int start, int count) const
+	smartArrayWrapper sliceW(smartSize start, smartSize count) const
 	{
 		if (!validSlice(start, count, lengthW)) {return emptySlice();}
-		return makeSlice((long long)start * lengthX * lengthY * lengthZ, lengthX, lengthY, lengthZ, count);
+		return makeSlice((smartSize)start * lengthX * lengthY * lengthZ, lengthX, lengthY, lengthZ, count);
 	}
 
 	////copies any 1D to 4D box to the start of dest, without gaps: element (i,j,k,w) of the box goes to
@@ -3423,8 +3456,8 @@ template <typename custom>
 	////nothing is copied if the box is out of bounds or dest is too small.
 	template <int dest_loc>
 	__host__
-	cudaError_t copySlice(smartArrayWrapper<T,dest_loc> &dest, int startX, int countX, int startY = 0, int countY = 1,
-		int startZ = 0, int countZ = 1, int startW = 0, int countW = 1) const
+	cudaError_t copySlice(smartArrayWrapper<T,dest_loc> &dest, smartSize startX, smartSize countX, smartSize startY = 0, smartSize countY = 1,
+		smartSize startZ = 0, smartSize countZ = 1, smartSize startW = 0, smartSize countW = 1) const
 	{
 		if (!validSlice(startX, countX, lengthX) || !validSlice(startY, countY, lengthY)
 			|| !validSlice(startZ, countZ, lengthZ) || !validSlice(startW, countW, lengthW)) {return cudaErrorInvalidValue;}
@@ -3448,7 +3481,7 @@ template <typename custom>
 		if (mem_loc == smartDevice) {parms.kind = (dest_loc == smartDevice) ? cudaMemcpyDeviceToDevice : cudaMemcpyDeviceToHost;}
 		else {parms.kind = (dest_loc == smartDevice) ? cudaMemcpyHostToDevice : cudaMemcpyHostToHost;}
 
-		for (int w = 0; w < countW; w++)
+		for (smartSize w = 0; w < countW; w++)
 		{
 			T* from = dev_arr + (size_t)lengthX * lengthY * lengthZ * (startW + w);
 			T* to = dest.inner_ptr() + (size_t)countX * countY * countZ * w;
@@ -3480,49 +3513,49 @@ template <typename custom>
 
 	////Beta Navigation along Dimensions//////////////
 	__device__  __host__
-	T nextX(int step = 1)
+	T nextX(smartSize step = 1)
 	{		
 		return adv4(step,0,0,0);
 	}
 
 	__device__  __host__
-	T prevX(int step = 1)
+	T prevX(smartSize step = 1)
 	{		
 		return adv4(-step,0,0,0);
 	}
 
 	__device__  __host__
-	T nextY(int step = 1)
+	T nextY(smartSize step = 1)
 	{		
 		return adv4(0,step,0,0);
 	}
 
 	__device__  __host__
-	T prevY(int step = 1)
+	T prevY(smartSize step = 1)
 	{		
 		return adv4(0,-step,0,0);
 	}
 
 	__device__  __host__
-	T nextZ(int step = 1)
+	T nextZ(smartSize step = 1)
 	{		
 		return adv4(0,0,step,0);
 	}
 
 	__device__  __host__
-	T prevZ(int step = 1)
+	T prevZ(smartSize step = 1)
 	{		
 		return adv4(0,0,-step,0);
 	}
 
 	__device__  __host__
-	T nextW(int step = 1)
+	T nextW(smartSize step = 1)
 	{		
 		return adv4(0,0,0,step);
 	}
 
 	__device__  __host__
-	T prevW(int step = 1)
+	T prevW(smartSize step = 1)
 	{		
 		return adv4(0,0,0,-step);
 	}
@@ -4633,7 +4666,7 @@ class smartConfig
 ////beta testing/////
 private:
 	int device_id;
-	int problem_size;
+	smartSize problem_size;
 	cudaDeviceProp deviceProp;
 	int configRank; //// rank of the config //// 1, 2, 3 for 1,2,3 dimensions. like x,y,z dimensions
 
@@ -4642,7 +4675,7 @@ private:
 	int num_blocks;
 
 
-	void _initialize(int data_size, int dev_id, int threads, int blocks)
+	void _initialize(smartSize data_size, int dev_id, int threads, int blocks)
 	{
 		device_id = dev_id;
 		problem_size = data_size;
@@ -4653,8 +4686,8 @@ private:
 
 	void _calcConfig(int dim_size)
 	{
-		int launch_thread_size = problem_size + problem_size % 32;
-		int launch_block_size = (launch_thread_size / deviceProp.maxThreadsPerBlock) + ((launch_thread_size%deviceProp.maxThreadsPerBlock)?1:0);
+		smartSize launch_thread_size = problem_size + problem_size % 32;
+		smartSize launch_block_size = (launch_thread_size / deviceProp.maxThreadsPerBlock) + ((launch_thread_size%deviceProp.maxThreadsPerBlock)?1:0);
 		num_blocks = (launch_block_size % 128) + launch_block_size;
 		int maxBlockDimX = deviceProp.maxThreadsDim[0];
 		if (num_blocks > maxBlockDimX ) num_blocks = maxBlockDimX;
@@ -4667,17 +4700,17 @@ public:
 		_initialize(0,0,-1,-1);		
 	}
 
-	smartConfig(int data_size)
+	smartConfig(smartSize data_size)
 	{
 		_initialize(data_size,0,-1,-1);
 	}
 
-	smartConfig(int data_size, int dev_id)
+	smartConfig(smartSize data_size, int dev_id)
 	{
 		_initialize(data_size,dev_id,-1,-1);
 	}
 	
-	smartConfig(int data_size, int dev_id, int threads, int blocks)
+	smartConfig(smartSize data_size, int dev_id, int threads, int blocks)
 	{
 		_initialize(data_size,dev_id, threads, blocks);
 	}
@@ -4687,7 +4720,7 @@ public:
 
 	}
 
-	void setDataSize(int data_size)
+	void setDataSize(smartSize data_size)
 	{
 		problem_size = data_size;
 	}
@@ -4703,7 +4736,7 @@ public:
 		device_id = dev_id;
 	}
 
-	int getDataSize()
+	smartSize getDataSize()
 	{
 		return problem_size;
 	}

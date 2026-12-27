@@ -26,6 +26,8 @@ cmake --build build
 ./build/smartCudaDemo
 ctest --test-dir build
 ```
+`./build/smartCudaTests large` also tests an array of more than 2^31 elements, using 2 GB of host memory.
+
 To use the library in your own CMake project, call `add_subdirectory` on this folder and link to `smartCuda`. Otherwise add `smartCudaTest/smartCudaTest` to your include path. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Minimal Learning
@@ -35,10 +37,10 @@ To use the library in your own CMake project, call `add_subdirectory` on this fo
 //// memory and data allocation 
 //// smartArray has overloads for allocating up to 4D data
 template <typename T, int mem_loc> 
-	inline T* smartArray(int sizeX);
+	inline T* smartArray(smartSize sizeX); ////smartSize is a signed 64-bit integer
 	
 template <typename T, int mem_loc> 
-	inline T* smartArray( int sizeX, cudaError_t &cudaStatus);
+	inline T* smartArray( smartSize sizeX, cudaError_t &cudaStatus);
 
 //// smartArray wrapper wraps arrays on cpu and gpu memories for convenient access and management
 template <typename T, int mem_loc> 
@@ -463,28 +465,28 @@ addKernel<<<config.getBlockSize(), config.getThreadSize()>>>(wDc.inner_ptr(), wD
 * New Kernel function ``` appy_func_core```, perform parallel element wise operations on allocated device arrays
 ```C++ 
 template <typename T, class Op> __global__  
-void appy_func_core(T* dev_Array, const int size, Op fn);
+void appy_func_core(T* dev_Array, const smartSize size, Op fn);
 
 template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src, const int size, Op fn);
+ void appy_func_core(T* dest, T* src, const smartSize size, Op fn);
 
 template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src1, T* src2, const int size, Op fn);
+ void appy_func_core(T* dest, T* src1, T* src2, const smartSize size, Op fn);
 
 ``` 
 
 * New Kernel function ``` transform_core```, perform parallel element wise transformations on allocated device arrays. Supports up to 10 allocated device arrays
 ```C++
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, const int size, Op fn );
+ void transfrom_core(T* arr, const smartSize size, Op fn );
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, const int size, Op fn );
+ void transfrom_core(T* arr, T* arr1, T* arr2, const smartSize size, Op fn );
 
 ...
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, T* arr9, const int size, Op fn );
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, T* arr9, const smartSize size, Op fn );
 
 ...
 
@@ -493,16 +495,16 @@ template <typename T, class Op> __global__
 * New Kernel function ``` transform_core_t```, perform parallel element wise transformations on allocated device arrays of different types. Supports up to 10 allocated device arrays and types
 ```C++ 
 template <typename T, class Op> __global__
- void transfrom_core_t(T* arr, const int size, Op fn );
+ void transfrom_core_t(T* arr, const smartSize size, Op fn );
 
 
 template <typename T, typename T1, typename T2, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, const int size, Op fn );
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, const smartSize size, Op fn );
 
 ...
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, typename T6, typename T7, typename T8, typename T9, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, T9* arr9, const int size, Op fn );
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, T9* arr9, const smartSize size, Op fn );
 
 ...
 
@@ -568,34 +570,34 @@ releaseDefaultRand(); //// called when done using defaultStates to release memor
 __global__ void setup_rand_kernel(curandState *state, unsigned int size, unsigned int seed);
 
 template <typename T>
-__global__ void generate_uniform_kernel(T* result, int size, curandState *state );
+__global__ void generate_uniform_kernel(T* result, smartSize size, curandState *state );
 
 template <typename T>
-__global__ void generate_uniform_range_kernel(T* result, T lower, T upper, int size, curandState *state );
+__global__ void generate_uniform_range_kernel(T* result, T lower, T upper, smartSize size, curandState *state );
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int size, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int sizeX, const int sizeY, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int sizeX, const int sizeY, const int sizeZ, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int sizeX, const int sizeY, const int sizeZ, const int sizeW, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int size, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, const int sizeY, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, const int sizeY, const int sizeZ, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, const int sizeY, const int sizeZ, const int sizeW, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates);
 
 
 ``` 
