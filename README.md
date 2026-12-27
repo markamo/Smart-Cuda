@@ -654,7 +654,7 @@ v0.3 is a new core built around one idea: **memory knows who owns it, and data m
 
 __global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
 {
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = smartX();
 	if (i < c.size()) c[i] = a[i] + b[i];
 }
 
@@ -668,7 +668,7 @@ int main()
 
 	a = x; // to the GPU
 	b = y;
-	add<<<4, 256>>>(a, b, c);
+	smartLaunch(add, 1000, a, b, c);
 	smartBorrow(x) = c; // and back, into the vector
 }
 ```
@@ -682,6 +682,7 @@ int main()
 * Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartBorrow<smartHost>(pointer, n)`.
 * All of them take up to 4 dimensions. `slice(start, count)` borrows a part: elements in 1D, rows in 2D, planes in 3D. A slice or `borrow()` must not be used after the memory is freed.
 * `=` always copies data, and the sizes must match. `toVector()` copies everything to the CPU, and `get(i)` one element.
+* `smartLaunch(kernel, n, arguments...)` runs a kernel for each `smartX()` below `n`, and chooses the blocks and threads. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. There can be a few more threads than elements, so kernels must check their position. It runs on the GPU that holds the arrays. `<<<blocks, threads>>>` still works too.
 * `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
 * Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed. Index checks in kernels are removed when `NDEBUG` is defined, as in CMake Release builds.
 
@@ -695,7 +696,7 @@ int main()
 smartWindow window(800, 800, "heat");
 while (window.isOpen())              // until it is closed, or Escape is pressed
 {
-	spread<<<blocks, threads>>>(now, next);
+	smartLaunch(spread, now.shape(), now, next);
 	swap(now, next);                 // exchanges the arrays without copying
 	window.show(now, 0, 1);          // black is 0, yellow is 1
 }

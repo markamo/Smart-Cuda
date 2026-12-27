@@ -3,7 +3,7 @@
 
 __global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
 {
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
+	smartSize i = smartX();
 	if (i < c.size()) c[i] = a[i] + b[i];
 }
 
@@ -17,7 +17,7 @@ int main()
 
 	a = x; // to the GPU
 	b = y;
-	add<<<4, 256>>>(a, b, c);
+	smartLaunch(add, 1000, a, b, c);
 	smartBorrow(x) = c; // and back, into the vector
 
 	printf("1.5 + 2.0 = %.1f\n", x[999]);

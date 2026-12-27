@@ -185,6 +185,50 @@ static void testKernels()
 	CHECK(grid.get(1, 2) == 7 && grid.get(9) == 7);
 }
 
+__global__ void count1(smartView<int> a, int by) { if (smartX() < a.size()) atomicAdd(&a[smartX()], by); }
+__global__ void count2(smartView<int> a) { if (smartX() < a.sizeX() && smartY() < a.sizeY()) atomicAdd(&a(smartX(), smartY()), 1); }
+__global__ void count3(smartView<int> a)
+{
+	if (smartX() < a.sizeX() && smartY() < a.sizeY() && smartZ() < a.sizeZ()) atomicAdd(&a(smartX(), smartY(), smartZ()), 1);
+}
+template <typename T> __global__ void twice(smartView<T> a) { if (smartX() < a.size()) a[smartX()] *= 2; }
+
+static bool allEqual(const std::vector<int> &v, int value) { for (int x : v) if (x != value) return false; return !v.empty(); }
+
+static void testLaunch()
+{
+	for (int n : {1, 255, 256, 257, 100003}) // every element exactly once
+	{
+		auto a = smartOwn<int>(n);
+		smartLaunch(count1, n, a, 3);
+		CHECK(allEqual(a.toVector(), 3));
+	}
+	auto b = smartOwn<int>(33, 1), c = smartOwn<int>(33, 17), d = smartOwn<int>(1, 40), e = smartOwn<int>(9, 17, 5);
+	smartLaunch(count2, b.shape(), b);
+	smartLaunch(count2, {33, 17}, c);
+	smartLaunch(count2, d.shape(), d);
+	smartLaunch(count3, e.shape(), e);
+	CHECK(allEqual(b.toVector(), 1) && allEqual(c.toVector(), 1) && allEqual(d.toVector(), 1) && allEqual(e.toVector(), 1));
+	smartLaunch(twice<int>, c.sizeX(), c.slice(16, 1)); // a temporary slice, and a template kernel
+	CHECK(c.get(32, 16) == 2 && c.get(32, 15) == 1);
+	smartLaunch(count1, 0, b, 1);
+	CHECK(allEqual(b.toVector(), 1));
+	CHECK_ERROR(smartLaunch(count1, -1, b, 1));
+	CHECK_ERROR(smartLaunch(count2, {1, 1LL << 40}, b));
+	CHECK_ERROR((void)smartOwn<int>(2, 2, 2, 2).shape());
+
+	if (smartDeviceCount() < 2) return;
+	int before = smartCurrentDevice();
+	smartMemory<int> other;
+	{ smartOnDevice gpu(before == 0 ? 1 : 0); other = std::vector<int>(1000, 1); }
+	smartLaunch(count1, 1000, other, 4); // on the other GPU, by itself
+	CHECK(allEqual(other.toVector(), 5) && smartCurrentDevice() == before);
+	auto here = smartOwn<float>(4), result = smartOwn<float>(4);
+	smartMemory<float> there;
+	{ smartOnDevice gpu(before == 0 ? 1 : 0); there = here; }
+	CHECK_ERROR(smartLaunch(add, 4, here, there, result));
+}
+
 static void testDevices()
 {
 	int before = smartCurrentDevice();
@@ -222,7 +266,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testDevices(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testLaunch(); testDevices(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);
