@@ -686,6 +686,8 @@ int main()
 * `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
 * Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed. Index checks in kernels are removed when `NDEBUG` is defined, as in CMake Release builds.
 
+**Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline adds a copy of its input. Define `NDEBUG` for full speed: it removes the index checks.
+
 **Using an AI agent?** Give it [AGENTS.md](AGENTS.md): the whole v0.3 API on one page. In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
 
 ### Live view
