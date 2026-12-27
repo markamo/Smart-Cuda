@@ -565,7 +565,7 @@ releaseDefaultRand(); //// called when done using defaultStates to release memor
 ``` 
 
 
-`smartRandu` gives values between 0 and 1. `smartRandr` gives values between `min` and `max`; for integer types `min` is included and `max` is not, so `smartRandr(d_a, 1, 7, size)` rolls a die. Always call `initDefaultRand` first. If you pass your own states, provide at least 4096.
+`smartRandu` gives values between 0 and 1. `smartRandr` gives values between `min` and `max`; for integer types `min` is included and `max` is not, so `smartRandr(d_a, 1, 7, size)` rolls a die. Call `initDefaultRand` once, at the start of the program. The states are kept for the whole session and shared by all source files, so every call continues the same random sequence. Calling it again changes nothing, except that a source file whose own kernels use `defaultStates` must call it once to get access to the shared states. If you pass your own states, provide at least 4096.
 
 * Other Smart Random library functions and kernels
 ```C++ 

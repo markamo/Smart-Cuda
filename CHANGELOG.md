@@ -38,13 +38,14 @@ Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Wind
 - Sizes, lengths and positions are signed 64-bit (`smartSize`), so arrays can have more than 2^31 elements. Before, larger sizes overflowed silently. `getlen()`, `pos()` and similar methods now return `smartSize`: print them with `%lld`, not `%d`.
 - A copy of a wrapper is a view: only the original frees the data, also when `destroy` or `smartFree` is called on the copy.
 - `smartFree(wrapper)` also resets the wrapper.
-- `initDefaultRand` creates at least 4096 states.
+- `initDefaultRand` creates at least 4096 states. They are shared by all source files and kept until `releaseDefaultRand`. Calling `initDefaultRand` again keeps them.
+- Removed the global variables `rand_size`, `_default_rand_initialized` and `_default_rand_MRG32k_initialized`.
 - Removed the internal kernels `smartReduce_core` and `warpReduce`, which could not give correct results.
 
 ### Known limitations
 - `smartRandu` with an integer type gives 0, because its values are between 0 and 1. Use `smartRandr`.
 - The default random states belong to the device that was current in `initDefaultRand`.
 - Each dimension of the `allocSmartDeviceArray` functions is still an `int`, but their total size can be larger. For longer 1D arrays use `smartArray` and `smartFillAsync`.
-- `__clean_globals` and the default random states are separate for each source file.
+- `__clean_globals` is separate for each source file.
 - nvcc warns about `__host__` functions called from `__host__ __device__` functions.
 - `smartAverage` is not a true average when used in a reduction.

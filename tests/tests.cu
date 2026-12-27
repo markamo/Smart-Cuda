@@ -3,6 +3,8 @@
 #include <vector>
 
 int sumFromSecondFile(int* d, int n);
+cudaError_t randomFromSecondFile(float* d, int n);
+float initAgainInSecondFile(curandState** states);
 
 static int failures = 0;
 #define CHECK(cond) do { if (!(cond)) { printf("FAILED line %d: %s\n", __LINE__, #cond); failures++; } } while (0)
@@ -365,6 +367,34 @@ template <typename State> static void checkRandomRanges(State* states)
 	smartFree(d, smartDevice);
 }
 
+// initDefaultRand is called once, and the sequence continues for the whole program
+static void testRandomSession()
+{
+	const int n = 1000;
+	float* d = smartArray<float,smartDevice>(n);
+	std::vector<float> expected[3];
+	CHECK(initDefaultRand(4096, 77) == cudaSuccess);
+	for (int i = 0; i < 3; i++) { CHECK(smartRandu(d, n) == cudaSuccess); expected[i] = fromDevice(d, n); }
+	CHECK(releaseDefaultRand() == cudaSuccess);
+
+	CHECK(initDefaultRand(4096, 77) == cudaSuccess); // same seed, same sequence
+	curandState* states = defaultStates;
+	CHECK(smartRandu(d, n) == cudaSuccess);
+	CHECK(fromDevice(d, n) == expected[0]);
+	CHECK(initDefaultRand(8192, 5) == cudaSuccess && defaultStates == states); // must not restart it
+	CHECK(smartRandu(d, n) == cudaSuccess);
+	CHECK(fromDevice(d, n) == expected[1]);
+	CHECK(randomFromSecondFile(d, n) == cudaSuccess); // another file continues it
+	CHECK(fromDevice(d, n) == expected[2]);
+
+	curandState* second = NULL;
+	CHECK(initAgainInSecondFile(&second) > 0 && second == states);
+	CHECK(releaseDefaultRand() == cudaSuccess);
+	printf("1 random state message expected:\n");
+	CHECK(randomFromSecondFile(d, n) != cudaSuccess); // released for every file
+	smartFree(d, smartDevice);
+}
+
 static void testRandom()
 {
 	float* unused = smartArray<float,smartDevice>(16);
@@ -495,6 +525,7 @@ int main(int argc, char** argv)
 	testCopySlice();
 	testReductions();
 	testRandom();
+	testRandomSession();
 	if (argc > 1 && strcmp(argv[1], "large") == 0) testLarge();
 	printf(failures ? "%d check(s) FAILED\n" : "All tests passed\n", failures);
 	return failures ? 1 : 0;
