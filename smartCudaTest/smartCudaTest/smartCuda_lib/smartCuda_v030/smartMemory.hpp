@@ -303,6 +303,15 @@ public:
 	template <size_t count>
 	smartMemory &operator=(const Value (&other)[count]) { copyFrom(other, (smartSize)count); return *this; }
 
+	// exchanges two arrays without copying, for example the old and new state of a simulation.
+	// write swap(a, b), not std::swap(a, b), which copies the data
+	friend void swap(smartMemory &a, smartMemory &b) noexcept
+	{
+		smartMemory old(std::move(a));
+		a.take(b);
+		b.take(old);
+	}
+
 	std::vector<Value> toVector() const
 	{
 		std::vector<Value> result((size_t)size());
