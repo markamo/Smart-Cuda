@@ -35,10 +35,9 @@
 static __device__ curandState *defaultStates;
 static __device__ curandStateMRG32k3a *defaultMRG32kstate;
 
-static bool _default_rand_initialized = false;
-static bool _default_rand_MRG32k_initialized = false;
-static int rand_size = 0;
-static int rand_size_MRG32k = 0;
+////the default states are created once and shared by all source files of the program.
+////defaultStates and defaultMRG32kstate above are this file's links to them, for use in kernels.
+template <typename State> inline State* &_sharedRandStates() { static State *states = NULL; return states; }
 
 ////State is curandState or curandStateMRG32k3a
 template <typename State>
@@ -168,7 +167,7 @@ __host__ inline cudaError_t _randLaunchStatus()
 
 ////default generator (XORWOW)
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState *state = defaultStates)
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState *state = _sharedRandStates<curandState>())
 {
 	if (!_validRandStates(state)) {return cudaErrorInvalidValue;}
 	generate_uniform_kernel<<<64, 64>>>(dev_Array, size, state);
@@ -176,25 +175,25 @@ __host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState 
 }
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates)
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandState *state = _sharedRandStates<curandState>())
 {
 	return smartRandu(dev_Array, sizeX * sizeY, state);
 }
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates)
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = _sharedRandStates<curandState>())
 {
 	return smartRandu(dev_Array, sizeX * sizeY * sizeZ, state);
 }
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates)
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = _sharedRandStates<curandState>())
 {
 	return smartRandu(dev_Array, sizeX * sizeY * sizeZ * sizeW, state);
 }
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandState *state = defaultStates)
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandState *state = _sharedRandStates<curandState>())
 {
 	if (!_validRandStates(state)) {return cudaErrorInvalidValue;}
 	generate_uniform_range_kernel<<<64, 64>>>(dev_Array, min, max, size, state);
@@ -202,19 +201,19 @@ __host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size
 }
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates)
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandState *state = _sharedRandStates<curandState>())
 {
 	return smartRandr(dev_Array, min, max, sizeX * sizeY, state);
 }
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates)
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = _sharedRandStates<curandState>())
 {
 	return smartRandr(dev_Array, min, max, sizeX * sizeY * sizeZ, state);
 }
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates)
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = _sharedRandStates<curandState>())
 {
 	return smartRandr(dev_Array, min, max, sizeX * sizeY * sizeZ * sizeW, state);
 }
@@ -296,52 +295,50 @@ __host__ State* _createRandStates(int &size, int seed)
 	return states;
 }
 
-////the default states can be used from the host (launchers) and inside kernels
-__host__ inline cudaError_t initDefaultRand(int size = SMART_RAND_THREADS, int seed = time(NULL))
+////call once per program: the states are kept, and every random call continues their sequence.
+////calling it again keeps the existing states and ignores size and seed. a source file whose kernels use
+////defaultStates directly must call it too, to link that file's kernels to the shared states.
+__host__ static inline cudaError_t initDefaultRand(int size = SMART_RAND_THREADS, int seed = time(NULL))
 {
-	if (_default_rand_initialized) {return cudaSuccess;}
-
-	curandState *states = _createRandStates<curandState>(size, seed);
+	curandState* &states = _sharedRandStates<curandState>();
+	if (states == NULL) {states = _createRandStates<curandState>(size, seed);}
 	if (states == NULL) {return cudaErrorMemoryAllocation;}
 
 	defaultStates = states; ////host side
-	rand_size = size;
-	_default_rand_initialized = true;
 	return cudaMemcpyToSymbol(defaultStates, &states, sizeof(states)); ////device side
 }
 
-__host__ inline cudaError_t releaseDefaultRand()
+////frees the shared states for the whole program
+__host__ static inline cudaError_t releaseDefaultRand()
 {
-	if (!_default_rand_initialized) {return cudaSuccess;}
-
-	cudaError_t cudaStatus = smartFree<curandState>(defaultStates,smartDevice);
+	curandState* &states = _sharedRandStates<curandState>();
 	defaultStates = NULL;
-	rand_size = 0;
-	_default_rand_initialized = false;
+	if (states == NULL) {return cudaSuccess;}
+
+	cudaError_t cudaStatus = smartFree<curandState>(states,smartDevice);
+	states = NULL;
 	return cudaStatus;
 }
 
-__host__ inline cudaError_t initDefaultRand_MRG32k(int size = SMART_RAND_THREADS, int seed = time(NULL))
+__host__ static inline cudaError_t initDefaultRand_MRG32k(int size = SMART_RAND_THREADS, int seed = time(NULL))
 {
-	if (_default_rand_MRG32k_initialized) {return cudaSuccess;}
-
-	curandStateMRG32k3a *states = _createRandStates<curandStateMRG32k3a>(size, seed);
+	curandStateMRG32k3a* &states = _sharedRandStates<curandStateMRG32k3a>();
+	if (states == NULL) {states = _createRandStates<curandStateMRG32k3a>(size, seed);}
 	if (states == NULL) {return cudaErrorMemoryAllocation;}
 
 	defaultMRG32kstate = states; ////host side
-	rand_size_MRG32k = size;
-	_default_rand_MRG32k_initialized = true;
 	return cudaMemcpyToSymbol(defaultMRG32kstate, &states, sizeof(states)); ////device side
 }
 
-__host__ inline cudaError_t releaseDefaultRand_MRG32k()
+////frees the shared states for the whole program
+__host__ static inline cudaError_t releaseDefaultRand_MRG32k()
 {
-	if (!_default_rand_MRG32k_initialized) {return cudaSuccess;}
-
-	cudaError_t cudaStatus = smartFree<curandStateMRG32k3a>(defaultMRG32kstate,smartDevice);
+	curandStateMRG32k3a* &states = _sharedRandStates<curandStateMRG32k3a>();
 	defaultMRG32kstate = NULL;
-	rand_size_MRG32k = 0;
-	_default_rand_MRG32k_initialized = false;
+	if (states == NULL) {return cudaSuccess;}
+
+	cudaError_t cudaStatus = smartFree<curandStateMRG32k3a>(states,smartDevice);
+	states = NULL;
 	return cudaStatus;
 }
 
