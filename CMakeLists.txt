@@ -83,6 +83,8 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 
     smartProgram(smartCudaTestsV030 tests/tests_v030.cu)
     smartProgram(addExample examples/add_v030.cu)
+    smartProgram(smartCudaTestsAlgorithms tests/tests_algorithms.cu)
+    add_test(NAME smartCudaTestsAlgorithms${end} COMMAND smartCudaTestsAlgorithms${end})
     add_test(NAME smartCudaTestsV030${end} COMMAND smartCudaTestsV030${end})
     add_test(NAME smartCudaKeptReport${end} COMMAND smartCudaTestsV030${end} leak)
     set_tests_properties(smartCudaKeptReport${end} PROPERTIES PASS_REGULAR_EXPRESSION "1024 bytes of device memory kept at .*tests_v030.cu:[0-9]+ were never cleaned")
