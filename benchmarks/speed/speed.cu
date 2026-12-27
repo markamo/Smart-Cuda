@@ -147,6 +147,23 @@ try
 		{"smartPipeline", [&] { p.run(a); }}});
 	if (smartBorrow(l[3], w, h).toVector() != p.layer(4).toVector()) { failures++; printf("  DIFFERENT RESULTS\n"); }
 
+	// a copy is a snapshot, a borrow is the live state
+	for (int side : {512, 1024, 2048, 4096})
+	{
+		auto now = smartOwn<float>(side, side), before = smartOwn<float>(side, side);
+		smartPipeline<float> borrows, copies;
+		for (const char *name : {"1", "2"}) { borrows.add(name, smartHeatStep); copies.add(name, smartHeatStep); }
+		char title[100];
+		snprintf(title, sizeof(title), "copy or borrow, %d x %d floats (%d MB)", side, side, side / 256 * side / 1024);
+		compare(title, 20, {
+			{"copy: before = now", [&] { before = now; }},
+			{"borrow: now.borrow()", [&] { auto live = now.borrow(); if (live.data() != now.data()) failures++; }}});
+		snprintf(title, sizeof(title), "pipeline of 2 heat steps, %d x %d", side, side);
+		compare(title, 20, {
+			{"copies its input", [&] { before = now; copies.run(before); }},
+			{"borrows its input", [&] { borrows.run(now); }}});
+	}
+
 	for (float *q : {px, py, pa, pb, l[0], l[1], l[2], l[3]}) OK(cudaFree(q));
 	printf(failures ? "\nFAILED: the versions do not give the same results\n" : "\nall versions gave the same results\n");
 	return failures ? 1 : 0;
