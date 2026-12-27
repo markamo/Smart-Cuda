@@ -4,6 +4,11 @@
  *      smartWindow window(800, 800, "heat");
  *      while (window.isOpen()) { ...compute...; window.show(grid); }
  *
+ *      window.showContours(heights);              // 2D, with lines between the levels
+ *      window.showPoints(points);                 // 3D: drag to turn, scroll to zoom
+ *      window.showVolume(density, smartVoxels);
+ *      window.axes("x (mm)", "y (mm)");           // from now on, with numbers and a color bar
+ *
  *  The window lends its graphics memory to CUDA, so data on the GPU that draws the screen is
  *  shown without going through the CPU. Data on another GPU or on the CPU is copied first.
  *
@@ -13,6 +18,7 @@
 #pragma once
 
 #include "smartPipeline.hpp"
+#include "smartDraw.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -96,7 +102,18 @@ class smartWindow
 	GLuint texture = 0, buffer = 0;
 	smartDetail::SharedBuffer shared;      // the graphics memory that CUDA borrows
 	int gpu = -1;                          // the GPU that draws this window, -1 if CUDA cannot share with it
-	int nx = 0, ny = 0;                    // size of the data
+	int nx = 0, ny = 0;                    // size of the picture
+	int dataX = 0, dataY = 0;              // size of 2D data. contours have more pixels than elements
+	bool solid = false;                    // is a 3D scene shown?
+	smartDetail::Vector box = {1, 1, 1}, voxels = {0, 0, 0}; // half the size of the scene, and the elements of a volume
+	smartDetail::Eye eye = {};
+	smartMemory<unsigned int> light;       // for points
+	double scrolled = 0, dragX = 0, dragY = 0;
+	bool dragging = false;
+	struct Axes { bool on; char name[3][48]; float from[3], to[3]; } axis = {};
+	struct Bar { bool on; smartDetail::Range range; smartColors colors; int levels; } bar = {};
+	struct Mark { float x, y, z; char text[64]; };
+	std::vector<Mark> marks;
 	int left = 0, bottom = 0, width = 1, height = 1; // where the data is drawn, in pixels
 	smartMemory<uchar4> colors;            // used when the data is not on the GPU of the window
 	double lastTime = 0;
@@ -158,18 +175,19 @@ class smartWindow
 		nx = (int)x; ny = (int)y;
 	}
 
-	void draw()
+	void drawContents(int w, int h)
 	{
-		int w, h;
-		glfwGetFramebufferSize(window, &w, &h);
 		if (w > 0 && h > 0)
 		{
 			// as large as possible, without changing the proportions
-			double scale = (double)w / nx < (double)h / ny ? (double)w / nx : (double)h / ny;
+			const bool framed = axis.on && !solid && w > 260 && h > 160; // room for the numbers
+			const int before = framed ? 70 : 0, after = framed && bar.on ? 100 : framed ? 20 : 0, above = framed ? 40 : 0, below = framed ? 48 : 0;
+			const int fw = w - before - after, fh = h - above - below;
+			double scale = (double)fw / nx < (double)fh / ny ? (double)fw / nx : (double)fh / ny;
 			width = (int)(nx * scale + 0.5); height = (int)(ny * scale + 0.5);
 			if (width < 1) width = 1;
 			if (height < 1) height = 1;
-			left = (w - width) / 2; bottom = (h - height) / 2;
+			left = before + (fw - width) / 2; bottom = below + (fh - height) / 2;
 			glViewport(0, 0, w, h);
 			glClear(GL_COLOR_BUFFER_BIT);
 			glViewport(left, bottom, width, height);
@@ -181,8 +199,20 @@ class smartWindow
 			glTexCoord2f(1, 0); glVertex2f(1, 1);
 			glTexCoord2f(0, 0); glVertex2f(-1, 1);
 			glEnd();
-			drawText(w, h);
+			beginOverlay(w, h);
+			if (axis.on && solid) drawBox();
+			else if (framed) drawAxes(h);
+			drawMarks(h);
+			if (text[0] != 0) write(8, 8, text, true);
+			endOverlay();
 		}
+	}
+
+	void draw()
+	{
+		int w, h;
+		glfwGetFramebufferSize(window, &w, &h);
+		drawContents(w, h);
 		glfwSwapBuffers(window);
 
 		frames++;
@@ -240,24 +270,18 @@ class smartWindow
 		smartDetail::checkPicture(base);
 		smartDetail::checkPicture(effect);
 		if (base.sizeX() != effect.sizeX() || base.sizeY() != effect.sizeY()) smartFail("only data of the same size can be compared");
+		show2D(base.sizeX(), base.sizeY());
 		smartSize i, j;
-		if (!overlay && mouse(i, j)) divider = (i + 0.5f) / nx;
+		if (!overlay && mouse(i, j)) divider = (i + 0.5f) / dataX;
 		smartDetail::Compose compose = {a, b, (smartSize)(divider * base.sizeX()), overlay, how};
 		present(base.sizeX(), base.sizeY(), base.device(), [&](const smartMemory<uchar4> &pixels) {
 			smartLaunch(smartDetail::composeKernel<typename std::remove_const<T>::type>, base.size(), base, effect, pixels, compose);
 		});
 	}
 
-	// white letters on a dark box, in the top left corner. \n starts a new line
-	void drawText(int w, int h)
+	// text and lines, in pixels from the top left corner of the window
+	static void beginOverlay(int w, int h)
 	{
-		if (text[0] == 0) return;
-		const int size = 2, left = 8, top = 8;
-		int columns = 0, lines = 1, column = 0;
-		for (const char *c = text; *c; c++)
-		{
-			if (*c == '\n') { lines++; column = 0; } else if (++column > columns) columns = column;
-		}
 		glViewport(0, 0, w, h);
 		glDisable(GL_TEXTURE_2D);
 		glEnable(GL_BLEND);
@@ -266,29 +290,225 @@ class smartWindow
 		glPushMatrix();
 		glLoadIdentity();
 		glOrtho(0, w, h, 0, -1, 1);
-		glBegin(GL_QUADS);
-		glColor4f(0, 0, 0, 0.65f);
-		box(left - 4, top - 4, columns * 6 * size + 8, lines * 10 * size + 6);
-		glColor4f(1, 1, 1, 1);
-		int x = left, y = top;
-		for (const char *c = text; *c; c++)
-		{
-			if (*c == '\n') { x = left; y += 10 * size; continue; }
-			const unsigned char *shape = smartDetail::letter(*c);
-			for (int i = 0; i < 5; i++)
-				for (int j = 0; j < 8; j++)
-					if (shape[i] >> j & 1) box(x + i * size, y + j * size, size, size);
-			x += 6 * size;
-		}
-		glEnd();
+	}
+	static void endOverlay()
+	{
 		glPopMatrix();
 		glMatrixMode(GL_MODELVIEW);
 		glDisable(GL_BLEND);
 	}
-	static void box(int x, int y, int w, int h)
+	static void line(float x0, float y0, float x1, float y1)
+	{
+		glBegin(GL_LINES);
+		glVertex2f(x0 + 0.5f, y0 + 0.5f); glVertex2f(x1 + 0.5f, y1 + 0.5f);
+		glEnd();
+	}
+	static void rectangle(int x, int y, int w, int h)
 	{
 		glVertex2i(x, y); glVertex2i(x + w, y); glVertex2i(x + w, y + h); glVertex2i(x, y + h);
 	}
+	enum { LETTER = 12, LINE = 20 }; // the space for a letter
+	static int widthOf(const char *text) { return (int)strlen(text) * LETTER; }
+
+	// white letters. \n starts a new line
+	static void write(int x, int y, const char *text, bool onDark = false)
+	{
+		int columns = 0, lines = 1, column = 0;
+		for (const char *c = text; *c; c++)
+		{
+			if (*c == '\n') { lines++; column = 0; } else if (++column > columns) columns = column;
+		}
+		glBegin(GL_QUADS);
+		if (onDark)
+		{
+			glColor4f(0, 0, 0, 0.65f);
+			rectangle(x - 4, y - 4, columns * LETTER + 8, lines * LINE + 6);
+		}
+		glColor4f(1, 1, 1, 1);
+		const int start = x;
+		for (const char *c = text; *c; c++)
+		{
+			if (*c == '\n') { x = start; y += LINE; continue; }
+			const unsigned char *shape = smartDetail::letter(*c);
+			for (int i = 0; i < 5; i++)
+				for (int j = 0; j < 8; j++)
+					if (shape[i] >> j & 1) rectangle(x + i * 2, y + j * 2, 2, 2);
+			x += LETTER;
+		}
+		glEnd();
+	}
+
+	// calls each(value) for round numbers from low to high, or from high to low
+	template <typename F> static void roundNumbers(double low, double high, int count, const F &each)
+	{
+		if (low > high) { double t = low; low = high; high = t; }
+		if (!(high - low > 0) || !(high - low < 1e300)) { if (low == low) each(low); return; }
+		double rough = (high - low) / (count < 1 ? 1 : count), step = pow(10, floor(log10(rough)));
+		step *= rough / step > 5 ? 10 : rough / step > 2 ? 5 : rough / step > 1 ? 2 : 1;
+		for (double k = ceil(low / step - 1e-9); k * step <= high + step * 1e-9; k++) each(k * step);
+	}
+	static void number(char *text, size_t size, double v) { snprintf(text, size, "%.4g", v == 0 ? 0.0 : v); }
+
+	// around 2D data
+	void drawAxes(int h)
+	{
+		const int top = h - bottom - height, right = left + width, under = h - bottom;
+		char text[32];
+		glColor4f(1, 1, 1, 0.8f);
+		line((float)left - 1, (float)top - 1, (float)left - 1, (float)under);
+		line((float)left - 1, (float)under, (float)right, (float)under);
+		const float x0 = axis.from[0], x1 = axis.from[0] == axis.to[0] ? axis.from[0] + dataX : axis.to[0];
+		const float y0 = axis.from[1], y1 = axis.from[1] == axis.to[1] ? axis.from[1] + dataY : axis.to[1];
+		roundNumbers(x0, x1, width / 90, [&](double v) {
+			int x = left + (int)((v - x0) / (x1 - x0) * width);
+			number(text, sizeof(text), v);
+			glColor4f(1, 1, 1, 0.8f);
+			line((float)x, (float)under, (float)x, (float)under + 5);
+			write(x - widthOf(text) / 2, under + 8, text);
+		});
+		roundNumbers(y0, y1, height / 60, [&](double v) {
+			int y = top + (int)((v - y0) / (y1 - y0) * height);
+			number(text, sizeof(text), v);
+			glColor4f(1, 1, 1, 0.8f);
+			line((float)left - 6, (float)y, (float)left - 1, (float)y);
+			write(left - 8 - widthOf(text), y - 7, text);
+		});
+		write(left + (width - widthOf(axis.name[0])) / 2, under + 28, axis.name[0]);
+		write(left > 60 ? left - 60 : 4, top - 32, axis.name[1]);
+		if (!bar.on) return;
+
+		const int at = right + 14, count = bar.levels > 0 ? bar.levels : 64;
+		glBegin(GL_QUADS);
+		for (int i = 0; i < count; i++)
+		{
+			uchar4 c = smartDetail::colorOf((i + 0.5f) / count, bar.colors);
+			glColor4f(c.x / 255.0f, c.y / 255.0f, c.z / 255.0f, 1);
+			int y1 = under - height * i / count, y0 = under - height * (i + 1) / count;
+			rectangle(at, y0, 14, y1 - y0);
+		}
+		glEnd();
+		const double low = bar.range.low, high = bar.range.high;
+		roundNumbers(low, high, height / 60, [&](double v) {
+			int y = under - (high > low ? (int)((v - low) / (high - low) * height) : 0);
+			number(text, sizeof(text), v);
+			glColor4f(1, 1, 1, 0.8f);
+			line((float)at + 14, (float)y, (float)at + 18, (float)y);
+			write(at + 21, y - 7, text);
+		});
+	}
+
+	// from the scene to the window
+	bool place(smartDetail::Vector p, float &x, float &y)
+	{
+		float depth;
+		return eye.project(p, x, y, depth);
+	}
+	// around a 3D scene
+	void drawBox()
+	{
+		using smartDetail::Vector;
+		float x0, y0, x1, y1;
+		auto corner = [&](int i) { return Vector{middle.x + (i & 1 ? box.x : -box.x), middle.y + (i & 2 ? box.y : -box.y), middle.z + (i & 4 ? box.z : -box.z)}; };
+		int nearest = 0; // the corner closest to the viewer. its lines would be in front of the data, so they are fainter
+		for (int i = 1; i < 8; i++)
+			if (smartDetail::dot(corner(i) - eye.position, eye.forward) < smartDetail::dot(corner(nearest) - eye.position, eye.forward)) nearest = i;
+		for (int i = 0; i < 8; i++)
+			for (int bit = 1; bit < 8; bit *= 2)
+			{
+				if (i & bit || !place(corner(i), x0, y0) || !place(corner(i | bit), x1, y1)) continue;
+				glColor4f(1, 1, 1, i == nearest || (i | bit) == nearest ? 0.12f : 0.4f);
+				line(x0, y0, x1, y1);
+			}
+		// each name and its range, along a line at the bottom that is not in front of the data
+		for (int a = 0; a < 3; a++)
+		{
+			const int bit = 1 << a;
+			int start = -1;
+			float lowest = -1e30f;
+			for (int i = 0; i < 8; i++) // the line that is lowest in the window
+			{
+				if (i & bit || !place(corner(i), x0, y0) || !place(corner(i | bit), x1, y1)) continue;
+				if (a == 1 ? -x0 - x1 > lowest : y0 + y1 > lowest) { lowest = a == 1 ? -x0 - x1 : y0 + y1; start = i; }
+			}
+			if (start < 0) continue;
+			place(corner(start), x0, y0);
+			place(corner(start | bit), x1, y1);
+			const float size = a == 0 ? voxels.x : a == 1 ? voxels.y : voxels.z, half = a == 0 ? box.x : a == 1 ? box.y : box.z;
+			const float center = a == 0 ? middle.x : a == 1 ? middle.y : middle.z;
+			float low = size > 0 ? 0 : center - half, high = size > 0 ? size : center + half;
+			if (axis.from[a] != axis.to[a]) { low = axis.from[a]; high = axis.to[a]; }
+			char text[32];
+			const int dy = a == 1 ? -7 : 8;
+			auto put = [&](const char *t, float x, float y) { write((int)x - (a == 1 ? widthOf(t) + 8 : widthOf(t) / 2), (int)y + dy, t); };
+			number(text, sizeof(text), low);
+			put(text, x0 + (x1 - x0) * 0.08f, y0 + (y1 - y0) * 0.08f);
+			number(text, sizeof(text), high);
+			put(text, x0 + (x1 - x0) * 0.92f, y0 + (y1 - y0) * 0.92f);
+			put(axis.name[a], (x0 + x1) / 2, (y0 + y1) / 2);
+		}
+	}
+
+	// text next to a point of the data
+	void drawMarks(int h)
+	{
+		for (const Mark &m : marks)
+		{
+			float x, y;
+			if (solid)
+			{
+				smartDetail::Vector p = {m.x, m.y, m.z};
+				if (voxels.x > 0) p = (p - voxels * 0.5f) * (box.x / (voxels.x * 0.5f)); // positions in elements
+				if (!place(p, x, y)) continue;
+			}
+			else
+			{
+				if (dataX == 0 || m.x < 0 || m.y < 0 || m.x > dataX || m.y > dataY) continue;
+				x = left + (m.x + 0.5f) / dataX * width;
+				y = h - bottom - height + (m.y + 0.5f) / dataY * height;
+			}
+			glColor4f(1, 1, 1, 1);
+			line(x - 4, y, x + 4, y);
+			line(x, y - 4, x, y + 4);
+			write((int)x + 10, (int)y - 7, m.text, true);
+		}
+	}
+
+	// the size of the window, the camera turned by the mouse, and room for the light of points
+	void prepareScene(smartSize &w, smartSize &h, const smartCamera &view)
+	{
+		int fw, fh;
+		glfwGetFramebufferSize(window, &fw, &fh);
+		w = fw < 1 ? 1 : fw; h = fh < 1 ? 1 : fh;
+		eye = smartDetail::eyeOf(view, w, h);
+		solid = true;
+		bar.on = false;
+	}
+	void turnCamera()
+	{
+		double x, y;
+		int w, h;
+		glfwGetCursorPos(window, &x, &y);
+		glfwGetWindowSize(window, &w, &h);
+		const bool held = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+		if (held && dragging && h > 0)
+		{
+			camera.yaw -= (float)((x - dragX) * 4 / h);
+			camera.pitch += (float)((y - dragY) * 4 / h);
+			if (camera.pitch > 1.55f) camera.pitch = 1.55f;
+			if (camera.pitch < -1.55f) camera.pitch = -1.55f;
+		}
+		dragging = held; dragX = x; dragY = y;
+		camera.zoom *= (float)pow(1.1, scrolled);
+		if (camera.zoom < 0.1f) camera.zoom = 0.1f;
+		if (camera.zoom > 50) camera.zoom = 50;
+		scrolled = 0;
+	}
+	void show2D(smartSize x, smartSize y) { dataX = (int)x; dataY = (int)y; solid = false; bar.on = false; }
+	static void onScroll(GLFWwindow *w, double, double y) { ((smartWindow *)glfwGetWindowUserPointer(w))->scrolled += y; }
+	smartDetail::Vector middle = {0, 0, 0}; // of the scene
+
+public:
+	smartCamera camera; // for 3D. the mouse changes it, and so can you
 
 public:
 	explicit smartWindow(int w = 800, int h = 600, const char *_title = "Smart CUDA", bool visible = true)
@@ -314,6 +534,8 @@ public:
 			}
 			glfwMakeContextCurrent(window);
 			glfwSetInputMode(window, GLFW_STICKY_KEYS, GLFW_TRUE); // short presses are not missed
+			glfwSetWindowUserPointer(window, this);
+			glfwSetScrollCallback(window, onScroll);
 			glfwSwapInterval(visible ? 1 : 0); // follow the refresh rate of the screen
 			load(genBuffers, "glGenBuffers");
 			load(deleteBuffers, "glDeleteBuffers");
@@ -347,6 +569,8 @@ public:
 		if constexpr (location == smartDevice)
 		{
 			smartDetail::Range range = smartDetail::rangeOf(data, low, high);
+			show2D(data.sizeX(), data.sizeY());
+			bar = Bar{true, range, how, 0};
 			present(data.sizeX(), data.sizeY(), data.device(), [&](const smartMemory<uchar4> &pixels) {
 				smartLaunch(smartDetail::colorKernel<Value>, data.size(), data, pixels, range, how);
 			});
@@ -360,6 +584,97 @@ public:
 			show(onGpu, low, high, how);
 		}
 	}
+
+	// 2D data as a map, with a line between the levels
+	template <typename T, int location>
+	void showContours(const smartMemory<T, location> &data, int levels = 10, float low = NAN, float high = NAN, smartColors how = smartHeat)
+	{
+		smartDetail::checkPicture(data);
+		smartDetail::checkLevels(levels);
+		smartDetail::withDevice(data, [&](const auto &d) {
+			typedef typename std::remove_const<T>::type Value;
+			smartDetail::Range range = smartDetail::rangeOf(d, low, high);
+			int fw, fh;
+			glfwGetFramebufferSize(window, &fw, &fh);
+			const double x = (double)d.sizeX(), y = (double)d.sizeY(), scale = fw / x < fh / y ? fw / x : fh / y; // about one pixel of the window each
+			const smartSize w = x * scale < 1 ? 1 : (smartSize)(x * scale), h = y * scale < 1 ? 1 : (smartSize)(y * scale);
+			show2D(d.sizeX(), d.sizeY());
+			bar = Bar{true, range, how, levels};
+			present(w, h, d.device(), [&](const smartMemory<uchar4> &pixels) {
+				smartLaunch(smartDetail::contourKernel<Value>, {w, h}, d, pixels, (int)w, (int)h, range, levels, how);
+			});
+		});
+	}
+
+	// 3D points as small lights: float3 or float4 with x, y and z. drag to turn, scroll to zoom.
+	// values, one for each point, choose the colors. radius is the size of a point in the scene.
+	// the camera looks at a scene from -1 to 1. change camera.radius for a larger one
+	template <typename P, int location>
+	void showPoints(const smartMemory<P, location> &points, const smartMemory<float, location> &values, float radius = 0.01f, float brightness = 1, float low = NAN, float high = NAN)
+	{
+		smartDetail::checkPoints(points, values);
+		smartDetail::withDevice(points, [&](const auto &p) {
+			smartDetail::withDevice(values, [&](const auto &v) {
+				const bool colored = v.size() > 0;
+				smartDetail::PointStyle style = {radius, brightness, colored ? smartDetail::rangeOf(v, low, high) : smartDetail::Range{0, 1}, colored};
+				smartSize w, h;
+				turnCamera();
+				prepareScene(w, h, camera);
+				middle = {camera.x, camera.y, camera.z};
+				box = {camera.radius, camera.radius, camera.radius};
+				voxels = {0, 0, 0};
+				if (light.size() != w * h * 3 || light.device() != p.device())
+				{
+					smartOnDevice on(p.device());
+					auto fresh = smartOwn<unsigned int>(w * h * 3);
+					swap(light, fresh);
+				}
+				present(w, h, p.device(), [&](const smartMemory<uchar4> &pixels) { smartDetail::drawPoints(p, v, light, pixels, w, h, eye, style); });
+			});
+		});
+	}
+	template <typename P, int location>
+	void showPoints(const smartMemory<P, location> &points, float radius = 0.01f, float brightness = 1)
+	{
+		showPoints(points, smartMemory<float, location>(), radius, brightness);
+	}
+
+	// 3D data: smartGlow, smartSurface or smartVoxels. without a level, it is halfway between low and high
+	template <typename T, int location>
+	void showVolume(const smartMemory<T, location> &data, smartVolumeStyle style = smartGlow, float level = NAN, float low = NAN, float high = NAN)
+	{
+		smartDetail::withDevice(data, [&](const auto &d) {
+			smartDetail::VolumeStyle how = smartDetail::volumeStyle(d, style, level, low, high);
+			smartSize w, h;
+			turnCamera();
+			smartCamera view = camera;
+			view.x = view.y = view.z = 0;
+			view.radius = 1;
+			prepareScene(w, h, view);
+			voxels = {(float)d.sizeX(), (float)d.sizeY(), (float)d.sizeZ()};
+			float longest = voxels.x > voxels.y ? voxels.x : voxels.y;
+			if (voxels.z > longest) longest = voxels.z;
+			box = voxels * (1 / longest);
+			middle = {0, 0, 0};
+			present(w, h, d.device(), [&](const smartMemory<uchar4> &pixels) { smartDetail::drawVolume(d, pixels, w, h, view, how); });
+		});
+	}
+
+	// names, numbers and a color bar around the data, from now on. without a range, the numbers are positions in the data.
+	// for 2D, y0 is at the top, because row 0 is there
+	void axes(const char *x, const char *y, float x0 = 0, float x1 = 0, float y0 = 0, float y1 = 0) { axes3D(x, y, "z", x0, x1, y0, y1); }
+	void axes3D(const char *x, const char *y, const char *z, float x0 = 0, float x1 = 0, float y0 = 0, float y1 = 0, float z0 = 0, float z1 = 0)
+	{
+		const char *names[3] = {x, y, z};
+		const float from[3] = {x0, y0, z0}, to[3] = {x1, y1, z1};
+		for (int a = 0; a < 3; a++)
+		{
+			snprintf(axis.name[a], sizeof(axis.name[a]), "%s", names[a]);
+			axis.from[a] = from[a]; axis.to[a] = to[a];
+		}
+		axis.on = true;
+	}
+	void noAxes() { axis.on = false; }
 
 	// before on the left and after on the right. drag the divider with the mouse.
 	// without a range, each side uses its own smallest and largest values
@@ -406,6 +721,16 @@ public:
 	// text on top of the data, until it is changed. "" removes it
 	void label(const char *_text) { snprintf(text, sizeof(text), "%s", _text); }
 
+	// text at a position in the data, or in the scene of showPoints. stays until clearLabels()
+	void label(float x, float y, const char *_text) { label(x, y, 0, _text); }
+	void label(float x, float y, float z, const char *_text)
+	{
+		Mark m = {x, y, z, ""};
+		snprintf(m.text, sizeof(m.text), "%s", _text);
+		marks.push_back(m);
+	}
+	void clearLabels() { marks.clear(); }
+
 	// true once each time a key is pressed: pressed(GLFW_KEY_SPACE), pressed('A')
 	bool pressed(int key)
 	{
@@ -418,7 +743,7 @@ public:
 	// true while the left mouse button is held over the data, with the position in the data
 	bool mouse(smartSize &i, smartSize &j)
 	{
-		if (nx == 0 || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) return false;
+		if (nx == 0 || solid || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) return false;
 		double x, y;
 		int w, h, fw, fh;
 		glfwGetCursorPos(window, &x, &y);
@@ -428,7 +753,7 @@ public:
 		x = (x * fw / w - left) / width;
 		y = (y * fh / h - (fh - bottom - height)) / height;
 		if (x < 0 || x >= 1 || y < 0 || y >= 1) return false;
-		i = (smartSize)(x * nx); j = (smartSize)(y * ny);
+		i = (smartSize)(x * dataX); j = (smartSize)(y * dataY);
 		return true;
 	}
 
@@ -441,6 +766,23 @@ public:
 		glBindTexture(GL_TEXTURE_2D, texture);
 		glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
 		return pixels;
+	}
+
+	// saves the whole window, with the axes and the text
+	void saveWindow(const char *path)
+	{
+		if (nx == 0) smartFail("nothing has been shown yet");
+		glfwMakeContextCurrent(window);
+		int w, h;
+		glfwGetFramebufferSize(window, &w, &h);
+		glBindTexture(GL_TEXTURE_2D, texture);
+		drawContents(w, h);
+		std::vector<uchar4> upsideDown((size_t)w * h), pixels((size_t)w * h);
+		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glReadBuffer(GL_BACK);
+		glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, upsideDown.data());
+		for (int y = 0; y < h; y++) memcpy(&pixels[(size_t)y * w], &upsideDown[(size_t)(h - 1 - y) * w], (size_t)w * sizeof(uchar4));
+		smartDetail::savePixels(path, pixels.data(), w, h);
 	}
 
 	// saves the colors last shown as a .png or .ppm picture, without the text

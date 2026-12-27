@@ -99,6 +99,63 @@ int main()
 		CHECK_ERROR(window.show(smartOwn<char>(100000)));
 		window.show(a);
 
+		// contours have about one pixel for each pixel of the window
+		auto slope = smartOwn<float>(40, 25);
+		std::vector<float> s(1000);
+		for (int i = 0; i < 1000; i++) s[i] = (float)(i % 40);
+		slope = s;
+		window.showContours(slope, 4);
+		CHECK(window.image().size() == 320 * 200);
+		CHECK_ERROR(window.showContours(slope, 0));
+		CHECK_ERROR(window.showContours(cube));
+
+		// 3D, from every location and GPU, with axes and labels
+		window.axes3D("x", "y", "z");
+		window.label(2, 2, 2, "middle");
+		std::vector<float> c(64, 0.0f);
+		c[21] = c[42] = 1;
+		std::vector<uchar4> first3D;
+		for (int device = 0; device < smartDeviceCount(); device++)
+		{
+			smartOnDevice on(device);
+			auto volume = smartOwn<float>(4, 4, 4);
+			volume = c;
+			window.showVolume(volume, smartVoxels, 0.5f, 0, 1);
+			image = window.image();
+			CHECK(image.size() == 320 * 200);
+			if (device == 0) first3D = image;
+			CHECK(memcmp(image.data(), first3D.data(), image.size() * sizeof(uchar4)) == 0);
+			window.showVolume(smartBorrow<smartHost>(c.data(), 4, 4, 4), smartVoxels, 0.5f, 0, 1);
+			image = window.image();
+			CHECK(memcmp(image.data(), first3D.data(), image.size() * sizeof(uchar4)) == 0);
+
+			auto points = smartOwn<float4>(3);
+			auto values = smartOwn<float>(3);
+			window.showPoints(points, 0.1f);
+			std::vector<uchar4> plain = window.image();
+			CHECK(plain[160 + 320 * 100].z > 100 && plain[0].z < 30);
+			window.showPoints(points, 0.1f); // the light of the picture before is gone
+			image = window.image();
+			CHECK(memcmp(image.data(), plain.data(), image.size() * sizeof(uchar4)) == 0);
+			window.showPoints(points, values, 0.1f);
+			CHECK_ERROR(window.showPoints(points, slope));
+		}
+		smartSize mi, mj;
+		CHECK(!window.mouse(mi, mj)); // the mouse turns the scene instead
+		CHECK_ERROR(window.showVolume(smartMemory<float>()));
+		window.saveWindow("smartWindow_test.ppm");
+		FILE *f = fopen("smartWindow_test.ppm", "rb");
+		int pw = 0, ph = 0;
+		CHECK(f && fscanf(f, "P6 %d %d", &pw, &ph) == 2 && pw == 320 && ph == 200);
+		if (f) fclose(f);
+		remove("smartWindow_test.ppm");
+		window.clearLabels();
+		window.axes("x", "y", 0, 1, 5, 5);
+		window.show(slope);
+		window.saveWindow("smartWindow_test.ppm");
+		remove("smartWindow_test.ppm");
+		window.noAxes();
+
 		smartWindow second(64, 64, "second", false);
 		second.show(cube.slice(0, 1));
 		window.show(a);
