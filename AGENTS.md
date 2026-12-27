@@ -45,6 +45,8 @@ Compile: `nvcc -std=c++17 -I<repo>/smartCudaTest/smartCudaTest file.cu`. Or with
 * `smartMemory<T> a;` is empty. The first `=` allocates it, with the shape of the source.
 
 ## Moving data
+A copy is a snapshot, a borrow is the live state: `before = now;` keeps this moment, `now.borrow()` always shows the current values.
+
 * `a = b;` copies the data between any two places, including two GPUs. It never changes who owns the memory. The number of elements must match.
 * `a = vector;`, `a = cArray;`, `a = {1, 2, 3};` also work. To copy into an existing vector: `smartBorrow(vector) = a;`
 * `a.toVector()` copies everything to a new `std::vector`. `a.get(i, j)` copies one element: only for checking results, never in a loop.
