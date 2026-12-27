@@ -139,6 +139,19 @@ int main()
 			CHECK(memcmp(image.data(), plain.data(), image.size() * sizeof(uchar4)) == 0);
 			window.showPoints(points, values, 0.1f);
 			CHECK_ERROR(window.showPoints(points, slope));
+			window.showBalls(points, values, 0.1f);
+			window.showBalls(points, 0.1f);
+			CHECK(window.image()[160 + 320 * 100].z > 100);
+
+			auto picture = smartOwn<uchar4>(5, 3); // your own colors
+			std::vector<uchar4> mine(15);
+			for (int i = 0; i < 15; i++) mine[i] = make_uchar4((unsigned char)i, (unsigned char)(255 - i), 7, 255);
+			picture = mine;
+			window.show(picture);
+			image = window.image();
+			CHECK(image.size() == 15 && memcmp(image.data(), mine.data(), 60) == 0);
+			window.show(smartBorrow(mine));
+			CHECK(window.image().size() == 15 && window.scroll() == 0);
 		}
 		smartSize mi, mj;
 		CHECK(!window.mouse(mi, mj)); // the mouse turns the scene instead

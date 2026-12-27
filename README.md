@@ -860,6 +860,18 @@ window.saveWindow("figure.png");                // with the axes and labels
 
 Run the [volume](examples/volume.cu) and [contours](examples/contours.cu) examples with `./build/volumeExample` and `./build/contoursExample`.
 
+### Tutorials and more examples
+New here? The [tutorials](tutorials/README.md) go from the first copy to a complete graphics pipeline, in seven short lessons.
+
+![A stirred fluid, the Mandelbrot set, colliding balls, and vortices behind a cylinder](docs/examples.png)
+
+| Example | Live | Checks itself |
+|---|---|---|
+| [Fluid](examples/fluid.cu) | `./build/fluidExample`: stir it with the mouse | no cell gains or loses fluid |
+| [Mandelbrot](examples/mandelbrot.cu) | `./build/mandelbrotExample`: hold the mouse button to fly in | `benchmark` compares the CPU and the GPU |
+| [Particles](examples/particles.cu) | `./build/particlesExample`: 31 944 balls, G tips the box | the grid finds the same collisions as comparing all pairs |
+| [Flow, CFD](examples/cfd.cu) | `./build/cfdExample`: draw obstacles with the mouse | `check` compares two cases with published results |
+
 ### A larger example: colliding galaxies
 ![Two galaxies before, during and after they meet](docs/nbody.png)
 
