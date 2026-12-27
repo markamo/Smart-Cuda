@@ -157,7 +157,7 @@ wHc = wDc;
 ```
 
 ## Local and Global scopes for automatic memory deallocation
-The scope says who frees the memory:
+The scope says who owns the memory, and so who frees it. With `scopeLocal`, the wrapper cleans up automatically. With `scopeGlobal`, the memory outlives the current scope, so you must clean it up later: call `destroy()` or `smartFree`, or set `__clean_globals = ON` before the last wrapper goes out of scope. With `scopeBorrowed`, someone else manages the memory and the wrapper leaves it alone.
 
 | Scope | Use it when | Freed when the wrapper goes out of scope | Freed by `destroy()` or `smartFree` |
 |---|---|---|---|
