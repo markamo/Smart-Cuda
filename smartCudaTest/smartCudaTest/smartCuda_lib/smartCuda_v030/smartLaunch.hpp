@@ -1,7 +1,7 @@
 /*
  *  SMART CUDA 0.3.0: starting kernels without choosing blocks and threads
  *
- *      __global__ void add(smartView<const float> a, smartView<float> b)
+ *      smartCompute add(smartView<const float> a, smartView<float> b)
  *      {
  *          smartSize i = smartX();
  *          if (i < b.size()) b[i] += a[i];
@@ -16,10 +16,7 @@
 
 #include "smartMemory.hpp"
 
-// the position of this thread in the whole launch, for use in kernels
-__device__ inline smartSize smartX() { return threadIdx.x + (smartSize)blockIdx.x * blockDim.x; }
-__device__ inline smartSize smartY() { return threadIdx.y + (smartSize)blockIdx.y * blockDim.y; }
-__device__ inline smartSize smartZ() { return threadIdx.z + (smartSize)blockIdx.z * blockDim.z; }
+SMART_BEGIN
 
 namespace smartDetail
 {
@@ -31,13 +28,6 @@ namespace smartDetail
 		if (device >= 0 && device != memory.device())
 			smartFail("the arrays of this kernel are on different GPUs (%d and %d). copy them to one GPU with =", device, memory.device());
 		device = memory.device();
-	}
-
-	inline unsigned int blocksFor(smartSize size, unsigned int threads, smartSize limit)
-	{
-		smartSize blocks = (size + threads - 1) / threads;
-		if (blocks > limit) smartFail("cannot start a kernel this large in one direction: %lld", size);
-		return (unsigned int)blocks;
 	}
 }
 
@@ -58,10 +48,8 @@ void smartLaunch(void (*kernel)(P...), smartShape shape, const A &...arguments)
 		(smartDetail::findDevice(device, arguments), ...);
 		smartOnDevice on(device >= 0 ? device : smartCurrentDevice());
 
-		dim3 threads = shape.z > 1 ? dim3(8, 8, 4) : shape.y > 1 ? dim3(16, 16) : dim3(256);
-		dim3 blocks(smartDetail::blocksFor(shape.x, threads.x, 2147483647),
-			smartDetail::blocksFor(shape.y, threads.y, 65535), smartDetail::blocksFor(shape.z, threads.z, 65535));
-		kernel<<<blocks, threads>>>(arguments...);
-		smartCheck(cudaGetLastError(), "starting the kernel");
+		smartDetail::startKernel(kernel, shape, arguments...);
 	}
 }
+
+SMART_END

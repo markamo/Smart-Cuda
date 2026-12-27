@@ -10,6 +10,8 @@
 #include "smartLaunch.hpp"
 #include <cmath>
 
+SMART_BEGIN
+
 // how values become colors: smartHeat is black - purple - orange - yellow, smartGray is black - white
 enum smartColors { smartHeat, smartGray };
 
@@ -19,8 +21,8 @@ struct smartStats
 	double low, high, sum, mean;
 	smartSize count, bad;
 
-	__host__ __device__ void clear() { low = INFINITY; high = -INFINITY; sum = 0; mean = 0; count = 0; bad = 0; }
-	__host__ __device__ void add(double v)
+	smartAnywhere void clear() { low = INFINITY; high = -INFINITY; sum = 0; mean = 0; count = 0; bad = 0; }
+	smartAnywhere void add(double v)
 	{
 		if (!(v - v == 0)) { bad++; return; }
 		if (v < low) low = v;
@@ -28,7 +30,7 @@ struct smartStats
 		sum += v;
 		count++;
 	}
-	__host__ __device__ void join(const smartStats &other)
+	smartAnywhere void join(const smartStats &other)
 	{
 		if (other.low < low) low = other.low;
 		if (other.high > high) high = other.high;
@@ -55,7 +57,7 @@ namespace smartDetail
 	}
 
 	// "inferno", as a polynomial fit
-	__host__ __device__ inline uchar4 heatColor(float t)
+	smartAnywhere inline uchar4 heatColor(float t)
 	{
 		const float c[7][3] = {
 			{0.0002189f, 0.0016510f, -0.0194809f}, {0.1065134f, 0.5639564f, 3.9327124f}, {11.6024931f, -3.9728540f, -15.9423941f},
@@ -75,13 +77,13 @@ namespace smartDetail
 	struct Range { float low, high; };
 
 	// 0 at the low end, 1 at the high end, -1 for NaN
-	__host__ __device__ inline float scaled(float v, Range r)
+	smartAnywhere inline float scaled(float v, Range r)
 	{
 		if (v != v) return -1;
 		float t = r.high > r.low ? (v - r.low) / (r.high - r.low) : 0.0f;
 		return t < 0 ? 0.0f : t > 1 ? 1.0f : t;
 	}
-	__host__ __device__ inline uchar4 colorOf(float t, smartColors colors)
+	smartAnywhere inline uchar4 colorOf(float t, smartColors colors)
 	{
 		if (t < 0) return colors == smartGray ? make_uchar4(200, 0, 60, 255) : make_uchar4(128, 128, 128, 255); // NaN
 		if (colors == smartHeat) return heatColor(t);
@@ -90,7 +92,7 @@ namespace smartDetail
 	}
 
 	template <typename T>
-	__global__ void colorKernel(smartView<const T> data, smartView<uchar4> pixels, Range range, smartColors colors)
+	smartCompute colorKernel(smartView<const T> data, smartView<uchar4> pixels, Range range, smartColors colors)
 	{
 		smartSize i = smartX();
 		if (i < data.size()) pixels[i] = colorOf(scaled((float)data[i], range), colors);
@@ -236,3 +238,5 @@ void smartSave(const smartMemory<T, location> &data, const char *path, float low
 		for (smartSize i = 0; i < data.size(); i++) pixels[i] = smartDetail::colorOf(smartDetail::scaled((float)data(i), range), colors);
 	smartDetail::savePixels(path, pixels.data(), data.sizeX(), data.sizeY());
 }
+
+SMART_END

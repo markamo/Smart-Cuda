@@ -1,0 +1,142 @@
+/*
+ *  SMART CUDA 0.3.0: running on NVIDIA GPUs. Included by smartTarget.hpp
+ */
+
+#pragma once
+
+#include <cuda_runtime.h>
+
+#define SMART_CUDA 1
+
+#define smartCompute __global__ void          // starts a kernel: smartCompute add(smartView<float> a) { ... }
+#define smartAnywhere __host__ __device__    // starts a function that kernels and normal code can call
+
+// throws if a CUDA call failed. the description is written like printf
+inline void smartCheck(cudaError_t status, const char *format, ...)
+{
+	if (status == cudaSuccess) return;
+	cudaGetLastError(); // reported here, so it must not show up again in a later, unrelated call
+	char doing[300];
+	va_list values;
+	va_start(values, format);
+	vsnprintf(doing, sizeof(doing), format, values);
+	va_end(values);
+	smartFail("%s failed: %s", doing, cudaGetErrorString(status));
+}
+
+// the position of this thread in the whole launch, for use in kernels
+__device__ inline smartSize smartX() { return threadIdx.x + (smartSize)blockIdx.x * blockDim.x; }
+__device__ inline smartSize smartY() { return threadIdx.y + (smartSize)blockIdx.y * blockDim.y; }
+__device__ inline smartSize smartZ() { return threadIdx.z + (smartSize)blockIdx.z * blockDim.z; }
+
+namespace smartDetail
+{
+	////////////////////////////////////////////////////////////////////////////
+	// devices
+
+	inline int countDevices()
+	{
+		int count = 0;
+		return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
+	}
+	inline int currentDevice()
+	{
+		int device = 0;
+		smartCheck(cudaGetDevice(&device), "reading the current device");
+		return device;
+	}
+	inline void useDevice(int device) { smartCheck(cudaSetDevice(device), "selecting device %d of %d", device, countDevices()); }
+	inline void returnToDevice(int device) noexcept { cudaSetDevice(device); }
+
+	// throws if the work started since the last check could not start
+	inline void checkStarted(const char *doing) { smartCheck(cudaGetLastError(), "%s", doing); }
+	inline void waitForDevice()
+	{
+		smartCheck(cudaDeviceSynchronize(), "work on the GPU");
+		checkStarted("starting work on the GPU");
+	}
+
+	////////////////////////////////////////////////////////////////////////////
+	// memory
+
+	// returns NULL, or why it failed
+	inline const char *release(void *ptr, int location) noexcept
+	{
+		if (location == smartHost) { free(ptr); return NULL; }
+		cudaError_t status = location == smartDevice ? cudaFree(ptr) : cudaFreeHost(ptr);
+		return status == cudaSuccess ? NULL : cudaGetErrorString(status);
+	}
+
+	// zeroed memory
+	inline void *allocate(size_t bytes, int location)
+	{
+		void *ptr = NULL;
+		cudaError_t status = cudaSuccess;
+		if (location == smartDevice) status = cudaMalloc(&ptr, bytes);
+		else if (location == smartPinnedHost) status = cudaMallocHost(&ptr, bytes);
+		else ptr = calloc(bytes, 1);
+
+		if (status == cudaSuccess && ptr == NULL) status = cudaErrorMemoryAllocation;
+		smartCheck(status, "allocating %zu bytes of %s memory", bytes, name(location));
+
+		if (location == smartPinnedHost) memset(ptr, 0, bytes);
+		if (location == smartDevice && (status = cudaMemset(ptr, 0, bytes)) != cudaSuccess)
+		{
+			cudaFree(ptr);
+			smartCheck(status, "clearing new device memory");
+		}
+		return ptr;
+	}
+
+	// between any two places
+	inline void copyBytes(void *to, const void *from, size_t bytes) { smartCheck(cudaMemcpy(to, from, bytes, cudaMemcpyDefault), "copying data"); }
+
+	// where a pointer comes from, and its device
+	inline PointerKind kindOf(const void *ptr, int &device)
+	{
+		cudaPointerAttributes info;
+		if (cudaPointerGetAttributes(&info, ptr) != cudaSuccess) { cudaGetLastError(); return otherPointer; }
+		device = info.device;
+		return info.type == cudaMemoryTypeUnregistered ? cpuPointer : info.type == cudaMemoryTypeDevice ? gpuPointer : otherPointer;
+	}
+
+	////////////////////////////////////////////////////////////////////////////
+	// kernels
+
+	inline unsigned int blocksFor(smartSize size, unsigned int threads, smartSize limit)
+	{
+		smartSize blocks = (size + threads - 1) / threads;
+		if (blocks > limit) smartFail("cannot start a kernel this large in one direction: %lld", size);
+		return (unsigned int)blocks;
+	}
+	template <typename... P, typename... A>
+	void startKernel(void (*kernel)(P...), smartShape shape, const A &...arguments)
+	{
+		dim3 threads = shape.z > 1 ? dim3(8, 8, 4) : shape.y > 1 ? dim3(16, 16) : dim3(256);
+		dim3 blocks(blocksFor(shape.x, threads.x, 2147483647), blocksFor(shape.y, threads.y, 65535), blocksFor(shape.z, threads.z, 65535));
+		kernel<<<blocks, threads>>>(arguments...);
+		checkStarted("starting the kernel");
+	}
+
+	// a moment in the work of the current device
+	class Mark
+	{
+		cudaEvent_t event = NULL;
+	public:
+		Mark() { smartCheck(cudaEventCreate(&event), "preparing the timing"); }
+		~Mark() { if (event != NULL) cudaEventDestroy(event); }
+		Mark(Mark &&other) noexcept : event(other.event) { other.event = NULL; }
+		Mark(const Mark &) = delete;
+		Mark &operator=(const Mark &) = delete;
+
+		void record() { cudaEventRecord(event); }
+		// waits for the later one
+		static float milliseconds(const Mark &first, const Mark &last)
+		{
+			float result = 0;
+			smartCheck(cudaEventSynchronize(last.event), "work on the GPU");
+			smartCheck(cudaEventElapsedTime(&result, first.event, last.event), "measuring the time");
+			return result;
+		}
+	};
+}

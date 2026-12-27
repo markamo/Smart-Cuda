@@ -1,7 +1,7 @@
 /*
  *  SMART CUDA 0.3.0: a chain of your own functions
  *
- *      __global__ void blur(smartView<const float> in, smartView<float> out, int radius);
+ *      smartCompute blur(smartView<const float> in, smartView<float> out, int radius);
  *
  *      smartPipeline<float> p;
  *      p.add("blur", blur, 3);     // a kernel, and its extra arguments
@@ -23,6 +23,8 @@
 #else
 #include <sys/stat.h>
 #endif
+
+SMART_BEGIN
 
 namespace smartDetail
 {
@@ -69,14 +71,13 @@ class smartPipeline
 	std::vector<Stage> stages;
 	std::vector<smartMemory<T>> layers; // 0 is the input, borrowed or taken over, then one for each stage
 	smartMemory<T> copied;              // for input that has to be copied, for example from the CPU
-	std::vector<cudaEvent_t> marks;     // before the first stage, then after each stage
+	std::vector<smartDetail::Mark> marks; // before the first stage, then after each stage
 	smartSize shape[4] = {0, 0, 0, 0};
 	int device = 0;
 	bool ran = false;
 
 	void forget()
 	{
-		for (cudaEvent_t mark : marks) cudaEventDestroy(mark);
 		marks.clear();
 		layers.clear();
 		ran = false;
@@ -102,9 +103,7 @@ class smartPipeline
 		{
 			if (i == 0) layers.push_back(smartMemory<T>());
 			else layers.push_back(smartOwn<T>(x, y, z, w));
-			cudaEvent_t mark;
-			smartCheck(cudaEventCreate(&mark), "preparing the timing");
-			marks.push_back(mark);
+			marks.emplace_back();
 		}
 	}
 
@@ -211,7 +210,7 @@ private:
 		ran = false;
 		prepare(input.sizeX(), input.sizeY(), input.sizeZ(), input.sizeW());
 		swap(layers[0], input);
-		cudaEventRecord(marks[0]);
+		marks[0].record();
 		int from = 0;
 		for (size_t i = 0; i < stages.size(); i++)
 		{
@@ -221,9 +220,9 @@ private:
 				catch (const smartError &e) { smartFail("stage %s: %s", stages[i].name, e.what() + strlen("Smart CUDA: ")); }
 				from = (int)i + 1;
 			}
-			cudaEventRecord(marks[i + 1]);
+			marks[i + 1].record();
 		}
-		smartCheck(cudaGetLastError(), "running the pipeline");
+		smartDetail::checkStarted("running the pipeline");
 		ran = true;
 		return layers[from].borrow();
 	}
@@ -245,11 +244,7 @@ public:
 	float milliseconds(int i = 0) const
 	{
 		checkLayer(i);
-		cudaEvent_t first = marks[i == 0 ? 0 : i - 1], last = i == 0 ? marks.back() : marks[i];
-		float result = 0;
-		smartCheck(cudaEventSynchronize(last), "work on the GPU");
-		smartCheck(cudaEventElapsedTime(&result, first, last), "timing a stage");
-		return result;
+		return smartDetail::Mark::milliseconds(marks[i == 0 ? 0 : i - 1], i == 0 ? marks.back() : marks[i]);
 	}
 
 	// writes every layer of the last run to a folder: 00_input.png, 01_blur.png..., and layers.txt with their values.
@@ -285,3 +280,5 @@ public:
 		if (fclose(table) != 0) smartFail("cannot write to the folder %s", folder);
 	}
 };
+
+SMART_END

@@ -22,8 +22,10 @@
 #endif
 #include <GL/gl.h>
 #include <GLFW/glfw3.h>
-#include <cuda_gl_interop.h>
 #include <cstddef>
+#include "smartTarget_cuda_gl.hpp"
+
+SMART_BEGIN
 
 namespace smartDetail
 {
@@ -31,7 +33,7 @@ namespace smartDetail
 	struct Compose { Range base, effect; smartSize divider; bool overlay; smartColors colors; };
 
 	template <typename T>
-	__global__ void composeKernel(smartView<const T> base, smartView<const T> effect, smartView<uchar4> pixels, Compose how)
+	smartCompute composeKernel(smartView<const T> base, smartView<const T> effect, smartView<uchar4> pixels, Compose how)
 	{
 		smartSize i = smartX();
 		if (i >= base.size()) return;
@@ -88,7 +90,7 @@ class smartWindow
 	BindBuffer bindBuffer = NULL;
 	BufferData bufferData = NULL;
 	GLuint texture = 0, buffer = 0;
-	cudaGraphicsResource *resource = NULL; // the graphics memory that CUDA borrows
+	smartDetail::SharedBuffer shared;      // the graphics memory that CUDA borrows
 	int gpu = -1;                          // the GPU that draws this window, -1 if CUDA cannot share with it
 	int nx = 0, ny = 0;                    // size of the data
 	int left = 0, bottom = 0, width = 1, height = 1; // where the data is drawn, in pixels
@@ -118,10 +120,10 @@ class smartWindow
 
 	void releaseImage()
 	{
-		if (resource != NULL) cudaGraphicsUnregisterResource(resource);
+		shared.release();
 		if (buffer != 0) deleteBuffers(1, &buffer);
 		if (texture != 0) glDeleteTextures(1, &texture);
-		resource = NULL; buffer = 0; texture = 0; nx = 0; ny = 0;
+		buffer = 0; texture = 0; nx = 0; ny = 0;
 	}
 
 	void prepareImage(smartSize x, smartSize y)
@@ -147,7 +149,7 @@ class smartWindow
 			bufferData(UNPACK_BUFFER, (std::ptrdiff_t)(x * y * 4), NULL, STREAM_DRAW);
 			bindBuffer(UNPACK_BUFFER, 0);
 			smartOnDevice on(gpu);
-			smartCheck(cudaGraphicsGLRegisterBuffer(&resource, buffer, cudaGraphicsRegisterFlagsWriteDiscard), "sharing graphics memory");
+			shared.share(buffer);
 		}
 		nx = (int)x; ny = (int)y;
 	}
@@ -207,18 +209,15 @@ class smartWindow
 		if (gpu >= 0)
 		{
 			smartOnDevice on(gpu);
-			smartCheck(cudaGraphicsMapResources(1, &resource), "borrowing graphics memory");
+			uchar4 *pixels = (uchar4 *)shared.borrow();
 			try
 			{
-				uchar4 *pixels = NULL;
-				size_t bytes = 0;
-				smartCheck(cudaGraphicsResourceGetMappedPointer((void **)&pixels, &bytes, resource), "borrowing graphics memory");
 				auto target = smartBorrow(pixels, x * y);
 				if (device == gpu) paint(target);
 				else target = colors; // from the other GPU
 			}
-			catch (...) { cudaGraphicsUnmapResources(1, &resource); throw; }
-			smartCheck(cudaGraphicsUnmapResources(1, &resource), "returning graphics memory");
+			catch (...) { shared.giveBackAfterError(); throw; }
+			shared.giveBack();
 			bindBuffer(UNPACK_BUFFER, buffer);
 			glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, nx, ny, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
 			bindBuffer(UNPACK_BUFFER, 0);
@@ -317,10 +316,7 @@ public:
 			load(bindBuffer, "glBindBuffer");
 			load(bufferData, "glBufferData");
 
-			unsigned int count = 0;
-			int device = -1;
-			if (cudaGLGetDevices(&count, &device, 1, cudaGLDeviceListAll) == cudaSuccess && count > 0) gpu = device;
-			else cudaGetLastError(); // not an error: the CPU path is used
+			gpu = smartDetail::windowDevice();
 			lastTime = glfwGetTime();
 		}
 		catch (...) { close(); throw; }
@@ -453,3 +449,5 @@ public:
 	// the GPU that draws this window, or -1 if the data has to go through the CPU
 	int device() const { return gpu; }
 };
+
+SMART_END
