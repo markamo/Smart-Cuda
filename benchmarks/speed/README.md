@@ -18,4 +18,16 @@ The same work in plain CUDA, Thrust and Smart CUDA v0.3, in [speed.cu](speed.cu)
 * **Pipeline:** 8 to 9 us more for each run, for starting the kernels and timing the stages. It does not grow with the size of the data. Input on the GPU is borrowed. Input from the CPU has to be copied, as in plain CUDA.
 * **Index checks**, which are on unless `NDEBUG` is defined, made the heat step 22% slower (20.7 us) and did not change y = 0.5 x + 0.25 y.
 
+## Copy or borrow
+A copy is a snapshot, a borrow is the live state. On the same GPU:
+
+| Size | Copy | Borrow | Pipeline of 2 heat steps, copying its input | Borrowing it |
+|---|---|---|---|---|
+| 512 x 512 floats, 1 MB | 6.9 us | 0.05 us | 30 us | 20 us |
+| 1024 x 1024, 4 MB | 15 us | 0.05 us | 54 us | 39 us |
+| 2048 x 2048, 16 MB | 63 us | 0.05 us | 192 us | 130 us |
+| 4096 x 4096, 64 MB | 244 us | 0.05 us | 736 us | 493 us |
+
+A borrow takes the same time for any size, because no data moves. The longer the kernels of a pipeline take, the smaller the difference becomes.
+
 Limits: one type of GPU, on a computer that was also running other work, and kernels that are limited by memory speed. Kernels that mostly calculate were not measured.
