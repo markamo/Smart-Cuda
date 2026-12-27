@@ -8,6 +8,7 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
 - `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
 - `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
+- `AGENTS.md`: the whole API on one page, for AI agents. `benchmarks/agents` compares it with plain CUDA.
 - `smartWindow` in `smartCuda_window.h`: shows 1D and 2D data live. Optional, needs GLFW and OpenGL. `examples/heat.cu` is a live heat simulation.
 - `swap(a, b)`: exchanges two arrays without copying.
 - `smartOnDevice`: uses a GPU until the end of the scope.
