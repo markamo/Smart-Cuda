@@ -11,89 +11,21 @@
 
 #pragma once
 
-#include <cuda_runtime.h>
+#include "smartTarget.hpp"
 #include <atomic>
-#include <cassert>
-#include <cstdarg>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <exception>
 #include <initializer_list>
-#include <type_traits>
 #include <vector>
 
-// memory locations, the same as in v0.2
-#ifndef smartHost
-#define smartHost 0
-#define smartDevice 1
-#define smartPinnedHost 2
-#endif
-
-// sizes and positions: signed 64-bit
-typedef long long smartSize;
-
-// how many times to run a kernel in each direction: n, {nx, ny} or {nx, ny, nz}
-struct smartShape
-{
-	smartSize x, y, z;
-	smartShape(smartSize _x, smartSize _y = 1, smartSize _z = 1) : x(_x), y(_y), z(_z) {}
-};
-
-class smartError : public std::exception
-{
-	char message[512];
-public:
-	explicit smartError(const char *text) { snprintf(message, sizeof(message), "Smart CUDA: %s", text); }
-	const char *what() const noexcept override { return message; }
-};
-
-// throws a smartError, with the message written like printf
-[[noreturn]] inline void smartFail(const char *format, ...)
-{
-	char text[480];
-	va_list values;
-	va_start(values, format);
-	vsnprintf(text, sizeof(text), format, values);
-	va_end(values);
-	throw smartError(text);
-}
+SMART_BEGIN
 
 ////////////////////////////////////////////////////////////////////////////////
 // devices
 
-// throws if a CUDA call failed. the description is written like printf
-inline void smartCheck(cudaError_t status, const char *format, ...)
-{
-	if (status == cudaSuccess) return;
-	cudaGetLastError(); // reported here, so it must not show up again in a later, unrelated call
-	char doing[300];
-	va_list values;
-	va_start(values, format);
-	vsnprintf(doing, sizeof(doing), format, values);
-	va_end(values);
-	smartFail("%s failed: %s", doing, cudaGetErrorString(status));
-}
-
-inline int smartDeviceCount()
-{
-	int count = 0;
-	return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
-}
-
-inline int smartCurrentDevice()
-{
-	int device = 0;
-	smartCheck(cudaGetDevice(&device), "reading the current device");
-	return device;
-}
+inline int smartDeviceCount() { return smartDetail::countDevices(); }
+inline int smartCurrentDevice() { return smartDetail::currentDevice(); }
 
 // waits for all work on the current device, and reports kernels that failed or could not start
-inline void smartWait()
-{
-	smartCheck(cudaDeviceSynchronize(), "work on the GPU");
-	smartCheck(cudaGetLastError(), "starting work on the GPU");
-}
+inline void smartWait() { smartDetail::waitForDevice(); }
 
 // uses a device until the end of the scope, then goes back to the previous one:
 //     { smartOnDevice gpu(1); auto a = smartOwn<float>(n); }
@@ -101,11 +33,8 @@ class smartOnDevice
 {
 	int previous;
 public:
-	explicit smartOnDevice(int device) : previous(smartCurrentDevice())
-	{
-		smartCheck(cudaSetDevice(device), "selecting device %d of %d", device, smartDeviceCount());
-	}
-	~smartOnDevice() { cudaSetDevice(previous); }
+	explicit smartOnDevice(int device) : previous(smartCurrentDevice()) { smartDetail::useDevice(device); }
+	~smartOnDevice() { smartDetail::returnToDevice(previous); }
 	smartOnDevice(const smartOnDevice &) = delete;
 	smartOnDevice &operator=(const smartOnDevice &) = delete;
 };
@@ -120,24 +49,24 @@ class smartView
 	T *ptr;
 	smartSize nx, ny, nz, nw;
 public:
-	__host__ __device__ smartView(T *_ptr, smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1)
+	smartAnywhere smartView(T *_ptr, smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1)
 		: ptr(_ptr), nx(x), ny(y), nz(z), nw(w) {}
 
-	__host__ __device__ smartSize size() const { return nx * ny * nz * nw; }
-	__host__ __device__ smartSize sizeX() const { return nx; }
-	__host__ __device__ smartSize sizeY() const { return ny; }
-	__host__ __device__ smartSize sizeZ() const { return nz; }
-	__host__ __device__ smartSize sizeW() const { return nw; }
-	__host__ __device__ T *data() const { return ptr; }
+	smartAnywhere smartSize size() const { return nx * ny * nz * nw; }
+	smartAnywhere smartSize sizeX() const { return nx; }
+	smartAnywhere smartSize sizeY() const { return ny; }
+	smartAnywhere smartSize sizeZ() const { return nz; }
+	smartAnywhere smartSize sizeW() const { return nw; }
+	smartAnywhere T *data() const { return ptr; }
 
 	// position in memory order
-	__host__ __device__ T &operator[](smartSize i) const
+	smartAnywhere T &operator[](smartSize i) const
 	{
 		assert(i >= 0 && i < size() && "Smart CUDA: index outside the array");
 		return ptr[i];
 	}
-	__host__ __device__ T &operator()(smartSize i) const { return (*this)[i]; }
-	__host__ __device__ T &operator()(smartSize i, smartSize j, smartSize k = 0, smartSize w = 0) const
+	smartAnywhere T &operator()(smartSize i) const { return (*this)[i]; }
+	smartAnywhere T &operator()(smartSize i, smartSize j, smartSize k = 0, smartSize w = 0) const
 	{
 		assert(i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz && w >= 0 && w < nw && "Smart CUDA: index outside the array");
 		return ptr[i + nx * (j + ny * (k + nz * w))];
@@ -145,45 +74,11 @@ public:
 };
 
 ////////////////////////////////////////////////////////////////////////////////
-// allocation, and the list of kept memory
+// the list of kept memory
 
 namespace smartDetail
 {
 	enum Owner { owned, kept, borrowed };
-
-	inline const char *name(int location)
-	{
-		return location == smartHost ? "host" : location == smartDevice ? "device" : "pinned host";
-	}
-
-	inline cudaError_t release(void *ptr, int location)
-	{
-		if (location == smartDevice) return cudaFree(ptr);
-		if (location == smartPinnedHost) return cudaFreeHost(ptr);
-		free(ptr);
-		return cudaSuccess;
-	}
-
-	// zeroed memory
-	inline void *allocate(size_t bytes, int location)
-	{
-		void *ptr = NULL;
-		cudaError_t status = cudaSuccess;
-		if (location == smartDevice) status = cudaMalloc(&ptr, bytes);
-		else if (location == smartPinnedHost) status = cudaMallocHost(&ptr, bytes);
-		else ptr = calloc(bytes, 1);
-
-		if (status == cudaSuccess && ptr == NULL) status = cudaErrorMemoryAllocation;
-		smartCheck(status, "allocating %zu bytes of %s memory", bytes, name(location));
-
-		if (location == smartPinnedHost) memset(ptr, 0, bytes);
-		if (location == smartDevice && (status = cudaMemset(ptr, 0, bytes)) != cudaSuccess)
-		{
-			cudaFree(ptr);
-			smartCheck(status, "clearing new device memory");
-		}
-		return ptr;
-	}
 
 	// memory from smartKeep that has not been cleaned yet. reports what is left when the program ends.
 	// a plain list, because <map> and <mutex> would add a second to every compilation
@@ -208,9 +103,9 @@ namespace smartDetail
 		}
 		static void free(Kept *kept)
 		{
-			cudaError_t status = release(kept->ptr, kept->location);
+			const char *problem = release(kept->ptr, kept->location);
 			delete kept;
-			smartCheck(status, "cleaning kept memory");
+			if (problem != NULL) smartFail("cleaning kept memory failed: %s", problem);
 		}
 	public:
 		void add(void *ptr, size_t bytes, int location, const char *file, int line)
@@ -242,15 +137,16 @@ namespace smartDetail
 	};
 	inline KeptList &keptList() { static KeptList list; return list; }
 
-	// catches a CPU pointer borrowed as GPU memory, or the other way round
-	inline void checkLocation(const void *ptr, int location)
+	// catches a CPU pointer borrowed as GPU memory, or the other way round. returns the device
+	inline int checkLocation(const void *ptr, int location)
 	{
-		cudaPointerAttributes info;
-		if (cudaPointerGetAttributes(&info, ptr) != cudaSuccess) { cudaGetLastError(); return; }
-		if (location == smartDevice && info.type == cudaMemoryTypeUnregistered)
+		int device = 0;
+		PointerKind kind = kindOf(ptr, device);
+		if (location == smartDevice && kind == cpuPointer)
 			throw smartError("this is a normal CPU pointer, which the GPU cannot use. borrow it with smartBorrow<smartHost>");
-		if (location != smartDevice && info.type == cudaMemoryTypeDevice)
+		if (location != smartDevice && kind == gpuPointer)
 			throw smartError("this is a GPU pointer, which the CPU cannot use. borrow it with smartBorrow<smartDevice>");
+		return location == smartDevice ? device : 0;
 	}
 }
 
@@ -283,7 +179,7 @@ class smartMemory
 			smartFail("cannot copy %lld elements into %lld. use slice() to copy a part", count, size());
 		if (count == 0 || source == ptr) return;
 		if (source < ptr + count && ptr < source + count) throw smartError("cannot copy between overlapping parts of the same memory");
-		smartCheck(cudaMemcpy(ptr, source, count * sizeof(T), cudaMemcpyDefault), "copying data");
+		smartDetail::copyBytes(ptr, source, count * sizeof(T));
 	}
 
 public:
@@ -345,7 +241,7 @@ public:
 	std::vector<Value> toVector() const
 	{
 		std::vector<Value> result((size_t)size());
-		if (size() > 0) smartCheck(cudaMemcpy(result.data(), ptr, size() * sizeof(T), cudaMemcpyDefault), "copying data");
+		if (size() > 0) smartDetail::copyBytes(result.data(), ptr, size() * sizeof(T));
 		return result;
 	}
 
@@ -353,7 +249,7 @@ public:
 	Value get(smartSize i, smartSize j = 0, smartSize k = 0, smartSize w = 0) const
 	{
 		Value value;
-		smartCheck(cudaMemcpy(&value, ptr + position(i, j, k, w), sizeof(T), cudaMemcpyDefault), "copying data");
+		smartDetail::copyBytes(&value, ptr + position(i, j, k, w), sizeof(T));
 		return value;
 	}
 
@@ -401,7 +297,7 @@ public:
 		Value *p = const_cast<Value *>(old.ptr);
 		old.ptr = NULL;
 		if (old.owner == smartDetail::kept) smartDetail::keptList().clean(p);
-		else smartCheck(smartDetail::release(p, location), "cleaning memory");
+		else if (const char *problem = smartDetail::release(p, location)) smartFail("cleaning memory failed: %s", problem);
 	}
 
 	// for kernels: smartMemory converts to a smartView parameter by itself.
@@ -466,13 +362,7 @@ template <int location = smartDevice, typename T>
 {
 	if (x < 0 || y < 0 || z < 0 || w < 0) throw smartError("sizes cannot be negative");
 	if (ptr == NULL && x * y * z * w > 0) throw smartError("cannot borrow a NULL pointer");
-	int device = 0;
-	if (ptr != NULL)
-	{
-		smartDetail::checkLocation(ptr, location);
-		cudaPointerAttributes info;
-		if (location == smartDevice && cudaPointerGetAttributes(&info, ptr) == cudaSuccess) device = info.device;
-	}
+	int device = ptr == NULL ? 0 : smartDetail::checkLocation(ptr, location);
 	return smartMemory<T, location>(ptr, x, y, z, w, device);
 }
 template <typename T>
@@ -484,3 +374,5 @@ template <typename T>
 template <typename T> void smartClean(T *ptr) { smartDetail::keptList().clean((void *)ptr); }
 inline void smartCleanAll() { smartDetail::keptList().cleanAll(); }
 inline size_t smartKeptCount() { return smartDetail::keptList().count(); }
+
+SMART_END
