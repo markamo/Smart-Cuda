@@ -50,6 +50,7 @@ int main()
 		CHECK(smartCurrentDevice() == before);
 		checkShow<double, smartHost>(window, 100, 100);
 		checkShow<float, smartPinnedHost>(window, 100, 1);
+		checkShow<float, smartUnified>(window, 100, 20);
 
 		auto a = smartOwn<float>(4);
 		a = {NAN, 0, INFINITY, 2};

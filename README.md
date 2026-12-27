@@ -679,7 +679,7 @@ int main()
 | `smartKeep<T>(n)` | you, later, with `clean()`, `smartClean(pointer)` or `smartCleanAll()` | `scopeGlobal` |
 | `smartBorrow(pointer, n)` | someone else | `scopeBorrowed` |
 
-* Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartBorrow<smartHost>(pointer, n)`.
+* Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartOwn<T, smartUnified>(n)`, `smartBorrow<smartHost>(pointer, n)`.
 * All of them take up to 4 dimensions. `slice(start, count)` borrows a part: elements in 1D, rows in 2D, planes in 3D. A slice or `borrow()` must not be used after the memory is freed.
 * **A copy is a snapshot, a borrow is the live state.** `before = now;` keeps this moment. `now.borrow()` always shows the current values.
 * `=` always copies data, and the sizes must match. `toVector()` copies everything to the CPU, and `get(i)` one element.
@@ -691,6 +691,25 @@ int main()
 **Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline of 4 stages about 9 us. Define `NDEBUG` for full speed: it removes the index checks.
 
 **Using an AI agent?** Give it [AGENTS.md](AGENTS.md): the whole v0.3 API on one page. In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
+
+### Unified memory
+`smartOwn<T, smartUnified>(n)` is one array that the CPU and all GPUs use directly, without `=`. CUDA moves the data to where it is used:
+```C++
+auto a = smartOwn<float, smartUnified>(640, 480);
+a(0, 0) = 1;                       // the CPU writes
+smartLaunch(scale, a.shape(), a);  // the GPU uses the same array
+smartWait();                       // before the CPU touches it again
+printf("%g\n", a(0, 0));
+```
+`smartFor` and the algorithms wait by themselves, so `smartWait()` is only needed after `smartLaunch`. `smartKeep` and `smartBorrow<smartUnified>(pointer, n)` work too.
+
+| 1024 x 1024 floats, TITAN RTX | GPU memory and `=` | Unified |
+|---|---|---|
+| Kernels only, the data stays on the GPU | 17.1 us | 16.9 us |
+| The CPU writes everything, a kernel runs, the CPU reads everything | 7.6 ms | 14.6 ms |
+| A kernel runs, the CPU reads one element | 1.06 ms, or 0.04 ms with `get(i)` | 0.21 ms |
+
+So it is good for a first version, and when the CPU only touches a few elements. If the CPU and the GPU take turns with the whole array, normal GPU memory and `=` are faster.
 
 ### Compared with CUDA and Thrust
 The same small program, which copies a picture to the GPU, blurs it and copies it back. All four are in [benchmarks/compare](benchmarks/compare) and give the same result:
@@ -849,7 +868,7 @@ Run the [example](examples/pipeline.cu) with `./build/pipelineExample`.
 
 ### Features under consideration for future releases
 - [-] Live visualization of GPU data (heatmaps done; line plots and 3D points to do)
-- [ ] Managed memory
+- [-] Managed memory (`smartUnified` in v0.3)
 - [-] Smart Kernel
 - [-] Smart Device
 - [-] SmartArrayWrapper.apply_func()

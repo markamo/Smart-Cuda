@@ -147,6 +147,32 @@ try
 			{"borrows its input", [&] { borrows.run(now); }}});
 	}
 
+	// unified memory: one array for both, moved by CUDA when it is used
+	{
+		auto host = smartOwn<float, smartHost>(w, h);
+		auto device = smartOwn<float>(w, h), other = smartOwn<float>(w, h);
+		auto unified = smartOwn<float, smartUnified>(w, h), result = smartOwn<float, smartUnified>(w, h);
+		auto back = smartOwn<float, smartHost>(w, h);
+		compare("kernel, data stays on the GPU, 1024 x 1024", 100, {
+			{"GPU memory", [&] { smartLaunch(smartHeatStep, device.shape(), device, other); }},
+			{"unified memory", [&] { smartLaunch(smartHeatStep, unified.shape(), unified, result); }}});
+		float sums[2] = {0, 0};
+		compare("the CPU writes all, a kernel runs, the CPU reads all, 1024 x 1024", 1, {
+			{"GPU memory and copies", [&] {
+				for (int i = 0; i < w * h; i++) host(i) = (float)i;
+				device = host; smartLaunch(smartHeatStep, device.shape(), device, other); back = other;
+				sums[0] = 0; for (int i = 0; i < w * h; i++) sums[0] += back(i); }},
+			{"unified memory", [&] {
+				for (int i = 0; i < w * h; i++) unified(i) = (float)i;
+				smartLaunch(smartHeatStep, unified.shape(), unified, result); smartWait();
+				sums[1] = 0; for (int i = 0; i < w * h; i++) sums[1] += result(i); }}});
+		if (sums[0] != sums[1]) { failures++; printf("  DIFFERENT RESULTS\n"); }
+		compare("a kernel runs, the CPU reads one element, 1024 x 1024", 1, {
+			{"GPU memory, get(i)", [&] { smartLaunch(smartHeatStep, device.shape(), device, other); sums[0] = other.get(5000); }},
+			{"GPU memory, copies all", [&] { smartLaunch(smartHeatStep, device.shape(), device, other); back = other; sums[0] = back(5000); }},
+			{"unified memory", [&] { smartLaunch(smartHeatStep, unified.shape(), unified, result); smartWait(); sums[1] = result(5000); }}});
+	}
+
 	for (float *q : {px, py, pa, pb, l[0], l[1], l[2], l[3]}) OK(cudaFree(q));
 	printf(failures ? "\nFAILED: the versions do not give the same results\n" : "\nall versions gave the same results\n");
 	return failures ? 1 : 0;

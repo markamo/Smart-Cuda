@@ -134,6 +134,13 @@ static void testCopy()
 	checkCopy<smartPinnedHost, smartHost>();
 	checkCopy<smartPinnedHost, smartDevice>();
 	checkCopy<smartPinnedHost, smartPinnedHost>();
+	checkCopy<smartUnified, smartUnified>();
+	checkCopy<smartUnified, smartHost>();
+	checkCopy<smartUnified, smartDevice>();
+	checkCopy<smartUnified, smartPinnedHost>();
+	checkCopy<smartHost, smartUnified>();
+	checkCopy<smartDevice, smartUnified>();
+	checkCopy<smartPinnedHost, smartUnified>();
 
 	auto a = smartOwn<float>(4, 3);
 	float raw[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
@@ -402,6 +409,45 @@ static void testPipeline()
 	CHECK(r.run(onGpu).device() == current); // and back
 }
 
+// one array for the CPU and the GPU
+static void testUnified()
+{
+	auto a = smartOwn<float, smartUnified>(100, 30);
+	CHECK(a(99, 29) == 0 && a.device() == smartCurrentDevice());
+	for (int round = 0; round < 5; round++) // the CPU and the GPU take turns
+	{
+		for (int j = 0; j < 30; j++) for (int i = 0; i < 100; i++) a(i, j) += 1;
+		smartLaunch(twice<float>, a.size(), a);
+		smartWait();
+	}
+	CHECK(a(0, 0) == 62 && a(99, 29) == 62 && a.get(50, 3) == 62);
+	smartStats s = smartMeasure(a);
+	CHECK(s.low == 62 && s.count == 3000);
+
+	auto k = smartKeep<int, smartUnified>(4);
+	auto same = smartBorrow<smartUnified>(k.data(), 4);
+	same(2) = 5;
+	CHECK(k.get(2) == 5 && smartKeptCount() == 1);
+	k.clean();
+	CHECK(smartKeptCount() == 0);
+#ifdef SMART_CUDA
+	int onStack[4];
+	auto onGpu = smartOwn<int>(4);
+	CHECK_ERROR((void)smartBorrow<smartUnified>(onStack, 4));
+	CHECK_ERROR((void)smartBorrow<smartUnified>(onGpu.data(), 4));
+#endif
+
+	smartPipeline<float> p;
+	p.add("add", addTo, 1.0f);
+	CHECK(p.run(a).get(5) == 63 && p.layer(0).data() == a.data()); // borrowed, like GPU memory
+	CHECK(p.run(smartBorrow<smartUnified>((const float *)a.data(), 100, 30)).get(5) == 63);
+	if (smartDeviceCount() < 2) return;
+	smartOnDevice gpu(smartCurrentDevice() == 0 ? 1 : 0); // the other GPU can use it too
+	smartLaunch(twice<float>, a.size(), a);
+	smartWait();
+	CHECK(a(7, 7) == 124);
+}
+
 static void testWithV02()
 {
 #ifdef SMART_CUDA
@@ -421,7 +467,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testUnified(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

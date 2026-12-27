@@ -89,6 +89,8 @@ namespace smartDetail
 	R reduce(const smartMemory<T, location> &data, R start, const Change &change, const Join &join, const char *doing)
 	{
 		if (data.size() == 0) return start;
+		if constexpr (location == smartUnified) return reduce(asDevice(data), start, change, join, doing);
+		beforeReading<location>();
 		const typename std::remove_const<T>::type *p = data.data();
 #ifdef SMART_CUDA
 		if constexpr (location == smartDevice)
@@ -142,6 +144,8 @@ void smartSort(const smartMemory<T, location> &data)
 	T *p = data.data();
 	const smartSize n = data.size();
 	if (n < 2) return;
+	if constexpr (location == smartUnified) { smartSort(smartDetail::asDevice(data)); smartWait(); return; }
+	smartDetail::beforeReading<location>();
 #ifdef SMART_CUDA
 	if constexpr (location == smartDevice)
 	{
@@ -167,6 +171,8 @@ void smartScan(const smartMemory<T, location> &data, const smartMemory<U, locati
 	typedef typename std::remove_const<T>::type Value;
 	static_assert(!std::is_const<U>::value, "Smart CUDA: this memory is read-only");
 	static_assert(std::is_arithmetic<Value>::value && std::is_arithmetic<U>::value, "Smart CUDA: this algorithm is only for numbers");
+	if constexpr (location == smartUnified) { smartScan(smartDetail::asDevice(data), smartDetail::asDevice(out)); smartWait(); return; }
+	smartDetail::beforeReading<location>();
 	const Value *p = data.data();
 	U *q = out.data();
 	const smartSize n = data.size();
@@ -206,6 +212,15 @@ template <typename T, int location, typename Wanted>
 [[nodiscard]] smartMemory<typename std::remove_const<T>::type, location> smartFilter(const smartMemory<T, location> &data, const Wanted &wanted)
 {
 	typedef typename std::remove_const<T>::type Value;
+	if constexpr (location == smartUnified)
+	{
+		smartOnDevice on(data.device());
+		auto found = smartFilter(smartDetail::asDevice(data), wanted);
+		auto result = smartOwn<Value, smartUnified>(found.size());
+		result = found;
+		return result;
+	}
+	smartDetail::beforeReading<location>();
 	const Value *p = data.data();
 	const smartSize n = data.size();
 #ifdef SMART_CUDA
