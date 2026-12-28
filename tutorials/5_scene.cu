@@ -5,7 +5,7 @@
 #include <string>
 
 // a ring, as 3D data: high near the ring, low far from it
-smartCompute ring(smartView<float> cloud)
+smartCompute ring(smartView<float, smartWrite> cloud)
 {
 	smartSize i = smartX(), j = smartY(), k = smartZ();
 	if (i >= cloud.sizeX() || j >= cloud.sizeY() || k >= cloud.sizeZ()) return;
@@ -15,7 +15,7 @@ smartCompute ring(smartView<float> cloud)
 }
 
 // a spring, as points
-smartCompute spring(smartView<float3> points, smartView<float> values)
+smartCompute spring(smartView<float3, smartWrite> points, smartView<float, smartWrite> values)
 {
 	smartSize i = smartX();
 	if (i >= points.size()) return;

@@ -219,7 +219,7 @@ NEAR(out.get(0, 0), 3, 1e-5);
 NEAR(out.get(49, 39), 3, 1e-5);
 -->
 ```C++
-smartCompute blur(smartView<const float> in, smartView<float> out, int radius)
+smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius)
 {
 	const smartSize i = smartX(), j = smartY(), w = in.sizeX(), h = in.sizeY();
 	if (i >= w || j >= h) return;
@@ -318,7 +318,7 @@ smartFor(i, n, a) { a[i] = (i % 100) / 100.0f; };
 CHECK(smartSum(counts) == n && counts.get(0) == 700);
 -->
 ```C++
-smartCompute count(smartView<const float> a, smartView<int> counts, float low, float high)
+smartCompute count(smartView<float> a, smartView<int, smartWrite> counts, float low, float high)
 {
 	const smartSize i = smartX();
 	if (i >= a.size()) return;
@@ -346,7 +346,7 @@ struct Above
 };
 struct AboveAt // looks at another array, and so finds positions
 {
-	smartView<const float> a;
+	smartView<float> a;
 	float level;
 	smartAnywhere bool operator()(int i) const { return a[i] >= level; }
 };
@@ -677,7 +677,7 @@ smartFor(i, 2560, a) { a[i] = 1; };
 CHECK(sums.get(0) == 256 && sums.get(9) == 256);
 -->
 ```C++
-__global__ void blockSum(smartView<const int> a, smartView<int> sums)
+__global__ void blockSum(smartView<int> a, smartView<int, smartWrite> sums)
 {
 	__shared__ int part[256];
 	const int t = threadIdx.x;
@@ -725,7 +725,7 @@ smartSave(a, "b.png", 0, 100, smartGray);  // with your own range, black to whit
 
 ### Watch a simulation live
 <!-- code: window
-smartCompute spread(smartView<const float> now, smartView<float> next) { smartSize i = smartX(); if (i < now.size()) next[i] = now[i]; }
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next) { smartSize i = smartX(); if (i < now.size()) next[i] = now[i]; }
 auto now = smartOwn<float>(64, 64), next = smartOwn<float>(64, 64);
 -->
 ```C++
@@ -931,7 +931,7 @@ smartFor(i, 32 * 32, image) { image[i] = (float)(32 * 32 - i); };
 CHECK(result.get(0) == 2 && p.layer("scale").get(0) == 2048 && p.size() == 2);
 -->
 ```C++
-smartCompute scale(smartView<const float> in, smartView<float> out, float factor)
+smartCompute scale(smartView<float> in, smartView<float, smartWrite> out, float factor)
 {
 	const smartSize i = smartX(), j = smartY(); // a stage runs for the shape of its input
 	if (i < in.sizeX() && j < in.sizeY()) out(i, j) = in(i, j) * factor;
@@ -960,13 +960,13 @@ CHECK(p.layer("half").sizeX() == 32 && p.layer("half").sizeY() == 24 && result.s
 NEAR(result.get(0, 7), 31.5, 1e-4);
 -->
 ```C++
-smartCompute half(smartView<const float> in, smartView<float> out)
+smartCompute half(smartView<float> in, smartView<float, smartWrite> out)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return;
 	out(i, j) = (in(2 * i, 2 * j) + in(2 * i + 1, 2 * j) + in(2 * i, 2 * j + 1) + in(2 * i + 1, 2 * j + 1)) / 4;
 }
-smartCompute averageOfRow(smartView<const float> in, smartView<float> out)
+smartCompute averageOfRow(smartView<float> in, smartView<float, smartWrite> out)
 {
 	const smartSize j = smartY();
 	if (smartX() >= out.sizeX() || j >= out.sizeY()) return;
@@ -991,12 +991,12 @@ smartFor(i, 256, image) { image[i] = (float)i; };
 CHECK(p.layer(marked).get(3) == 1 && p.layer(marked).get(200) == 0 && p.layer<int>("marked").size() == 256);
 -->
 ```C++
-smartCompute times(smartView<const float> in, smartView<float> out, float factor)
+smartCompute times(smartView<float> in, smartView<float, smartWrite> out, float factor)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * factor;
 }
-smartCompute less(smartView<const float> a, smartView<const float> b, smartView<int> out, float distance)
+smartCompute less(smartView<float> a, smartView<float> b, smartView<int, smartWrite> out, float distance)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = b(i, j) - a(i, j) < distance;
@@ -1020,7 +1020,7 @@ smartFor(i, 256, image, weights) { image[i] = 2; weights[i] = 5; };
 CHECK(before == 10 && after == 14);
 -->
 ```C++
-smartCompute multiply(smartView<const float> a, smartView<const float> b, smartView<float> out)
+smartCompute multiply(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = a(i, j) * b(i, j);
@@ -1029,7 +1029,7 @@ smartCompute multiply(smartView<const float> a, smartView<const float> b, smartV
 smartPipeline<float> p;
 auto weight = p.input<float>("weight");       // any type
 p.add("weighted", multiply, p.input(), weight);
-p.set(weight, weights);                       // borrowed, like the input of run()
+p.setInput(weight, weights);                       // borrowed, like the input of run()
 float before = p.run(image).get(0);
 
 smartFor(i, 256, weights) { weights[i] = 7; };
@@ -1045,12 +1045,12 @@ CHECK(change.count == 64 * 64 && change.largest == 9 && change.different == 2925
 CHECK(p.layer("stronger").get(1) == 2 && factor == 2);
 -->
 ```C++
-smartCompute stronger(smartView<const float> in, smartView<float> out, float factor)
+smartCompute stronger(smartView<float> in, smartView<float, smartWrite> out, float factor)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * factor;
 }
-smartCompute steeper(smartView<const float> in, smartView<float> out, float factor)
+smartCompute steeper(smartView<float> in, smartView<float, smartWrite> out, float factor)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * in(i, j) - in(i, j) * factor;
@@ -1059,17 +1059,17 @@ smartCompute steeper(smartView<const float> in, smartView<float> out, float fact
 smartPipeline<float> p;
 auto factor = p.knob("factor", 2.0f, 0, 10);         // start, lowest, highest
 p.add("stronger", stronger, factor);
-p.alternative("stronger", "steeper", steeper, factor);
+p.addVersion("stronger", "steeper", steeper, factor);
 p.run(image);
 
 auto before = p.settings();                          // knobs, versions, and what is switched off
 factor = 4;
-p.choose("stronger", "steeper");
+p.chooseVersion("stronger", "steeper");
 smartChange change = p.compare(before, "stronger");  // runs both on the same input
 printf("%lld different, by %g at most. %g ms, was %g ms\n", (long long)change.different, change.largest, change.millisecondsNow, change.millisecondsBefore);
 
 p.saveSettings("better.txt");
-p.use(before);                                       // back again
+p.useSettings(before);                                       // back again
 p.run();
 ```
 `change.difference` has the difference of each element, for `smartSave` or a window. In `window.show(p)` you do all of this with keys: up and down, V and K.
@@ -1082,7 +1082,7 @@ smartFor(i, 64 * 64, image) { image[i] = 1; };
 CHECK(p.layer("both").get(0) == p.layer("left").get(0) * 2 && lines == 1);
 -->
 ```C++
-smartCompute longWork(smartView<const float> in, smartView<float> out, int rounds)
+smartCompute longWork(smartView<float> in, smartView<float, smartWrite> out, int rounds)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return;
@@ -1090,7 +1090,7 @@ smartCompute longWork(smartView<const float> in, smartView<float> out, int round
 	for (int k = 0; k < rounds; k++) v = v * 0.5f + 1;
 	out(i, j) = v;
 }
-smartCompute sumOfTwo(smartView<const float> a, smartView<const float> b, smartView<float> out)
+smartCompute sumOfTwo(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = a(i, j) + b(i, j);

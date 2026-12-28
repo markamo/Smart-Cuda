@@ -189,7 +189,7 @@ static KEEP void keepLargest(int &largest, float v) { const int bits = bitsOf(v)
 
 // the length of a step depends on the fastest wave of the whole map. each step measures it for the next one,
 // so the numbers never have to go to the CPU. speeds and clock have a place for this step, and for the next
-smartCompute step(smartView<const float4> now, smartView<float4> next, smartView<float2> record, smartView<int> speeds, smartView<double> clock, World world, int round)
+smartCompute step(smartView<float4> now, smartView<float4, smartWrite> next, smartView<float2, smartWrite> record, smartView<int, smartWrite> speeds, smartView<double, smartWrite> clock, World world, int round)
 {
 	const smartSize i = smartX(), j = smartY(), w = now.sizeX(), h = now.sizeY();
 	if (i >= w || j >= h) return;
@@ -229,7 +229,7 @@ smartCompute step(smartView<const float4> now, smartView<float4> next, smartView
 	if (depth > r2.x) r2.x = depth;
 	if (r2.y == -1 && depth > 0.1f) r2.y = (float)time;
 }
-smartCompute measureSpeed(smartView<const float4> now, smartView<int> speeds, Cell cell, int place)
+smartCompute measureSpeed(smartView<float4> now, smartView<int, smartWrite> speeds, Cell cell, int place)
 {
 	const smartSize i = smartX();
 	if (i < now.size()) { const float speed = waveSpeed(now[i], cell); if (speed > 0) keepLargest(speeds[place], speed); }
@@ -277,12 +277,12 @@ struct Flood
 		return round - from;
 	}
 };
-smartCompute buildKernel(smartView<const float> ground, smartView<float4> now)
+smartCompute buildKernel(smartView<float> ground, smartView<float4, smartWrite> now)
 {
 	const smartSize i = smartX();
 	if (i < now.size()) now[i] = make_float4(0, 0, 0, ground[i]);
 }
-smartCompute restartRecord(smartView<const float4> now, smartView<float2> record)
+smartCompute restartRecord(smartView<float4> now, smartView<float2, smartWrite> record)
 {
 	const smartSize i = smartX();
 	if (i < now.size()) record[i] = make_float2(now[i].x, now[i].x > 0.1f ? -2.0f : -1.0f); // -2: it was wet from the start
@@ -412,7 +412,7 @@ static int check()
 // ---- changing the land
 
 // water in every hollow, up to where it runs over: the height of the lowest way out
-smartCompute fillOnce(smartView<const float4> now, smartView<const float> water, smartView<float> next, smartView<int> changed)
+smartCompute fillOnce(smartView<float4> now, smartView<float> water, smartView<float, smartWrite> next, smartView<int, smartWrite> changed)
 {
 	const smartSize i = smartX(), j = smartY(), w = now.sizeX(), h = now.sizeY();
 	if (i >= w || j >= h) return;
@@ -498,7 +498,7 @@ smartAnywhere float3 rainbow(float t) // blue, green, yellow, red
 }
 
 struct Place { float ground, water, speedX, speedY; }; // heights as drawn. water is below the ground where it is dry
-smartAnywhere Place placeAt(const smartView<const float4> &now, float x, float y, Cell cell, float tall)
+smartAnywhere Place placeAt(const smartView<float4> &now, float x, float y, Cell cell, float tall)
 {
 	const smartSize w = now.sizeX(), h = now.sizeY();
 	const float u = fminf(fmaxf(x / cell.w, 0), w - 1.001f), v = fminf(fmaxf(y / cell.h, 0), h - 1.001f);
@@ -524,7 +524,7 @@ smartAnywhere Place placeAt(const smartView<const float4> &now, float x, float y
 }
 smartAnywhere float3 skyColor(float3 d) { return mix(make_float3(0.60f, 0.70f, 0.78f), make_float3(0.07f, 0.20f, 0.48f), 2.2f * d.z); }
 
-smartCompute draw(smartView<const float4> now, smartView<const float> natural, smartView<const float2> record, smartView<uchar4> picture, smartView<float> picked, Eye eye, Cell cell)
+smartCompute draw(smartView<float4> now, smartView<float> natural, smartView<float2> record, smartView<uchar4, smartWrite> picture, smartView<float, smartWrite> picked, Eye eye, Cell cell)
 {
 	const smartSize px = smartX(), py = smartY(), w = picture.sizeX(), h = picture.sizeY();
 	if (px >= w || py >= h) return;

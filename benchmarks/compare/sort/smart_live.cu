@@ -35,6 +35,6 @@ int main(int argc, char **argv)
 		smartFor(i, n, out, shown) { shown[i] = i < out.size() ? out[i] : 0; }; // the rest stays dark
 		window.show(shown, 0, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }

@@ -8,7 +8,7 @@ static int failures = 0;
 
 static void busy(double ms) { double end = smartDetail::seconds() + ms / 1000; while (smartDetail::seconds() < end) {} }
 
-smartCompute slow(smartView<float> a, int steps)
+smartCompute slow(smartView<float, smartWrite> a, int steps)
 {
 	smartSize i = smartX();
 	if (i >= a.size()) return;

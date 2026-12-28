@@ -83,8 +83,8 @@ std::vector<int> b = db.toVector();
 | v0.2 | v0.3 |
 |---|---|
 | `__KERNEL__ void f(...)`, `__global__ void f(...)` | `smartCompute f(...)`. The old words work too, but only on the GPU |
-| parameters `const T *a, T *b, int size` | `smartView<const T> a, smartView<T> b`. They know their sizes |
-| a wrapper as a parameter | `smartView<T>` |
+| parameters `const T *a, T *b, int size` | `smartView<T> a, smartView<T, smartWrite> b`. They know their sizes, and are read-only without `smartWrite` |
+| a wrapper as a parameter | `smartView<T, smartWrite>` |
 | `__global_index()`, `__global_index(1)` | `smartX()`, `smartY()` |
 | `for (i = __global_index(); i < n; i += __stride())` | `smartSize i = smartX(); if (i >= a.size()) return;` |
 | `f<<<blocks, threads>>>(...)`, `smartConfig` | `smartLaunch(f, n, ...)`, or `smartFor` without a kernel |
@@ -122,7 +122,7 @@ Each step works alone. Test after each one.
 CHECK(check[0] == 1 && check[49] == 99);
 -->
 ```C++
-smartCompute twicePlusOne(smartView<const int> in, smartView<int> out)
+smartCompute twicePlusOne(smartView<int> in, smartView<int, smartWrite> out)
 {
 	const smartSize i = smartX();
 	if (i < out.size()) out[i] = 2 * in[i] + 1;

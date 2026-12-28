@@ -17,7 +17,7 @@ typedef smartMemory<float> Layer;
 // ---- the stages of the network. each output shape is chosen in addNetwork
 
 // every feature looks for its own pattern of 5 x 5, everywhere in the picture and in all layers of the input
-smartCompute findPatterns(smartView<const float> in, smartView<float> out, smartView<const float> weights, smartView<const float> bias)
+smartCompute findPatterns(smartView<float> in, smartView<float, smartWrite> out, smartView<float> weights, smartView<float> bias)
 {
 	const smartSize x = smartX(), y = smartY(), feature = smartZ();
 	if (x >= out.sizeX() || y >= out.sizeY() || feature >= out.sizeZ()) return;
@@ -33,7 +33,7 @@ smartCompute findPatterns(smartView<const float> in, smartView<float> out, smart
 }
 
 // keeps the largest of 2 x 2: half the size, and it matters less where exactly something is
-smartCompute shrink(smartView<const float> in, smartView<float> out)
+smartCompute shrink(smartView<float> in, smartView<float, smartWrite> out)
 {
 	const smartSize x = smartX(), y = smartY(), feature = smartZ();
 	if (x >= out.sizeX() || y >= out.sizeY() || feature >= out.sizeZ()) return;
@@ -42,7 +42,7 @@ smartCompute shrink(smartView<const float> in, smartView<float> out)
 }
 
 // each digit adds up everything that was found, with weights of its own
-smartCompute addUp(smartView<const float> in, smartView<float> out, smartView<const float> weights, smartView<const float> bias)
+smartCompute addUp(smartView<float> in, smartView<float, smartWrite> out, smartView<float> weights, smartView<float> bias)
 {
 	const smartSize digit = smartX();
 	if (digit >= out.size()) return;
@@ -52,7 +52,7 @@ smartCompute addUp(smartView<const float> in, smartView<float> out, smartView<co
 }
 
 // any numbers become chances that add up to 1
-smartCompute chances(smartView<const float> in, smartView<float> out)
+smartCompute chances(smartView<float> in, smartView<float, smartWrite> out)
 {
 	const smartSize digit = smartX();
 	if (digit >= out.size()) return;

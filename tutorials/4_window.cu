@@ -4,7 +4,7 @@
 #include "smartCuda_lib/smartCuda_window.h"
 
 // a ripple: the height of the water at every place
-smartCompute ripple(smartView<float> water, float x0, float y0, float time)
+smartCompute ripple(smartView<float, smartWrite> water, float x0, float y0, float time)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= water.sizeX() || j >= water.sizeY()) return;

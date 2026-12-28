@@ -13,7 +13,7 @@
 
 #define SMART_CUDA 1
 
-#define smartCompute __global__ void          // starts a kernel: smartCompute add(smartView<float> a) { ... }
+#define smartCompute __global__ void          // starts a kernel: smartCompute add(smartView<float, smartWrite> a) { ... }
 #define smartAnywhere __host__ __device__    // starts a function that kernels and normal code can call
 
 // throws if a CUDA call failed. the description is written like printf

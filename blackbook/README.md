@@ -20,4 +20,4 @@ ctest --test-dir build -R "blackbook|live"
 ```
 To make the PDF again: `python3 make_pdf.py`. It needs pandoc and XeLaTeX.
 
-This book is for version 0.3, which is still in development.
+This book is for version 0.3.0.

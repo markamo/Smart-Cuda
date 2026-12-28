@@ -1,6 +1,6 @@
 #include "smartCuda_lib/smartCuda_030.h"
 
-smartCompute collect(smartView<const int> group, smartView<const float> value, smartView<float> sum, smartView<int> count)
+smartCompute collect(smartView<int> group, smartView<float> value, smartView<float, smartWrite> sum, smartView<int, smartWrite> count)
 {
 	smartSize i = smartX();
 	if (i >= group.size()) return;

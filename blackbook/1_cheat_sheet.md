@@ -6,7 +6,7 @@ The whole library on a few pages. Each line is explained in the [reference](3_re
 ```C++
 #include "smartCuda_lib/smartCuda_030.h"
 
-smartCompute scale(smartView<const float> in, smartView<float> out, float factor)
+smartCompute scale(smartView<float> in, smartView<float, smartWrite> out, float factor)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return; // always check: there can be extra threads
@@ -62,7 +62,7 @@ float first = a.get(0);                   // one element, for checking
 
 ## Kernels and loops
 <!-- code
-smartCompute kernel(smartView<const float> in, smartView<float> out, float f) { smartSize i = smartX(), j = smartY(); if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * f; }
+smartCompute kernel(smartView<float> in, smartView<float, smartWrite> out, float f) { smartSize i = smartX(), j = smartY(); if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * f; }
 const int w = 40, h = 30, n = w * h;
 auto in = smartOwn<float>(w, h), out = smartOwn<float>(w, h), a = smartOwn<float>(n), b = smartOwn<float>(n);
 float f = 2;
@@ -154,9 +154,9 @@ smartStats s = smartMeasure(a);         // s.low, s.high, s.mean, s.count, and s
 
 ## Pipelines and several GPUs
 <!-- code
-smartCompute blur(smartView<const float> in, smartView<float> out, int radius) { smartSize i = smartX(); if (i < in.size()) out[i] = in[i] + radius; }
-smartCompute edges(smartView<const float> in, smartView<float> out) { smartSize i = smartX(); if (i < in.size()) out[i] = in[i] * 2; }
-smartCompute add(smartView<const float> a, smartView<const float> b, smartView<float> out) { smartSize i = smartX(); if (i < a.size()) out[i] = a[i] + b[i]; }
+smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius) { smartSize i = smartX(); if (i < in.size()) out[i] = in[i] + radius; }
+smartCompute edges(smartView<float> in, smartView<float, smartWrite> out) { smartSize i = smartX(); if (i < in.size()) out[i] = in[i] * 2; }
+smartCompute add(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out) { smartSize i = smartX(); if (i < a.size()) out[i] = a[i] + b[i]; }
 auto image = smartOwn<float>(32, 32);
 ---
 CHECK(result.get(0) == 6 && middle.get(0) == 3 && smartDeviceCount() > 0);

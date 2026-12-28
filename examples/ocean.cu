@@ -39,7 +39,7 @@ smartAnywhere float energyOf(float kx, float kz, float wind)
 	return energy * direction * (0.5f * gravity / w) / k; // for each kx and kz
 }
 
-smartCompute makeWaves(smartView<float2> start, float wind, unsigned int seed)
+smartCompute makeWaves(smartView<float2, smartWrite> start, float wind, unsigned int seed)
 {
 	smartSize i = smartX(), j = smartY(), n = start.sizeX();
 	if (i >= n || j >= n) return;
@@ -55,7 +55,7 @@ smartCompute makeWaves(smartView<float2> start, float wind, unsigned int seed)
 smartAnywhere float2 times(float2 a, float2 b) { return make_float2(a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x); }
 
 // heights: the waves now. sideways: how far the water moves along x (first number) and z (second number)
-smartCompute moveWaves(smartView<const float2> start, smartView<float2> heights, smartView<float2> sideways, float time)
+smartCompute moveWaves(smartView<float2> start, smartView<float2, smartWrite> heights, smartView<float2, smartWrite> sideways, float time)
 {
 	smartSize i = smartX(), j = smartY(), n = start.sizeX();
 	if (i >= n || j >= n) return;
@@ -73,7 +73,7 @@ smartCompute moveWaves(smartView<const float2> start, smartView<float2> heights,
 // ---- stage 3: the FFT, which adds all waves in every place
 
 // one of log2(n) passes along x or z: combines pairs of results, so that each one contains twice as many waves
-smartCompute fftPass(smartView<const float2> in, smartView<float2> out, smartSize done, bool alongX)
+smartCompute fftPass(smartView<float2> in, smartView<float2, smartWrite> out, smartSize done, bool alongX)
 {
 	const smartSize half = in.sizeX() / 2, j = smartX(), line = smartY();
 	if (j >= half || line >= in.sizeX()) return;
@@ -123,14 +123,14 @@ struct Fft // of n x n waves. n must be a power of 2
 // ---- stage 4: the surface. water also moves sideways, which makes the crests sharp
 
 // between the elements, and the ocean repeats at its edges
-smartAnywhere float heightAt(const smartView<const float> &a, float x, float z)
+smartAnywhere float heightAt(const smartView<float> &a, float x, float z)
 {
 	const smartSize n = a.sizeX();
 	const float u = x / patch * n, v = z / patch * n, fu = floorf(u), fv = floorf(v), p = u - fu, q = v - fv;
 	const smartSize i = (((smartSize)fu % n) + n) % n, j = (((smartSize)fv % n) + n) % n, i1 = (i + 1) % n, j1 = (j + 1) % n;
 	return (1 - q) * ((1 - p) * a(i, j) + p * a(i1, j)) + q * ((1 - p) * a(i, j1) + p * a(i1, j1));
 }
-smartAnywhere float2 moveAt(const smartView<const float2> &a, float u, float v) // u and v count elements
+smartAnywhere float2 moveAt(const smartView<float2> &a, float u, float v) // u and v count elements
 {
 	const smartSize n = a.sizeX();
 	const float fu = floorf(u), fv = floorf(v), p = u - fu, q = v - fv;
@@ -140,7 +140,7 @@ smartAnywhere float2 moveAt(const smartView<const float2> &a, float u, float v) 
 }
 
 // which water arrives at this place? asks a few times, each time a little closer
-smartCompute makeSurface(smartView<const float2> heights, smartView<const float2> sideways, smartView<float> surface, smartView<float> foam)
+smartCompute makeSurface(smartView<float2> heights, smartView<float2> sideways, smartView<float, smartWrite> surface, smartView<float, smartWrite> foam)
 {
 	smartSize i = smartX(), j = smartY(), n = surface.sizeX();
 	if (i >= n || j >= n) return;
@@ -185,7 +185,7 @@ smartAnywhere float3 skyColor(float3 along, float3 sun)
 	return mix(make_float3(0.80f, 0.70f, 0.60f), make_float3(0.12f, 0.27f, 0.52f), sqrtf(high) * 1.3f) + make_float3(1.0f, 0.55f, 0.25f) * (0.5f * powf(near, 12));
 }
 
-smartCompute drawOcean(smartView<const float> surface, smartView<const float> foam, smartView<uchar4> picture, Eye eye, float3 sun, float highest)
+smartCompute drawOcean(smartView<float> surface, smartView<float> foam, smartView<uchar4, smartWrite> picture, Eye eye, float3 sun, float highest)
 {
 	smartSize i = smartX(), j = smartY(), w = picture.sizeX(), h = picture.sizeY();
 	if (i >= w || j >= h) return;
@@ -262,7 +262,7 @@ struct Ocean
 };
 
 // ---- is it right?
-smartCompute square(smartView<const float2> in, smartView<double> out)
+smartCompute square(smartView<float2> in, smartView<double, smartWrite> out)
 {
 	smartSize i = smartX();
 	if (i < in.size()) out[i] = (double)in[i].x * in[i].x;

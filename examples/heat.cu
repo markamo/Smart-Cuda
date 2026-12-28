@@ -5,7 +5,7 @@
 #include "smartCuda_lib/smartCuda_window.h"
 
 // each cell moves towards the average of its neighbours. the edges stay cold
-smartCompute spread(smartView<const float> now, smartView<float> next)
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= now.sizeX() - 1 || j >= now.sizeY() - 1) return;
@@ -14,7 +14,7 @@ smartCompute spread(smartView<const float> now, smartView<float> next)
 }
 
 // a round flame
-smartCompute heat(smartView<float> plate, float x, float y, float radius)
+smartCompute heat(smartView<float, smartWrite> plate, float x, float y, float radius)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= plate.sizeX() - 1 || j >= plate.sizeY() - 1) return;
@@ -48,7 +48,7 @@ try
 		window.show(now, 0, 1);
 	}
 	smartWait();
-	if (argc > 2) window.save(argv[2]);
+	if (argc > 2) window.savePicture(argv[2]);
 }
 catch (const std::exception &e)
 {

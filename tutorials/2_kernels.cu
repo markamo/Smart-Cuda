@@ -2,7 +2,7 @@
 #include "smartCuda_lib/smartCuda_algorithms.h"
 
 // each element becomes the average of itself and its neighbours
-smartCompute smooth(smartView<const float> in, smartView<float> out)
+smartCompute smooth(smartView<float> in, smartView<float, smartWrite> out)
 {
 	smartSize i = smartX();
 	if (i >= in.size()) return;           // there can be a few threads too many

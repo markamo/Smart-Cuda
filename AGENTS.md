@@ -6,7 +6,7 @@ Smart CUDA is a header-only C++17 library for CUDA. The same program can also be
 #include "smartCuda_lib/smartCuda_030.h"
 
 // out[i, j] = in[i, j] * factor
-smartCompute scale(smartView<const float> in, smartView<float> out, float factor)
+smartCompute scale(smartView<float> in, smartView<float, smartWrite> out, float factor)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return; // always check: there can be extra threads
@@ -68,7 +68,8 @@ A copy is a snapshot, a borrow is the live state:
 
 ## Kernels
 * `smartCompute name(...)` starts a kernel. It means `__global__ void`, which works too. `smartAnywhere float name(...)` starts a function that kernels and normal code can call (`__host__ __device__`).
-* Parameters: `smartView<const T>` to read, `smartView<T>` to write, and plain values. Pass the `smartMemory` itself in the call, not `.data()`.
+* Parameters: `smartView<T>` to read, `smartView<T, smartWrite>` to write, and plain values. Pass the `smartMemory` itself in the call, not `.data()`.
+* A `smartView` is a reference to the same memory, not a copy. It is read-only: only with `smartWrite` (reads and writes) can the kernel change the array. `const smartMemory<T> &` does not protect the data: use `smartView<T>` in kernels and `peek()` outside.
 * In a kernel: `a[i]` is the position in memory order, `a(x, y, z)` the element. `x` is the fastest direction: `a(x, y)` is `a[x + sizeX * y]`. Also `a.size()`, `a.sizeX()`...
 * `smartLaunch(kernel, n, arguments...)` runs it for every `smartX()` below `n`. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. For 4D, use `smartFor4D`, or launch it for each `a.slice(w, 1)`. It runs on the GPU that holds the arrays, and returns before the kernel is done.
 * Name the types of a template kernel: `smartLaunch(twice<float>, n, a);`. With a comma, add parentheses: `smartLaunch((convert<int, float>), n, a, b);`
@@ -84,7 +85,7 @@ smartFor2D(i, j, w, h, in, out) { out(i, j) = in(i, j) * 2; };
 smartFor3D(i, j, k, nx, ny, nz, in, out) { out(i, j, k) = in(i, j, k) * 2; };
 smartFor4D(i, j, k, w, nx, ny, nz, nw, in, out) { out(i, j, k, w) = in(i, j, k, w) * 2; };
 ```
-* The arrays are `smartMemory`, `std::vector` or C arrays, by variable name only (no `a.slice(...)`: name it first). Inside, they are a `smartView`. CPU arrays are copied to the GPU and back for every loop, not back if `const`: use `smartOwn` memory for several loops. After a loop with only GPU arrays, call `smartWait()` if you need it to be done.
+* The arrays are `smartMemory`, `std::vector` or C arrays, by variable name only (no `a.slice(...)`: name it first). Inside, they are a `smartView` that can be written, unless `const`. CPU arrays are copied to the GPU and back for every loop, not back if `const`: use `smartOwn` memory for several loops. After a loop with only GPU arrays, call `smartWait()` if you need it to be done.
 * Not inside a constructor or a private function of a class: nvcc refuses it.
 * Every array must be listed. Other variables are copied in and are read-only. `return` skips a step. No bounds check is needed for `i`, `j`, `k` and `w` themselves.
 * All steps run at the same time. `smartForOn(place, i, n, ...)`, `smartForOn2D(place, i, j, w, h, ...)`, `smartForOn3D` and `smartForOn4D` choose: `smartGpu`, `smartCores` (all CPU cores), `smartInOrder` (like a normal loop), `smartOrderCheck` (throws if steps depend on each other), `smartGroups(d)` (a step may use results from `d` or more steps before: rows in 2D, planes in 3D, volumes in 4D), `smartWave()` (2D: from the left, above, above left). No atomics in `smartForOn`.
@@ -147,8 +148,8 @@ smartPipeline<float> p;                   // float is the type of the first inpu
 auto rain = p.input<float>("rain");       // one more input, of any type
 auto soft = p.add("soft", blur, p.input(), 3);  // give the layers to read first, then the extra arguments
 auto lines = p.add("lines", edges, p.input());  // the same layer again: a branch
-auto both = p.add("both", mix, soft, lines, rain, 0.5f); // mix(smartView<const float>, smartView<const float>, smartView<const float>, smartView<uchar4>, float)
-p.set(rain, rainOnTheGpu);                // before the first run. borrowed, like the input of run()
+auto both = p.add("both", mix, soft, lines, rain, 0.5f); // mix(smartView<float>, smartView<float>, smartView<float>, smartView<uchar4, smartWrite>, float)
+p.setInput(rain, rainOnTheGpu);                // before the first run. borrowed, like the input of run()
 p.run(in);                                // p.run() again: with the same inputs
 p.layer(both).get(0, 0);                  // or by name, with the type if it is not that of the pipeline: p.layer<uchar4>("both")
 ```
@@ -158,12 +159,12 @@ Trying things out:
 ```C++
 auto radius = p.knob("radius", 3, 0, 20);        // start, lowest, highest. give it to add() like a number, or use it in a function
 p.add("blur", blur, p.input(), radius);
-p.alternative("blur", "median", median, radius); // another kernel for this stage. name the layers again if it reads several
+p.addVersion("blur", "median", median, radius); // another kernel for this stage. name the layers again if it reads several
 auto before = p.settings();                      // knobs, versions, and what is switched off. no data
 radius = 8;                                      // or p.turn("radius", 8). used by the next run
-p.choose("blur", "median");                      // the first version has the name of the stage: p.choose("blur", "blur")
+p.chooseVersion("blur", "median");                      // the first version has the name of the stage: p.chooseVersion("blur", "blur")
 smartChange c = p.compare(before, "edges");      // runs both on the same input. c.largest, c.average, c.different, c.count, c.millisecondsBefore, c.millisecondsNow
-p.use(before);                                   // back. also p.saveSettings("a.txt"), p.loadSettings("a.txt")
+p.useSettings(before);                                   // back. also p.saveSettings("a.txt"), p.loadSettings("a.txt")
 ```
 In `window.show(p)`, up and down turn a knob, V changes the version, and K compares with the settings at that moment.
 

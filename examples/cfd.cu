@@ -24,7 +24,7 @@ enum Case { CHANNEL, CAVITY }; // from left to right past obstacles, or a closed
 struct Setup { Case kind; float speed, mixing; };
 
 // one step: collect what arrives from the neighbours, then mix
-smartCompute stream(smartView<const float> now, smartView<float> next, smartView<const int> wall, Setup setup)
+smartCompute stream(smartView<float> now, smartView<float, smartWrite> next, smartView<int> wall, Setup setup)
 {
 	const int i = (int)smartX(), j = (int)smartY(), w = (int)now.sizeX(), h = (int)now.sizeY();
 	if (i >= w || j >= h) return;
@@ -61,7 +61,7 @@ smartCompute stream(smartView<const float> now, smartView<float> next, smartView
 	for (int k = 0; k < 9; k++) next(i, j, k) = f[k] + mixing * (balanced(k, density, vx, vy) - f[k]);
 }
 
-smartCompute findSpeeds(smartView<const float> now, smartView<float> vx, smartView<float> vy)
+smartCompute findSpeeds(smartView<float> now, smartView<float, smartWrite> vx, smartView<float, smartWrite> vy)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= vx.sizeX() || j >= vx.sizeY()) return;
@@ -71,7 +71,7 @@ smartCompute findSpeeds(smartView<const float> now, smartView<float> vx, smartVi
 }
 
 // red turns one way, blue the other
-smartCompute paint(smartView<const float> vx, smartView<const float> vy, smartView<const int> wall, smartView<uchar4> picture, float strength)
+smartCompute paint(smartView<float> vx, smartView<float> vy, smartView<int> wall, smartView<uchar4, smartWrite> picture, float strength)
 {
 	smartSize i = smartX(), j = smartY(), w = vx.sizeX(), h = vx.sizeY();
 	if (i >= w || j >= h) return;

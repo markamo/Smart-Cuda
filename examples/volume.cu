@@ -5,7 +5,7 @@
 #include "smartCuda_lib/smartCuda_window.h"
 
 // how much liquid there is at each place
-smartCompute drops(smartView<float> liquid, float time)
+smartCompute drops(smartView<float, smartWrite> liquid, float time)
 {
 	smartSize i = smartX(), j = smartY(), k = smartZ();
 	if (i >= liquid.sizeX() || j >= liquid.sizeY() || k >= liquid.sizeZ()) return;

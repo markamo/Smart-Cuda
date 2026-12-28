@@ -43,7 +43,7 @@ namespace smartDetail
 	struct Compose { Range base, effect; smartSize divider; bool overlay; smartColors colors; };
 
 	template <typename T>
-	smartCompute composeKernel(smartView<const T> base, smartView<const T> effect, smartView<uchar4> pixels, Compose how)
+	smartCompute composeKernel(smartView<T> base, smartView<T> effect, smartView<uchar4, smartWrite> pixels, Compose how)
 	{
 		smartSize i = smartX();
 		if (i >= base.size()) return;
@@ -60,7 +60,7 @@ namespace smartDetail
 	}
 
 	// the same for two pictures
-	smartCompute dividePictures(smartView<const uchar4> before, smartView<const uchar4> now, smartView<uchar4> out, smartSize divider)
+	smartCompute dividePictures(smartView<uchar4> before, smartView<uchar4> now, smartView<uchar4, smartWrite> out, smartSize divider)
 	{
 		const smartSize i = smartX(), j = smartY();
 		if (i >= out.sizeX() || j >= out.sizeY()) return;
@@ -840,7 +840,7 @@ public:
 		if (pressed(GLFW_KEY_SPACE)) overlaid = !overlaid;
 		char note[64] = "";
 		bool changed = turnKnobs(p);
-		if (pressed(GLFW_KEY_V) && p.versions(chosen) > 1) { p.choose(p.name(chosen), (p.version(chosen) + 1) % p.versions(chosen)); changed = true; }
+		if (pressed(GLFW_KEY_V) && p.versions(chosen) > 1) { p.chooseVersion(p.name(chosen), (p.version(chosen) + 1) % p.versions(chosen)); changed = true; }
 		if (pressed(GLFW_KEY_K))
 		{
 			if (keptFrom == &p) keptFrom = NULL;
@@ -1020,7 +1020,7 @@ public:
 	}
 
 	// saves the colors last shown as a .png or .ppm picture, without the text
-	void save(const char *path)
+	void savePicture(const char *path)
 	{
 		std::vector<uchar4> pixels = image();
 		if (pixels.empty()) smartFail("nothing has been shown yet");

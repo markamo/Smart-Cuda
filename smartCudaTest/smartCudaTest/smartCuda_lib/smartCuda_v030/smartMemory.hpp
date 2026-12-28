@@ -45,15 +45,21 @@ public:
 
 ////////////////////////////////////////////////////////////////////////////////
 // smartView: what a kernel receives. a pointer with its dimensions, which owns nothing.
+//     smartView<float> in                 to read
+//     smartView<float, smartWrite> out    to read and write
+// both are the memory of the array, not a copy.
 // indexes are checked in debug builds. define NDEBUG (CMake Release) to remove the checks.
 
-template <typename T, int location = smartDevice>
+enum smartAccess { smartRead, smartWrite };
+
+template <typename T, smartAccess access = smartRead, int location = smartDevice>
 class smartView
 {
-	T *ptr;
+	static_assert(access == smartRead, "Smart CUDA: use smartView<T>, or smartView<T, smartWrite> to write");
+	const T *ptr;
 	smartSize nx, ny, nz, nw;
 public:
-	smartAnywhere smartView(T *_ptr, smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1)
+	smartAnywhere smartView(const T *_ptr, smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1)
 		: ptr(_ptr), nx(x), ny(y), nz(z), nw(w) {}
 
 	smartAnywhere smartSize size() const { return nx * ny * nz * nw; }
@@ -61,21 +67,52 @@ public:
 	smartAnywhere smartSize sizeY() const { return ny; }
 	smartAnywhere smartSize sizeZ() const { return nz; }
 	smartAnywhere smartSize sizeW() const { return nw; }
-	smartAnywhere T *data() const { return ptr; }
+	smartAnywhere const T *data() const { return ptr; }
 
 	// position in memory order
-	smartAnywhere T &operator[](smartSize i) const
+	smartAnywhere const T &operator[](smartSize i) const
 	{
 		assert(i >= 0 && i < size() && "Smart CUDA: index outside the array");
 		return ptr[i];
 	}
-	smartAnywhere T &operator()(smartSize i) const { return (*this)[i]; }
-	smartAnywhere T &operator()(smartSize i, smartSize j, smartSize k = 0, smartSize w = 0) const
+	smartAnywhere const T &operator()(smartSize i) const { return (*this)[i]; }
+	smartAnywhere const T &operator()(smartSize i, smartSize j, smartSize k = 0, smartSize w = 0) const
 	{
 		assert(i >= 0 && i < nx && j >= 0 && j < ny && k >= 0 && k < nz && w >= 0 && w < nw && "Smart CUDA: index outside the array");
 		return ptr[i + nx * (j + ny * (k + nz * w))];
 	}
 };
+
+// to read and write. it is also a smartView<T>, so functions that only read take both.
+// it is only made from memory that can be changed, so removing the const is safe
+template <typename T, int location>
+class smartView<T, smartWrite, location> : public smartView<T, smartRead, location>
+{
+	static_assert(!std::is_const<T>::value, "Smart CUDA: a const type cannot be written. use smartView<T> to read, or smartView<T, smartWrite>");
+	typedef smartView<T, smartRead, location> Reader;
+public:
+	smartAnywhere smartView(T *_ptr, smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1) : Reader(_ptr, x, y, z, w) {}
+	smartAnywhere T *data() const { return const_cast<T *>(Reader::data()); }
+	smartAnywhere T &operator[](smartSize i) const { return const_cast<T &>(Reader::operator[](i)); }
+	smartAnywhere T &operator()(smartSize i) const { return const_cast<T &>(Reader::operator[](i)); }
+	smartAnywhere T &operator()(smartSize i, smartSize j, smartSize k = 0, smartSize w = 0) const { return const_cast<T &>(Reader::operator()(i, j, k, w)); }
+};
+
+// smartView<const T> is the same as smartView<T>
+template <typename T, int location>
+class smartView<const T, smartRead, location> : public smartView<T, smartRead, location>
+{
+public:
+	smartAnywhere smartView(const T *_ptr, smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1) : smartView<T, smartRead, location>(_ptr, x, y, z, w) {}
+	smartAnywhere smartView(const smartView<T, smartRead, location> &other) : smartView<T, smartRead, location>(other) {}
+};
+
+namespace smartDetail
+{
+	// the view of an array: to read if its type is const, else to read and write
+	template <typename T, int location = smartDevice>
+	using ViewFor = smartView<typename std::remove_const<T>::type, std::is_const<T>::value ? smartRead : smartWrite, location>;
+}
 
 ////////////////////////////////////////////////////////////////////////////////
 // the list of kept memory
@@ -325,12 +362,12 @@ public:
 
 	// for kernels: smartMemory converts to a smartView parameter by itself.
 	// pinned host and unified memory can also be used in kernels, normal host memory cannot
-	smartView<T, location> view() const { return smartView<T, location>(ptr, n[0], n[1], n[2], n[3]); }
+	smartDetail::ViewFor<T, location> view() const { return smartDetail::ViewFor<T, location>(ptr, n[0], n[1], n[2], n[3]); }
 
-	template <typename U, int to, typename = typename std::enable_if<
-		(std::is_same<U, T>::value || std::is_same<U, const T>::value) &&
+	template <typename U, smartAccess access, int to, typename = typename std::enable_if<
+		std::is_same<typename std::remove_const<U>::type, typename std::remove_const<T>::type>::value && (access == smartRead || !std::is_const<T>::value) &&
 		(to == location || (to == smartDevice && (location == smartPinnedHost || location == smartUnified)))>::type>
-	operator smartView<U, to>() const { return smartView<U, to>(ptr, n[0], n[1], n[2], n[3]); }
+	operator smartView<U, access, to>() const { return smartView<U, access, to>(ptr, n[0], n[1], n[2], n[3]); }
 
 private:
 	void take(smartMemory &other)

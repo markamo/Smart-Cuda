@@ -41,7 +41,7 @@ A hot spot on a metal plate, and how the heat spreads. Save it as `plate.cu`:
 #include "smartCuda_lib/smartCuda_algorithms.h"
 
 // each place becomes the average of its four neighbours
-smartCompute spread(smartView<const float> now, smartView<float> next)
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next)
 {
 	smartSize i = smartX(), j = smartY(), w = now.sizeX(), h = now.sizeY();
 	if (i < 1 || j < 1 || i >= w - 1 || j >= h - 1) return; // the edge stays as it is. also needed for extra threads
@@ -137,7 +137,7 @@ Compile with `-lglfw -lGL` at the end. `smartSum` needs the first header as well
 
 ### Kernels
 ```C++
-smartCompute scale(smartView<const float> in, smartView<float> out, float factor)
+smartCompute scale(smartView<float> in, smartView<float, smartWrite> out, float factor)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return; // always check: there can be extra threads
@@ -338,10 +338,10 @@ while (window.isOpen())              // until it is closed, or Escape is pressed
 The window lends its graphics memory to CUDA, so data on the GPU that draws the screen never passes through the CPU. Data on the CPU or on another GPU is copied first, and it also works where CUDA cannot share with the display, such as a virtual screen.
 
 * `show(data)` without a range uses the smallest and largest values. `show(data.slice(z, 1))` shows one plane of a 3D array.
-* `mouse(i, j)` tells which element is being clicked, and `save` saves the picture.
+* `mouse(i, j)` tells which element is being clicked, and `savePicture` saves the picture.
 * Needs GLFW and OpenGL. It is built if GLFW is installed (`sudo apt install libglfw3-dev`). Otherwise `cmake -B build -DSMARTCUDA_WINDOW=ON` downloads it.
 
-Use `save("picture.png")` for PNG. `compare(before, after)` shows two arrays with a divider you can drag, `overlay(data, effect)` shows an effect in color on top of the data, `label("text")` writes on the window, and `pressed(GLFW_KEY_SPACE)` reads the keyboard.
+Use `savePicture("picture.png")` for PNG. `compare(before, after)` shows two arrays with a divider you can drag, `overlay(data, effect)` shows an effect in color on top of the data, `label("text")` writes on the window, and `pressed(GLFW_KEY_SPACE)` reads the keyboard.
 
 Run the [heat simulation](examples/heat.cu) with `./build/heatExample`, and hold the left mouse button to add heat.
 
@@ -369,8 +369,8 @@ Run the [volume](examples/volume.cu) and [contours](examples/contours.cu) exampl
 
 A pipeline runs your own functions one after the other. You write the kernels, and it owns the memory in between:
 ```C++
-smartCompute blur(smartView<const float> in, smartView<float> out, int radius);
-smartCompute edges(smartView<const float> in, smartView<float> out);
+smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius);
+smartCompute edges(smartView<float> in, smartView<float, smartWrite> out);
 
 smartPipeline<float> p;
 p.add("blur", blur, 3);              // a kernel, and its extra arguments
@@ -404,7 +404,7 @@ auto filled = p.add("filled", fill, land);
 auto water = p.add("water", collect, filled, rain);            // reads two layers
 auto map = p.add("map", drawMap, land, light, filled, water);  // everything comes together, as uchar4
 
-p.set(rain, rainfall);
+p.setInput(rain, rainfall);
 p.run(elevation);
 window.show(p.layer(map));
 ```
@@ -422,7 +422,7 @@ Which radius is best? Is the median better than the average? Do not compile agai
 ```C++
 auto radius = p.knob("radius", 3, 0, 20);          // a number that you can turn
 p.add("blur", blur, radius);
-p.alternative("blur", "median", median, radius);   // another kernel for the same stage
+p.addVersion("blur", "median", median, radius);   // another kernel for the same stage
 ```
 In `window.show(p)`:
 
@@ -551,7 +551,7 @@ target_compile_features(app PRIVATE cxx_std_17 cuda_std_17)
 `ctest --test-dir build` runs all tests.
 
 ## Versions, plans and license
-* **v0.3** is described on this page. It is in development: names can still change.
+* **v0.3** is described on this page. Tested on Linux, not yet on Windows.
 * **v0.2.1** has the API of 2014, with `smartArray` and `smartArrayWrapper`. It is still included and tested: see [its own page](docs/v0.2.md), and [how to switch to v0.3](blackbook/7_from_v0.2.md).
 * [CHANGELOG.md](CHANGELOG.md) tells what changed in each version.
 

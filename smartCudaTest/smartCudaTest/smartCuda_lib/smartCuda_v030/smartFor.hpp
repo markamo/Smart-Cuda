@@ -72,7 +72,7 @@ namespace smartDetail
 
 		explicit LoopArray(smartMemory<T, location> &&m) : memory(std::move(m)), used(memory.data()) {}
 		void findDevice(int &device) const { smartDetail::findDevice(device, memory); }
-		smartView<T> view() const { return smartView<T>(used, memory.sizeX(), memory.sizeY(), memory.sizeZ(), memory.sizeW()); }
+		ViewFor<T> view() const { return ViewFor<T>(used, memory.sizeX(), memory.sizeY(), memory.sizeZ(), memory.sizeW()); }
 
 		void begin(bool onGpu)
 		{

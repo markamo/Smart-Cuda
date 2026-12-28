@@ -43,7 +43,7 @@ auto direction = p.add("direction", findDirection, filled, cell);
 ```
 The kernel has its inputs first, then its output, then its extra arguments. **The type of the output is the type of the layer.** Here it is `int`:
 ```C++
-smartCompute findDirection(smartView<const float> filled, smartView<int> out, Cell cell)
+smartCompute findDirection(smartView<float> filled, smartView<int, smartWrite> out, Cell cell)
 ```
 If you connect a layer of `int` to a kernel that reads `float`, the program does not compile, and the message says why.
 
@@ -53,7 +53,7 @@ auto filled = p.add("filled", [](const smartMemory<float> &in, smartMemory<float
 ```
 Then give it data and run it:
 ```C++
-p.set(rain, rainfall);
+p.setInput(rain, rainfall);
 p.run(elevation);
 window.show(p.layer(map));
 ```
@@ -87,7 +87,7 @@ Press **P** in the window, then **A**: all layers at once, with their times. Cli
 | `a ! b ! c` | `p.add("b", b); p.add("c", c);` each reads the one before |
 | `tee` | use a layer in two calls of `add` |
 | `videomixer`, `compositor`, a muxer | a kernel that reads several layers |
-| `appsrc` | `p.input<T>("name")`, `p.set(...)` |
+| `appsrc` | `p.input<T>("name")`, `p.setInput(...)` |
 | `appsink` | `p.layer(...)` |
 | caps | the types of the kernel, checked by the compiler, and the shape: `p.add("small", {320, 240}, smaller)` |
 | `valve`, or taking an element out | `p.enable("name", false)` |

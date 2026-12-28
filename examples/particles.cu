@@ -30,7 +30,7 @@ smartAnywhere float3 between(const float4 *balls, const float4 *speeds, int i, i
 smartAnywhere void addTo(float3 &sum, float3 f) { sum.x += f.x; sum.y += f.y; sum.z += f.z; }
 
 // all pushes on each ball by the others. first and last are the balls of each cell
-smartCompute collide(smartView<const float4> balls, smartView<const float4> speeds, smartView<const int> first, smartView<const int> last, smartView<float4> forces)
+smartCompute collide(smartView<float4> balls, smartView<float4> speeds, smartView<int> first, smartView<int> last, smartView<float4, smartWrite> forces)
 {
 	const int i = (int)smartX();
 	if (i >= balls.size()) return;
@@ -49,7 +49,7 @@ smartCompute collide(smartView<const float4> balls, smartView<const float4> spee
 }
 
 // the same, with every ball. slow, to check the grid
-smartCompute collideAll(smartView<const float4> balls, smartView<const float4> speeds, smartView<float4> forces)
+smartCompute collideAll(smartView<float4> balls, smartView<float4> speeds, smartView<float4, smartWrite> forces)
 {
 	const int i = (int)smartX();
 	if (i >= balls.size()) return;

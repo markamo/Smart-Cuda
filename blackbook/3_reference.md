@@ -50,7 +50,7 @@ With pinned and unified memory, call `smartWait()` between a kernel and the CPU.
 | `a.size()`, `a.sizeX()`, `a.sizeY()`, `a.sizeZ()`, `a.sizeW()` | number of elements, in all and in each direction |
 | `a.shape()` | the size for `smartLaunch`, a `smartShape`. Up to 3 dimensions |
 | `a.data()` | the pointer |
-| `a.view()` | a `smartView`. Kernels get one automatically |
+| `a.view()` | a `smartView`, with `smartWrite` unless `a` is `const T`. Kernels get one automatically |
 | `a.device()` | the number of the GPU that holds it |
 | `a.owns()` | does this variable free the memory? |
 
@@ -88,7 +88,7 @@ For more than 4, combine two directions into one: `x = a + na * b`, and back wit
 
 * `start` and `count` are elements in 1D, rows in 2D, planes in 3D, and volumes in 4D.
 * The first two rows of the table use the memory of `a`. They must not be used after it is freed.
-* `peek()` returns a `smartMemory<const T>`. It works in kernels with `smartView<const T>`, in loops, sums and windows. Writing to it does not compile.
+* `peek()` returns a `smartMemory<const T>`. It works in kernels with `smartView<T>`, in loops, sums and windows. Writing to it does not compile.
 * `copy()` makes memory in the same place, on the same GPU, and can be changed, also if it comes from a `peek()`.
 
 **Does `=` copy?** Look at what is on the left. `b = ...` copies into an array that exists. `auto x = ...` only gives a name to what the right side says: `auto x = a.borrow();` is live, and `auto x = a.copy();` is a snapshot.
@@ -124,7 +124,37 @@ smartClean(table);
 | `smartCompute name(...)` | starts a kernel. The same as `__global__ void` |
 | `smartAnywhere float name(...)` | starts a function that kernels and normal code can call. The same as `__host__ __device__` |
 | `smartX()`, `smartY()`, `smartZ()` | the position of this thread |
-| `smartView<const T>`, `smartView<T>` | an array to read, and one to write |
+| `smartView<T>`, `smartView<T, smartWrite>` | an array to read, and one to write |
+
+A `smartView` is **a reference, not a copy**: the pointer, and the sizes. It is 40 bytes for an array of any size. What a kernel writes through it is in the array. Without a flag it is **read-only**, and with `smartWrite` the kernel can read and write.
+
+| In your program | In a kernel | Whose data? | Writing |
+|---|---|---|---|
+| `a`, `a.borrow()`, `a.slice(...)` | `smartView<T, smartWrite>` | the same, live | yes |
+| `a`, `a.peek()` | `smartView<T>` | the same, live | does not compile |
+| `a.copy()` | either | its own, a snapshot | does not change `a` |
+
+<!-- code
+auto a = smartOwn<float>(100);
+---
+CHECK(before.get(3) == 0 && now.get(3) == 7 && a.get(3) == 7 && now.data() == a.data());
+-->
+```C++
+smartCompute setTo(smartView<float, smartWrite> v, float value)
+{
+	if (smartX() < v.size()) v[smartX()] = value;
+}
+
+auto before = a.copy();              // a snapshot
+auto now = a.peek();                 // the same memory, read-only
+smartLaunch(setTo, a.size(), a, 7.0f);
+// now.get(3) is 7, before.get(3) is still 0. smartLaunch(setTo, a.size(), now, 7.0f) does not compile
+```
+* A `smartView<T, smartWrite>` is also a `smartView<T>`: a function that only reads takes both.
+* If you forget `smartWrite`, a kernel that writes does not compile. `smartView<const T>` is accepted too, and is the same as `smartView<T>`.
+* In Kokkos and `std::span`, a view can be written. Here it cannot, unless you say so.
+* Read-only is about **your** access. If someone else writes to `a`, a `peek()` or a `smartView<T>` sees the new values.
+* `const smartMemory<T> &` in a function does not protect the data, like a `T *const` pointer. It only says that the memory is not freed, resized or exchanged. To protect the data, take a `const smartMemory<const T> &`, and call the function with `a.peek()`.
 
 A `smartView` has `v[i]` for the position in memory order, `v(x, y, z, w)`, `v.size()`, `v.sizeX()` to `v.sizeW()`, and `v.data()`. Without `NDEBUG`, a wrong index stops the kernel with a message.
 
@@ -149,7 +179,7 @@ CHECK(b.get(9) == 9);
 -->
 ```C++
 template <typename From, typename To>
-smartCompute convert(smartView<const From> in, smartView<To> out)
+smartCompute convert(smartView<From> in, smartView<To, smartWrite> out)
 {
 	const smartSize i = smartX();
 	if (i < out.size()) out[i] = (To)in[i];
@@ -275,7 +305,7 @@ smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.
 | `scroll()` | 2D: how far the wheel was turned since the last call |
 | `pressed(key)` | true once for each press: `'A'`, `GLFW_KEY_SPACE` |
 | `held(key)` | true as long as the key is down, for example to fly |
-| `save("a.png")` | the colors, one pixel for each element |
+| `savePicture("a.png")` | the colors, one pixel for each element |
 | `image()` | the same as a `std::vector<uchar4>` |
 | `saveWindow("a.png")` | the whole window, with axes and text |
 | `camera` | for 3D. The mouse changes it, and so can you |
@@ -309,19 +339,19 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 | Call | |
 |---|---|
 | `add("name", kernel, arguments...)` | a kernel with the input first, the output second, and then its arguments. It reads the stage before |
-| `add("name", kernel, layer, layer, arguments...)` | the same, but it reads these layers. The kernel has one `smartView<const ...>` for each, then its output. Returns its layer, a `smartLayer<U>` |
+| `add("name", kernel, layer, layer, arguments...)` | the same, but it reads these layers. The kernel has one `smartView<...>` for each, then its output, a `smartView<..., smartWrite>`. Returns its layer, a `smartLayer<U>` |
 | `add("name", {128, 0}, kernel, arguments...)` | the same, with an output of another shape, up to 4 directions. 0 is the same as the layer before |
 | `add("name", function)`, `add("name", {10}, function, layer, layer)` | any function that takes a `const smartMemory<...> &` for each layer, and then its output, `smartMemory<...> &` |
 | `input()`, `input<U>("name")` | the first input, and one more. Both return a layer |
-| `set(layer, memory)` | the data of an input. Borrowed, like the input of `run` |
+| `setInput(layer, memory)` | the data of an input. Borrowed, like the input of `run` |
 | `run(input)`, `run()` | runs all stages, with a new first input or with the same. The result is borrowed, and valid until the next run. It is empty if the last layer has another type than `T` |
 | `layer(l)`, `layer<U>("name")`, `layer(i)` | the output of a stage. 0 is the first input. Without `<U>`, the type is `T` |
 | `enable("name", false)` | switches a stage off: it passes its first input on. `enabled(i)` asks. Not for a stage with a shape of its own, or that changes the type: `canDisable(i)` |
 | `useDevice(gpu)`, `useDevice("name", gpu)` | the GPU for all stages, or for one. Else they run where the first input is |
 | `knob("name", start, low, high, step)` | a number that can change between runs, a `smartKnob`. Give it to `add`, or use it in a function. `knob = 5` or `turn("name", 5)`. Outside of the range is an error |
-| `alternative("stage", "version", kernel, layers..., arguments...)` | another kernel or function for a stage, with the same type of output. Without layers it reads the same one |
-| `choose("stage", "version")`, `choose("stage", 1)` | which version runs. 0 is the first, with the name of the stage |
-| `settings()`, `use(settings)` | all knobs, versions, and what is switched off, as a small `smartSettings`. `use` changes nothing if it fails |
+| `addVersion("stage", "version", kernel, layers..., arguments...)` | another kernel or function for a stage, with the same type of output. Without layers it reads the same one |
+| `chooseVersion("stage", "version")`, `chooseVersion("stage", 1)` | which version runs. 0 is the first, with the name of the stage |
+| `settings()`, `useSettings(settings)` | all knobs, versions, and what is switched off, as a small `smartSettings`. `useSettings` changes nothing if it fails |
 | `saveSettings("file")`, `loadSettings("file")` | the same as a text file |
 | `compare(settings, layer)` | runs the pipeline with these settings and with the current ones, on the same inputs. Returns a `smartChange`: `largest`, `average`, `different`, `count`, `difference`, `millisecondsBefore`, `millisecondsNow` |
 | `sync()` | the next stage that you add waits for all stages before it |

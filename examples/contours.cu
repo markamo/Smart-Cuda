@@ -4,7 +4,7 @@
 //     contoursExample pond.png         saves the window as a picture
 #include "smartCuda_lib/smartCuda_window.h"
 
-smartCompute waves(smartView<float> height, float time)
+smartCompute waves(smartView<float, smartWrite> height, float time)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= height.sizeX() || j >= height.sizeY()) return;
