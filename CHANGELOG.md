@@ -10,6 +10,9 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
 - `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
 - The same program can be compiled for the CPU with any C++17 compiler, without CUDA. Kernels run on all cores with OpenMP. All hardware calls are in one file for each target.
+- Pipeline stages can make another shape: `p.add("small", {320, 240}, smaller)`. `smartTiles(a)` lays the planes of 3D data side by side.
+- `examples/digits.cu`: a small neural network that reads digits you draw, with every layer on the screen. `examples/digits_train.py` trains it with PyTorch.
+- `blackbook/7_from_v0.2.md`: how to switch from v0.2, with old and new code side by side.
 - `a.peek()`: the live state, read-only. `a.copy()`: a snapshot as a new array. Both, and `borrow`, also take a part: `(start, count)`.
 - `smartFor3D` and `smartFor4D`, also as `smartForOn3D` and `smartForOn4D`.
 - `blackbook`: everything in one place, also as a PDF: cheat sheet, recipes, reference, the same six live programs in plain CUDA, Thrust and Smart CUDA, and mistakes. Its code is tested.

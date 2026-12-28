@@ -324,7 +324,8 @@ static void testMeasure()
 
 __global__ void addTo(smartView<const float> in, smartView<float> out, float value)
 {
-	if (smartX() < in.sizeX() && smartY() < in.sizeY()) out(smartX(), smartY()) = in(smartX(), smartY()) + value;
+	const smartSize i = smartX(), j = smartY(), k = smartZ();
+	if (i < in.sizeX() && j < in.sizeY() && k < in.sizeZ()) out(i, j, k) = in(i, j, k) + value;
 }
 __global__ void multiply(smartView<const float> in, smartView<float> out, smartView<const float> by)
 {
@@ -409,6 +410,73 @@ static void testPipeline()
 	auto there = r.run(other);
 	CHECK(there.device() != current && there.get(0) == 10 && r.milliseconds() >= 0 && smartCurrentDevice() == current);
 	CHECK(r.run(onGpu).device() == current); // and back
+}
+
+// stages with an output shape of their own
+smartCompute half(smartView<const float> in, smartView<float> out)
+{
+	const smartSize i = smartX(), j = smartY(), k = smartZ();
+	if (i < out.sizeX() && j < out.sizeY() && k < out.sizeZ()) out(i, j, k) = in(2 * i, 2 * j) + 100 * k;
+}
+smartCompute addRow(smartView<const float> in, smartView<float> out)
+{
+	const smartSize i = smartX(), j = smartY(), k = smartZ();
+	if (i >= out.sizeX() || j >= out.sizeY() || k >= out.sizeZ()) return;
+	float sum = 0;
+	for (smartSize x = 0; x < in.sizeX(); x++) sum += in(x, j, k);
+	out(i, j, k) = sum;
+}
+static void testPipelineShapes()
+{
+	auto a = smartOwn<float>(8, 6);
+	std::vector<float> v(48);
+	for (int i = 0; i < 48; i++) v[i] = (float)i;
+	a = v;
+	smartPipeline<float> p;
+	p.add("add", addTo, 1.0f);
+	p.add("half", {4, 3, 2}, half);                // to 3D
+	p.add("rows", {1, 0, 0}, addRow);              // 0: the same as before
+	p.add("again", addTo, 1.0f);                   // no shape: the same as before
+	p.add("all", {1, 1}, [](const smartMemory<float> &in, smartMemory<float> &out) { // z is not given: 1
+		float sum = 0;
+		for (float x : in.toVector()) sum += x;
+		out = {sum};
+	});
+	auto result = p.run(a);
+	CHECK(p.layer("half").sizeX() == 4 && p.layer("half").sizeY() == 3 && p.layer("half").sizeZ() == 2);
+	CHECK(p.layer("half").get(3, 2, 1) == 6 + 8 * 4 + 1 + 100 && p.layer(3).sizeX() == 1 && p.layer(3).sizeY() == 3 && p.layer(3).sizeZ() == 2);
+	CHECK(p.layer("rows").toVector() == std::vector<float>({16, 80, 144, 416, 480, 544}));
+	CHECK(p.layer("again").sizeZ() == 2 && result.size() == 1 && result.get(0) == 1686);
+
+	CHECK(p.resizes(2) && !p.resizes(1) && !p.resizes(4) && !p.resizes(0) && !p.resizes(9));
+	CHECK_ERROR(p.enable("half", false));
+	p.enable("half");
+	p.enable("again", false);                      // the stage after it gets what "rows" made
+	CHECK(p.run(a).get(0) == 1680 && p.layer("again").data() == p.layer("rows").data());
+	CHECK_ERROR(p.add("wrong", {-1}, half));
+	CHECK(p.size() == 5);
+	p.save("test_layers");                         // 3D layers as tiles
+
+	auto larger = smartOwn<float>(20, 10);         // another input: only what is not given changes
+	p.run(larger);
+	CHECK(p.layer("add").sizeX() == 20 && p.layer("half").sizeX() == 4);
+
+	smartPipeline<float> four;                     // 4D, with a function
+	four.add("4D", {2, 2, 2, 3}, [](const smartMemory<float> &in, smartMemory<float> &out) { out = in.slice(0, 3); });
+	CHECK(four.run(a).sizeW() == 3 && four.layer(1).get(1, 1, 1, 2) == 23);
+	smartPipeline<float> huge;                     // too much memory: says so, and works after that
+	huge.add("huge", {1LL << 40}, half);
+	for (int i = 0; i < 2; i++) CHECK_ERROR(huge.run(a));
+
+	auto cube = smartOwn<int>(2, 2, 5);
+	smartFor(i, 20, cube) { cube[i] = (int)i; };
+	auto tiles = smartTiles(cube, 0, -1);
+	CHECK(tiles.sizeX() == 6 && tiles.sizeY() == 4 && tiles.sizeZ() == 1);
+	CHECK(tiles.toVector() == std::vector<int>({0, 1, 4, 5, 8, 9, 2, 3, 6, 7, 10, 11, 12, 13, 16, 17, -1, -1, 14, 15, 18, 19, -1, -1}));
+	auto column = smartTiles(cube.peek(), 1);
+	CHECK(column.sizeX() == 2 && column.sizeY() == 10 && smartTiles(cube.slice(0, 1), 7).size() == 4);
+	CHECK_ERROR((void)smartTiles(cube, -1));
+	CHECK_ERROR((void)smartTiles(smartMemory<int>()));
 }
 
 // one array for the CPU and the GPU
@@ -515,7 +583,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testUnified(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testUnified(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

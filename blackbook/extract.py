@@ -68,6 +68,7 @@ def main():
 #include <random>
 #include <string>
 #ifdef SMART_CUDA
+#include "smartCuda_lib/smartCuda.h" // v0.2, for chapter 7
 #include <thrust/device_vector.h>
 #include <thrust/execution_policy.h>
 #include <thrust/reduce.h>
@@ -114,8 +115,8 @@ static int wrong = 0;
                 # windows would stay open: show a few frames
                 shown = lambda s: s.replace('window.isOpen()', '(framesShown++ < 3 && window.isOpen())')
                 frame = 'static int framesShown = 0; (void)framesShown;\n'
-                text = re.sub(r'(int program\(\)\n(?:#line.*\n)?\{)', lambda m: m.group(1) + (' ' + frame.strip()), shown(text))
-                body = frame + shown(body)
+                if 'window.isOpen()' in text: text = re.sub(r'(int program\(\)\n(?:#line.*\n)?\{)', lambda m: m.group(1) + (' ' + frame.strip()), shown(text))
+                if 'window.isOpen()' in body: body = frame + shown(body)
                 throws = re.search(r'throws=(.*)', options)
                 if throws:
                     body = '{ bool thrown = false;\ntry {\n' + body + f'}} catch (const std::exception &e) {{ thrown = strstr(e.what(), "{throws.group(1).strip()}") != NULL; if (!thrown) printf("%s\\n", e.what()); }}\nCHECK(thrown); }}\n'

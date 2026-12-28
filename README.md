@@ -254,6 +254,7 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Mandelbrot](examples/mandelbrot.cu) | `./build/mandelbrotExample`: hold the mouse button to fly in | `benchmark` compares the CPU and the GPU |
 | [Heat](examples/heat.cu) | `./build/heatExample`: add heat with the mouse | |
 | [Volume](examples/volume.cu), [contours](examples/contours.cu) | `./build/volumeExample`, `./build/contoursExample` | |
+| [Digits](examples/digits.cu) | `./build/digitsExample`: draw a digit, and a neural network reads it | 99.16 % of 10 000 test digits are right, the same as in PyTorch |
 | [Pipeline](examples/pipeline.cu) | `./build/pipelineExample`: outlines of cells in a noisy picture | |
 | [Universes](examples/universes.cu) | `./build/universesExample`: the terrain of an optimization with 17 parameters | `check` compares it with the real terrains |
 | [Loops](examples/loop.cu), [benchmark](examples/benchmark.cu) | `./build/loopExample`, `./build/benchmarkExample` | |
@@ -295,6 +296,7 @@ The 2D plot is already good for the general shape. The guess is mostly better at
 | [7. Simulating flow](tutorials/7_flow.md) | CFD, and how to check it |
 | **[8. Colliding galaxies](tutorials/8_nbody.md)** | A complete n-body program: formula, kernel, check, window, speed |
 | **[9. An ocean](tutorials/9_ocean.md)** | A complete program with an FFT: wave theory, cuFFT, sharp crests, light on water |
+| **[10. A network that reads digits](tutorials/10_digits.md)** | A neural network as a pipeline: from PyTorch to four kernels |
 
 ![Two galaxies before, during and after they meet](docs/nbody.png)
 
@@ -361,11 +363,17 @@ p.save("snapshots");                 // every layer as a picture, and layers.txt
 * `p.layer("blur")` is the output of a stage, `p.milliseconds(1)` how long it took on the GPU, and `p.enable("blur", false)` switches it off.
 * A stage can also be a function with several kernels, or a call to Thrust: `p.add("name", [](const smartMemory<float> &in, smartMemory<float> &out) { ... });`
 * Input on the GPU is borrowed, not copied: keep it alive and unchanged while you look at `layer(0)`. A temporary, or `p.run(std::move(picture))`, is taken over by the pipeline.
-* All layers have the same type and size as the input. Each stage keeps its own memory, so that every layer can be shown.
+* A stage can make another shape: `p.add("small", {320, 240}, smaller);`. 0 means the same as the layer before, so `{10, 0}` makes rows of 10.
+* All layers have the same type. Each stage keeps its own memory, so that every layer can be shown.
 * In `window.show(p)`: the arrow keys choose the layer, the mouse moves the divider, space switches to the overlay, D switches the stage off, and S saves a snapshot.
 * Without a window: `smartSave(a, "a.png")` saves any 1D or 2D array, and `smartMeasure(a)` gives its smallest, largest and average value.
 
 Run the [example](examples/pipeline.cu) with `./build/pipelineExample`.
+
+### A neural network, from the inside
+![A drawn 3, what each layer of the network finds in it, and the answer](docs/digits.png)
+
+Draw a digit with the mouse, and watch a small network recognize it. The network is a [pipeline](examples/digits.cu) of four short kernels, and every layer is on the screen while you draw: `./build/digitsExample`. [Lesson 10](tutorials/10_digits.md) builds it step by step.
 
 ## Is it fast, and is it right?
 **Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline of 4 stages about 9 us. Define `NDEBUG` for full speed: it removes the index checks. CMake does it with `-DCMAKE_BUILD_TYPE=Release`.
@@ -478,7 +486,7 @@ target_compile_features(app PRIVATE cxx_std_17 cuda_std_17)
 
 ## Versions, plans and license
 * **v0.3** is described on this page. It is in development: names can still change.
-* **v0.2.1** has the API of 2014, with `smartArray` and `smartArrayWrapper`. It is still included and tested: see [its own page](docs/v0.2.md).
+* **v0.2.1** has the API of 2014, with `smartArray` and `smartArrayWrapper`. It is still included and tested: see [its own page](docs/v0.2.md), and [how to switch to v0.3](blackbook/7_from_v0.2.md).
 * [CHANGELOG.md](CHANGELOG.md) tells what changed in each version.
 
 Only for NVIDIA GPUs and the CPU. Texture, surface and shared memory have no wrapper, but you can use them in your kernels as usual. It has few users so far, so please report what does not work.

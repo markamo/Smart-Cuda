@@ -111,6 +111,7 @@ Failures throw `smartError` (a `std::exception`) with an explanation. `smartWait
 ## Checking results
 * `smartSave(a, "a.png");` saves 1D or 2D data as a picture, one pixel for each element. Optional: `low, high, smartGray`.
 * `smartSave(smartDrawVolume(a, 800, 600, camera, smartSurface, level), "a.png");` draws 3D data without a window. Also `smartDrawBalls(points, 800, 600, camera, radius)`, `smartDrawPoints(points, 800, 600, camera, radius)` or `smartDrawPoints(points, values, 800, 600, camera, radius)`, and `smartDrawContours(a, 800, 600, levels)`. `smartCamera camera;` has `x, y, z` (where it looks), `radius` (size of the scene), `yaw`, `pitch` and `zoom`, and is optional.
+* `smartSave(smartTiles(a), "a.png");` saves all planes of 3D data side by side. `smartTiles(a, columns)` returns a new 2D array.
 * `smartStats s = smartMeasure(a);` gives `s.low`, `s.high`, `s.mean`, `s.count`, and `s.bad`, the number of NaN and infinite values.
 
 ## Measuring time
@@ -130,16 +131,17 @@ bench.save("report.csv");        // or append. also bench.passed(), bench.millis
 The benchmark waits for kernels itself. `smartLabel label("name");` names a part of the program in NVIDIA Nsight, until the end of the scope. Pipelines name their stages by themselves.
 
 ## Pipelines
-For several steps on data of the same type and size. Each kernel has the input first, the output second, then its extra arguments:
+For several steps on data of the same type. Each kernel has the input first, the output second, then its extra arguments:
 ```C++
 smartPipeline<float> p;
 p.add("scale", scale, 2.0f);
 p.add("other", [](const smartMemory<float> &in, smartMemory<float> &out) { /* any launches or Thrust calls */ });
+p.add("small", {320, 0}, smaller); // the shape of its output, up to 4 directions. 0: the same as the layer before. not given: 1
 auto result = p.run(in);       // borrowed, valid until the next run. do not free it
 p.layer("scale").get(0, 0);    // output of any stage. layer(0) is the input
 p.save("snapshots");           // all layers as pictures, and layers.txt with their values and times
 ```
-The input is borrowed if it is on the GPU: do not free or change it while you look at `layer(0)`. A temporary is taken over. Memory passed as an extra argument is borrowed too, and must live as long as the pipeline. Also: `p.enable("scale", false)`, `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
+Without a shape, a layer has the shape of the one before. A kernel runs once for each element of its output, so check against `out`. The input is borrowed if it is on the GPU: do not free or change it while you look at `layer(0)`. A temporary is taken over. Memory passed as an extra argument is borrowed too, and must live as long as the pipeline. Also: `p.enable("scale", false)` (not for a stage with a shape), `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
 
 ## Live view (optional, needs GLFW)
 ```C++

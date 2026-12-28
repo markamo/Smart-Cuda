@@ -6,6 +6,7 @@
  *      smartPipeline<float> p;
  *      p.add("blur", blur, 3);     // a kernel, and its extra arguments
  *      p.add("edges", edges);
+ *      p.add("rows", {1, 0}, addRows); // the shape of its output. 0: the same as the layer before
  *      p.run(image);               // returns the result, borrowed
  *      p.layer("blur");            // the output of any stage
  *      p.save("snapshots");        // every layer as a picture, and a table of their values
@@ -27,6 +28,13 @@
 
 SMART_BEGIN
 
+// the shape of the output of a stage: {128}, {640, 480}... up to 4 directions. 0: the same as the layer before
+struct smartLayerShape
+{
+	smartSize n[4];
+	smartLayerShape(smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1) : n{x, y, z, w} {}
+};
+
 namespace smartDetail
 {
 	// an extra argument, kept until the stage runs. memory is borrowed: it must live as long as the pipeline
@@ -47,7 +55,7 @@ namespace smartDetail
 		KernelStep(Kernel k, Held &&...h) : kernel(k), held(std::move(h)...) {}
 		void run(const smartMemory<T> &in, smartMemory<T> &out) override
 		{
-			std::apply([&](const Held &...h) { smartLaunch(kernel, in.shape(), in, out, h...); }, held);
+			std::apply([&](const Held &...h) { smartLaunch(kernel, out.shape(), in, out, h...); }, held);
 		}
 	};
 
@@ -68,6 +76,8 @@ class smartPipeline
 		char name[64];
 		smartDetail::Step<T> *step;
 		bool enabled;
+		bool resizes;          // has a shape of its own
+		smartLayerShape shape;
 	};
 	std::vector<Stage> stages;
 	std::vector<smartMemory<T>> layers; // 0 is the input, borrowed or taken over, then one for each stage
@@ -84,12 +94,10 @@ class smartPipeline
 		ran = false;
 	}
 
-	void addStep(const char *name, smartDetail::Step<T> *step)
+	void addStep(const char *name, smartDetail::Step<T> *step, const smartLayerShape *shape = NULL)
 	{
-		Stage stage;
+		Stage stage = {"", step, true, shape != NULL, shape ? *shape : smartLayerShape(0, 0, 0, 0)};
 		snprintf(stage.name, sizeof(stage.name), "%s", name);
-		stage.step = step;
-		stage.enabled = true;
 		stages.push_back(stage);
 		forget();
 	}
@@ -100,12 +108,19 @@ class smartPipeline
 		forget();
 		shape[0] = x; shape[1] = y; shape[2] = z; shape[3] = w;
 		device = smartCurrentDevice();
-		for (size_t i = 0; i <= stages.size(); i++)
+		smartSize now[4] = {x, y, z, w};
+		try
 		{
-			if (i == 0) layers.push_back(smartMemory<T>());
-			else layers.push_back(smartOwn<T>(x, y, z, w));
+			layers.push_back(smartMemory<T>());
 			marks.emplace_back();
+			for (const Stage &stage : stages)
+			{
+				for (int d = 0; d < 4; d++) if (stage.shape.n[d] != 0) now[d] = stage.shape.n[d];
+				layers.push_back(smartOwn<T>(now[0], now[1], now[2], now[3]));
+				marks.emplace_back();
+			}
 		}
+		catch (...) { forget(); throw; } // for example out of memory
 	}
 
 	int find(const char *name) const
@@ -132,13 +147,15 @@ public:
 	smartPipeline &operator=(const smartPipeline &) = delete;
 
 	// adds a kernel that reads its first parameter and writes its second. extra arguments follow.
-	// it runs once for each element: smartX(), smartY() and smartZ() are the position
+	// it runs once for each element of its output: smartX(), smartY() and smartZ() are the position
 	template <typename... P, typename... A>
-	void add(const char *name, void (*kernel)(P...), const A &...arguments)
+	void add(const char *name, void (*kernel)(P...), const A &...arguments) { addKernel(name, NULL, kernel, arguments...); }
+	// the same, with an output of another shape: p.add("smaller", {320, 240}, smaller);
+	template <typename... P, typename... A>
+	void add(const char *name, smartLayerShape shape, void (*kernel)(P...), const A &...arguments)
 	{
-		static_assert(sizeof...(P) == sizeof...(A) + 2, "Smart CUDA: a stage needs a kernel with an input, an output, and one parameter for each extra argument");
-		static_assert((!std::is_reference<P>::value && ...), "Smart CUDA: this is not a kernel. write a normal function as a lambda");
-		addStep(name, new smartDetail::KernelStep<T, void (*)(P...), decltype(smartDetail::hold(arguments))...>(kernel, smartDetail::hold(arguments)...));
+		checkShape(name, shape);
+		addKernel(name, &shape, kernel, arguments...);
 	}
 	// adds any other function, for example with several kernels or Thrust:
 	//     p.add("sort", [](const smartMemory<float> &in, smartMemory<float> &out) { ... });
@@ -147,14 +164,36 @@ public:
 	{
 		addStep(name, new smartDetail::FunctionStep<T, Function>(std::move(function)));
 	}
+	template <typename Function, typename = typename std::enable_if<!std::is_pointer<typename std::decay<Function>::type>::value>::type>
+	void add(const char *name, smartLayerShape shape, Function function)
+	{
+		checkShape(name, shape);
+		addStep(name, new smartDetail::FunctionStep<T, Function>(std::move(function)), &shape);
+	}
 
+private:
+	static void checkShape(const char *name, const smartLayerShape &shape)
+	{
+		for (smartSize n : shape.n) if (n < 0) smartFail("stage %s: sizes cannot be negative", name);
+	}
+	template <typename... P, typename... A>
+	void addKernel(const char *name, const smartLayerShape *shape, void (*kernel)(P...), const A &...arguments)
+	{
+		static_assert(sizeof...(P) == sizeof...(A) + 2, "Smart CUDA: a stage needs a kernel with an input, an output, and one parameter for each extra argument");
+		static_assert((!std::is_reference<P>::value && ...), "Smart CUDA: this is not a kernel. write a normal function as a lambda");
+		addStep(name, new smartDetail::KernelStep<T, void (*)(P...), decltype(smartDetail::hold(arguments))...>(kernel, smartDetail::hold(arguments)...), shape);
+	}
+
+public:
 	// a stage that is switched off passes its input on
 	void enable(const char *name, bool on = true)
 	{
 		int i = find(name);
 		if (i == 0) smartFail("the input cannot be switched off");
+		if (!on && stages[i - 1].resizes) smartFail("stage %s has an output shape of its own, so it cannot be switched off", name);
 		stages[i - 1].enabled = on;
 	}
+	bool resizes(int i) const { return i > 0 && i <= (int)stages.size() && stages[i - 1].resizes; } // was it added with a shape?
 	bool enabled(int i) const { return i <= 0 || i > (int)stages.size() || stages[i - 1].enabled; }
 
 	// runs all stages, on the GPU that holds the input, or on the current one for CPU memory.
@@ -280,7 +319,7 @@ public:
 				smartStats s = smartMeasure(data);
 				fprintf(table, "%02d_%-21s %10.4f %14.6g %14.6g %14.6g %10lld%s\n", i, file, i == 0 ? 0.0f : milliseconds(i), s.low, s.high, s.mean, s.bad, enabled(i) ? "" : "  (off)");
 				snprintf(path, sizeof(path), "%s/%02d_%s.png", folder, i, file);
-				smartSave(data, path, low == low ? low : (float)s.low, high == high ? high : (float)s.high, colors);
+				smartSave(data.sizeZ() * data.sizeW() > 1 ? smartTiles(data) : std::move(data), path, low == low ? low : (float)s.low, high == high ? high : (float)s.high, colors);
 			}
 		}
 		catch (...) { fclose(table); throw; }

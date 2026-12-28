@@ -164,6 +164,7 @@ CHECK(result.get(0) == 6 && middle.get(0) == 3 && smartDeviceCount() > 0);
 smartPipeline<float> p;
 p.add("blur", blur, 3);                 // a kernel: input, output, then its extra arguments
 p.add("edges", edges);
+// p.add("small", {16, 0}, smaller);   // its output has another shape. 0: the same as before
 auto result = p.run(image);             // borrowed, valid until the next run
 auto middle = p.layer("blur");          // what happened in between
 p.save("snapshots");                    // all layers as pictures, with their values and times
