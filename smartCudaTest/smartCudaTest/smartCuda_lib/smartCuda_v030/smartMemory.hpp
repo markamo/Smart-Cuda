@@ -6,6 +6,10 @@
  *  smartBorrow  the memory belongs to someone else and is never freed
  *  =            copies data, in any direction. it never changes who owns what
  *
+ *  auto x = a.borrow();  the same memory, live
+ *  auto x = a.peek();    the same memory, live but read-only
+ *  auto x = a.copy();    new memory, a snapshot
+ *
  *  Needs C++17. Errors are thrown as smartError.
  */
 
@@ -269,15 +273,32 @@ public:
 	smartSize sizeW() const { return n[3]; }
 	smartShape shape() const // for smartLaunch
 	{
-		if (n[3] > 1) throw smartError("a kernel has at most 3 directions. use size(), or a slice() of this 4D array");
+		if (n[3] > 1) throw smartError("a kernel has at most 3 directions. use smartFor4D, or launch it for each slice(w, 1) of this 4D array");
 		return smartShape(n[0], n[1], n[2]);
 	}
 	T *data() const { return ptr; }
 	bool owns() const { return owner == smartDetail::owned && ptr != NULL; } // true if this variable frees the memory
 	int device() const { return gpu; } // the device that holds GPU memory
 
-	// the same memory, borrowed
-	smartMemory borrow() const { return smartMemory(ptr, n[0], n[1], n[2], n[3], gpu); }
+	// borrow, peek and copy: all of the memory, or a part of it like slice()
+
+	// the same memory: live, and it can be changed
+	[[nodiscard]] smartMemory borrow() const { return smartMemory(ptr, n[0], n[1], n[2], n[3], gpu); }
+	[[nodiscard]] smartMemory borrow(smartSize start, smartSize count) const { return slice(start, count); }
+
+	// the same memory: live, but read-only
+	[[nodiscard]] smartMemory<const Value, location> peek() const { return smartMemory<const Value, location>(ptr, n[0], n[1], n[2], n[3], gpu); }
+	[[nodiscard]] smartMemory<const Value, location> peek(smartSize start, smartSize count) const { return slice(start, count).peek(); }
+
+	// a snapshot: new memory in the same place, freed automatically
+	[[nodiscard]] smartMemory<Value, location> copy() const
+	{
+		smartOnDevice on(location == smartDevice || location == smartUnified ? gpu : smartCurrentDevice());
+		smartMemory<Value, location> snapshot(smartDetail::owned, n[0], n[1], n[2], n[3], NULL, 0, true);
+		snapshot = *this;
+		return snapshot;
+	}
+	[[nodiscard]] smartMemory<Value, location> copy(smartSize start, smartSize count) const { return slice(start, count).copy(); }
 
 	// part of the memory, borrowed: elements of a 1D array, rows in 2D, planes in 3D, volumes in 4D
 	smartMemory slice(smartSize start, smartSize count) const

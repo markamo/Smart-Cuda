@@ -47,12 +47,21 @@ For the CPU, without CUDA: `g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -
 * `smartMemory<T> a;` is empty. The first `=` allocates it, with the shape of the source.
 
 ## Moving data
-A copy is a snapshot, a borrow is the live state: `before = now;` keeps this moment, `now.borrow()` always shows the current values.
+A copy is a snapshot, a borrow is the live state:
+
+| | All of it | A part |
+|---|---|---|
+| The live state, which you can change | `a.borrow()` | `a.borrow(start, count)`, the same as `a.slice(start, count)` |
+| The live state, read-only | `a.peek()` | `a.peek(start, count)` |
+| A snapshot, as a new array | `a.copy()` | `a.copy(start, count)` |
+| A snapshot, into an array that exists | `b = a;` | `b = a.slice(start, count);` |
+
+`start` and `count` are elements in 1D, rows in 2D, planes in 3D, volumes in 4D. The first two rows use the memory of `a`, and must not outlive it. `peek()` returns a `smartMemory<const T>`, for reading only.
 
 * `a = b;` copies the data between any two places, including two GPUs. It never changes who owns the memory. The number of elements must match.
 * `a = vector;`, `a = cArray;`, `a = {1, 2, 3};` also work. To copy into an existing vector: `smartBorrow(vector) = a;`
 * `a.toVector()` copies everything to a new `std::vector`. `a.get(i, j)` copies one element: only for checking results, never in a loop.
-* `a.slice(start, count)` borrows a part along the last dimension: elements in 1D, rows in 2D, planes in 3D. `a.slice(0, 10) = b.slice(5, 10);` copies a part. It must not outlive `a`.
+* `a.slice(0, 10) = b.slice(5, 10);` copies a part into a part.
 * `swap(a, b);` exchanges two arrays without copying, for simulations. Do not write `std::swap`.
 * CPU memory can be used directly: `h(i, j) = 1;`. GPU memory cannot.
 * `a.size()`, `a.sizeX()`..`a.sizeW()`, `a.data()` (the pointer), `a.device()`, `a.owns()`, `a.clean()` (free now).
@@ -61,7 +70,7 @@ A copy is a snapshot, a borrow is the live state: `before = now;` keeps this mom
 * `smartCompute name(...)` starts a kernel. It means `__global__ void`, which works too. `smartAnywhere float name(...)` starts a function that kernels and normal code can call (`__host__ __device__`).
 * Parameters: `smartView<const T>` to read, `smartView<T>` to write, and plain values. Pass the `smartMemory` itself in the call, not `.data()`.
 * In a kernel: `a[i]` is the position in memory order, `a(x, y, z)` the element. `x` is the fastest direction: `a(x, y)` is `a[x + sizeX * y]`. Also `a.size()`, `a.sizeX()`...
-* `smartLaunch(kernel, n, arguments...)` runs it for every `smartX()` below `n`. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. It runs on the GPU that holds the arrays, and returns before the kernel is done.
+* `smartLaunch(kernel, n, arguments...)` runs it for every `smartX()` below `n`. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. For 4D, use `smartFor4D`, or launch it for each `a.slice(w, 1)`. It runs on the GPU that holds the arrays, and returns before the kernel is done.
 * Name the types of a template kernel: `smartLaunch(twice<float>, n, a);`. With a comma, add parentheses: `smartLaunch((convert<int, float>), n, a, b);`
 * Atomics: `atomicAdd(&a[i], 1);`. `<<<blocks, threads>>>` works too, for example for shared memory.
 * Only on the GPU, so put them inside `#ifdef SMART_CUDA` if the program must also run on the CPU: `<<<>>>`, `threadIdx`, `blockIdx`, shared memory, Thrust, and all functions that start with `cuda`.
@@ -72,11 +81,13 @@ For simple work, no kernel is needed. nvcc needs `--extended-lambda` (CMake adds
 ```C++
 smartFor(i, n, a, b) { b[i] = a[i] * factor; };                 // names of the arrays after the size, up to 8. ends with };
 smartFor2D(i, j, w, h, in, out) { out(i, j) = in(i, j) * 2; };
+smartFor3D(i, j, k, nx, ny, nz, in, out) { out(i, j, k) = in(i, j, k) * 2; };
+smartFor4D(i, j, k, w, nx, ny, nz, nw, in, out) { out(i, j, k, w) = in(i, j, k, w) * 2; };
 ```
 * The arrays are `smartMemory`, `std::vector` or C arrays, by variable name only (no `a.slice(...)`: name it first). Inside, they are a `smartView`. CPU arrays are copied to the GPU and back for every loop, not back if `const`: use `smartOwn` memory for several loops. After a loop with only GPU arrays, call `smartWait()` if you need it to be done.
 * Not inside a constructor or a private function of a class: nvcc refuses it.
-* Every array must be listed. Other variables are copied in and are read-only. `return` skips a step. No bounds check is needed for `i` and `j` themselves.
-* All steps run at the same time. `smartForOn(place, i, n, ...)` and `smartForOn2D(place, i, j, w, h, ...)` choose: `smartGpu`, `smartCores` (all CPU cores), `smartInOrder` (like a normal loop), `smartOrderCheck` (throws if steps depend on each other), `smartGroups(d)` (a step may use results from `d` or more steps, or rows in 2D, before), `smartWave()` (2D: from the left, above, above left). No atomics in `smartForOn`.
+* Every array must be listed. Other variables are copied in and are read-only. `return` skips a step. No bounds check is needed for `i`, `j`, `k` and `w` themselves.
+* All steps run at the same time. `smartForOn(place, i, n, ...)`, `smartForOn2D(place, i, j, w, h, ...)`, `smartForOn3D` and `smartForOn4D` choose: `smartGpu`, `smartCores` (all CPU cores), `smartInOrder` (like a normal loop), `smartOrderCheck` (throws if steps depend on each other), `smartGroups(d)` (a step may use results from `d` or more steps before: rows in 2D, planes in 3D, volumes in 4D), `smartWave()` (2D: from the left, above, above left). No atomics in `smartForOn`.
 
 ## Sorting, sums and scans
 ```C++

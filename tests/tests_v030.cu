@@ -20,6 +20,8 @@ static_assert(!std::is_copy_constructible<smartMemory<float>>::value, "an accide
 static_assert(std::is_move_constructible<smartMemory<float>>::value, "memory can be returned from functions");
 static_assert(!std::is_convertible<smartMemory<float, smartHost>, smartView<float>>::value, "CPU memory must not reach a kernel");
 static_assert(!std::is_convertible<smartMemory<const float>, smartView<float>>::value, "read-only memory must stay read-only");
+static_assert(std::is_same<decltype(smartMemory<float>().peek()), smartMemory<const float>>::value, "peek is read-only");
+static_assert(std::is_same<decltype(smartMemory<const float>().copy()), smartMemory<float>>::value, "a copy can be changed");
 
 #ifdef SMART_CUDA
 static bool onGpu(const void *p)
@@ -458,6 +460,52 @@ static void testWithV02()
 #endif
 }
 
+// borrow is live, peek is live and read-only, copy is a snapshot. each of all or of a part
+template <int location> void testLiveOrSnapshot()
+{
+	auto a = smartOwn<int, location>(4, 3, 2);
+	std::vector<int> v(24);
+	for (int i = 0; i < 24; i++) v[i] = i;
+	a = v;
+	auto live = a.borrow(), livePlane = a.borrow(1, 1);
+	auto seen = a.peek(), seenPlane = a.peek(1, 1);
+	auto kept = a.copy(), keptPlane = a.copy(1, 1);
+	CHECK(live.data() == a.data() && seen.data() == a.data() && seenPlane.data() == a.data() + 12 && kept.data() != a.data());
+	CHECK(kept.owns() && keptPlane.owns() && !live.owns() && !seen.owns());
+	CHECK(kept.sizeX() == 4 && kept.sizeY() == 3 && kept.sizeZ() == 2 && keptPlane.sizeY() == 3 && keptPlane.sizeZ() == 1 && seenPlane.size() == 12);
+	CHECK(kept.device() == a.device() && kept.toVector() == v);
+
+	live.slice(1, 1) = std::vector<int>(12, 7); // changes a
+	CHECK(a.get(0, 0, 1) == 7 && livePlane.get(0) == 7 && seen.get(23) == 7 && seenPlane.get(3, 2) == 7);
+	CHECK(kept.toVector() == v && keptPlane.get(0) == 12);
+
+	auto again = seenPlane.copy(1, 2); // a part of a read-only part
+	again.slice(0, 1) = {1, 2, 3, 4};
+	CHECK(again.sizeX() == 4 && again.sizeY() == 2 && again.get(3, 0) == 4 && again.get(0, 1) == 7 && a.get(0, 1, 1) == 7);
+	kept.slice(1, 1) = seenPlane;      // from read-only memory
+	CHECK(kept.get(23) == 7);
+	CHECK(smartMemory<int, location>().copy().size() == 0 && smartMemory<int, location>().peek().size() == 0);
+	CHECK_ERROR((void)a.peek(1, 2));
+	CHECK_ERROR((void)a.copy(-1, 1));
+}
+void testPeekInKernels()
+{
+	auto a = smartOwn<float>(8, 4), out = smartOwn<float>(8, 4);
+	a.slice(0, 1) = {1, 2, 3, 4, 5, 6, 7, 8};
+	auto seen = a.peek();
+	smartFor(i, 32, seen, out) { out[i] = seen[i] * 2; };
+	CHECK(out.get(7) == 16);
+	auto other = smartOwn<float>(8, 4);
+	other = seen;
+	CHECK(other.get(7) == 8 && smartMeasure(seen).high == 8);
+	if (smartDeviceCount() > 1) // a copy stays on the GPU of the original
+	{
+		smartMemory<float> second;
+		{ smartOnDevice gpu(1); second = a; }
+		CHECK(second.copy().device() == 1 && second.peek(0, 1).device() == 1 && second.copy(0, 1).get(7) == 8 && smartCurrentDevice() == 0);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1) // leaves kept memory behind on purpose: the program must say so
@@ -467,7 +515,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testUnified(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testUnified(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

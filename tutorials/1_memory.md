@@ -23,6 +23,13 @@ kept: 0
 
 **A copy is a snapshot. A borrow is the live state.** After `b = a`, changing `a` does not change `b`. A `slice` or a `borrow()` always shows the current values, and must not be used after the original is gone.
 
+| | |
+|---|---|
+| `auto x = a.borrow();` | live, and you can change it. A part: `a.slice(start, count)` |
+| `auto x = a.peek();` | live, but read-only |
+| `auto x = a.copy();` | a snapshot, as a new array |
+| `b = a;` | a snapshot, into an array that exists |
+
 ## Try it
 1. Make `b` 4 wide. What does the error say?
 2. Remove `kept.clean()`. The program tells you at the end where the memory was made.
