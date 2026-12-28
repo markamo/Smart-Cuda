@@ -39,3 +39,5 @@ The [fluid example](../examples/fluid.cu) uses another method. It is made to loo
 ## Try it
 1. Change the Reynolds number in `main` from 200 to 20.
 2. Draw a wing with the mouse.
+
+Next: [colliding galaxies, from the formula to the window](8_nbody.md)

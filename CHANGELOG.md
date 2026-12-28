@@ -24,6 +24,8 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `tutorials`: seven lessons, from memory to a complete graphics pipeline and flow simulation.
 - `examples/fluid.cu` (stir it with the mouse), `examples/mandelbrot.cu`, `examples/particles.cu` (colliding balls) and `examples/cfd.cu` (vortices behind a cylinder, compared with published results).
 - `examples/universes.cu`: the terrain of an optimization with many parameters, guessed from its trials. Reads your own trials too.
+- `examples/ocean.cu`: an ocean of 262 144 waves with an FFT, compared with the theory of waves. Uses cuFFT if it is there.
+- Two tutorials that build a complete program: colliding galaxies and an ocean. The README now starts with v0.3, and v0.2 has [its own page](docs/v0.2.md).
 - `examples/nbody.cu` (colliding galaxies), `examples/volume.cu` and `examples/contours.cu`.
 - `smartPipeline`: runs a chain of your own kernels, and keeps every layer to look at. It borrows input that is on the GPU. `examples/pipeline.cu` finds the outlines of cells in a noisy picture.
 - `compare`, `overlay`, `label` and `pressed` in `smartWindow`, and a view of all stages of a pipeline.
