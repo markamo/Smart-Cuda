@@ -419,6 +419,65 @@ namespace smartDetail
 			}
 		}
 	};
+	template <typename T> struct MultiplyStep : Step
+	{
+		static bool isVector(const smartSize *a, const smartSize *b) { return a[0] != b[1] && b[1] == 1 && a[0] == b[0] && b[2] == 1 && b[3] == 1; }
+		void shape(AnyLayer *const *in, smartSize *n) const override
+		{
+			smartSize a[4], b[4];
+			in[0]->shape(a);
+			in[1]->shape(b);
+			if (isVector(a, b)) { n[0] = a[1]; n[1] = 1; n[2] = a[2]; n[3] = a[3]; return; }
+			if (a[0] != b[1]) smartFail("the first matrix has %lld columns, and the second %lld rows. they must be the same", a[0], b[1]);
+			for (int d = 2; d < 4; d++) if (a[d] != b[d] && a[d] != 1 && b[d] != 1) smartFail("%lld matrices times %lld matrices. give as many of both, or a single one", a[d], b[d]);
+			n[0] = b[0]; n[1] = a[1];
+			for (int d = 2; d < 4; d++) n[d] = a[d] == 1 ? b[d] : a[d];
+		}
+		void run(AnyLayer *const *in, AnyLayer &out) override
+		{
+			smartSize a[4], b[4];
+			in[0]->shape(a);
+			in[1]->shape(b);
+			const smartMemory<T> &to = memoryOf<T>(out);
+			smartLaunch(multiplyKernel<T>, to.size(), memoryOf<T>(*in[0]), memoryOf<T>(*in[1]), to, isVector(a, b));
+		}
+	};
+	template <typename T> struct TransposeStep : Step
+	{
+		void shape(AnyLayer *const *in, smartSize *n) const override { in[0]->shape(n); std::swap(n[0], n[1]); }
+		void run(AnyLayer *const *in, AnyLayer &out) override { const smartMemory<T> &to = memoryOf<T>(out); smartLaunch(transposeKernel<T>, to.size(), memoryOf<T>(*in[0]), to); }
+	};
+	template <typename T, typename Out> struct DotStep : Step
+	{
+		typedef typename std::conditional<std::is_integral<T>::value, long long, double>::type Sum;
+		smartMemory<Sum> many, few; // kept for the next run
+		void shape(AnyLayer *const *in, smartSize *n) const override
+		{
+			smartSize a[4], b[4];
+			in[0]->shape(a);
+			in[1]->shape(b);
+			if (a[0] * a[1] * a[2] * a[3] != b[0] * b[1] * b[2] * b[3]) smartFail("the layers have %lld and %lld elements. they must have the same number", a[0] * a[1] * a[2] * a[3], b[0] * b[1] * b[2] * b[3]);
+			for (int d = 0; d < 4; d++) n[d] = 1;
+		}
+		void run(AnyLayer *const *in, AnyLayer &out) override
+		{
+			const smartMemory<T> &a = memoryOf<T>(*in[0]), &b = memoryOf<T>(*in[1]);
+			fit(many, 16384);
+			fit(few, 128);
+			void (*first)(smartView<T>, smartView<T>, smartView<Sum, smartWrite>) = dotKernel<T, Sum>;
+			void (*second)(smartView<Sum>, smartView<Sum, smartWrite>) = addUpKernel<Sum, Sum>;
+			void (*third)(smartView<Sum>, smartView<Out, smartWrite>) = addUpKernel<Sum, Out>;
+			smartLaunch(first, many.size(), a, b, many);
+			smartLaunch(second, few.size(), many, few);
+			smartLaunch(third, 1, few, memoryOf<Out>(out));
+		}
+		static void fit(smartMemory<Sum> &m, smartSize n)
+		{
+			if (m.size() == n && m.device() == smartCurrentDevice()) return;
+			auto fresh = smartOwn<Sum>(n);
+			swap(m, fresh);
+		}
+	};
 	// a part of a layer, without copying it
 	template <typename T> struct PartStep : Step
 	{
@@ -1119,6 +1178,27 @@ public:
 		const int result = source(last);
 		if (nodes[result].layer->type != &smartDetail::TypeOf<T>::tag) return smartMemory<T>();
 		return holder<T>(result).memory.borrow();
+	}
+
+	// ---- matrices: x is the column, y is the row. planes and volumes are more matrices
+
+	// matrix times matrix: a.sizeX() == b.sizeY(). or times a 1D layer, as a vector: a.sizeX() == v.sizeX()
+	template <typename U, typename V> smartLayer<U> multiply(const char *name, const smartLayer<U> &a, const smartLayer<V> &b)
+	{
+		static_assert(std::is_same<U, V>::value && std::is_arithmetic<U>::value, "Smart CUDA: both matrices need the same type of numbers. smartOps::convert<float> changes it. for element by element, use smartOps::product");
+		return reshaping(connectChecked<U>(name, NULL, {indexOf(a), indexOf(b)}, std::unique_ptr<smartDetail::Step>(new smartDetail::MultiplyStep<U>())));
+	}
+	template <typename U> smartLayer<U> transpose(const char *name, const smartLayer<U> &a)
+	{
+		return reshaping(connectChecked<U>(name, NULL, {indexOf(a)}, std::unique_ptr<smartDetail::Step>(new smartDetail::TransposeStep<U>())));
+	}
+	// the sum of a * b over all elements, as a layer with one element. it can be given to operators with any other layer.
+	// it is added up as double, and whole numbers as 64-bit
+	template <typename U, typename V> auto dot(const char *name, const smartLayer<U> &a, const smartLayer<V> &b)
+	{
+		static_assert(std::is_same<U, V>::value && std::is_arithmetic<U>::value, "Smart CUDA: both layers need the same type of numbers. smartOps::convert<float> changes it");
+		typedef typename std::conditional<std::is_integral<U>::value, long long, U>::type Out;
+		return reshaping(connectChecked<Out>(name, NULL, {indexOf(a), indexOf(b)}, std::unique_ptr<smartDetail::Step>(new smartDetail::DotStep<U, Out>())));
 	}
 
 private:

@@ -168,7 +168,9 @@ auto small = p.resize("small", a, {320, 240});   // or p.resize("small", a, b) f
 ```
 An input can be a stack too: `p.split("from", p.input(), 3)`. To update one plane: `inputs.slice(0, 1) = radar;`, then `p.run()`.
 
-`smartOps` has `sum, product, average, largest, smallest, first, blend` (layers, then weights)`, fuse, fuseError, difference, ratio, pick` (mask, a, b)`, scale` (a, factor, offset)`, limit` (a, low, high)`, above, below` (a, level)`, valid, convert<U>`. NaN is a missing value: average, largest, smallest, first, blend and fuse leave it out.
+Matrices, `x` is the column: `p.multiply("c", a, b)` (matrix times matrix, or a 1D vector), `p.transpose("t", a)`, `p.dot("d", a, b)` (one element, which other operators can use with any layer). Use cuBLAS for large ones.
+
+`smartOps` has `sum, product, average, largest, smallest, first, blend` (layers, then weights: numbers or layers. `a, b, w` is a * w + b * (1 - w))`, fuse, fuseError, difference, ratio, pick` (mask, a, b)`, saxpy` (x, y, factor)`, abs, sqrt, exp, log, sin, cos, pow` (a, exponent)`, scale` (a, factor, offset)`, limit` (a, low, high)`, above, below` (a, level)`, valid, convert<U>`. NaN is a missing value: average, largest, smallest, first, blend and fuse leave it out.
 
 Trying things out:
 ```C++

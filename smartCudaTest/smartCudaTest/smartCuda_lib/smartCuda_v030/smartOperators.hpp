@@ -74,22 +74,25 @@ namespace smartDetail
 	{
 		template <typename M, typename V> smartAnywhere V operator()(const M &mask, const V &yes, const V &no) const { return mask != 0 && !isMissing(mask) ? yes : no; }
 	};
-	// values, then as many weights. the weight of a missing value goes to the others
+	// values, then their weights, which are numbers or layers. with one weight less, the last value gets the rest: 1 - the others.
+	// the weight of a missing value goes to the others
 	struct Blend
 	{
 		template <typename... A> smartAnywhere typename RealOf<A...>::type operator()(const A &...a) const
 		{
-			static_assert(sizeof...(A) >= 2 && sizeof...(A) % 2 == 0, "Smart CUDA: blend needs one weight for each layer, after the layers");
+			static_assert(sizeof...(A) >= 3, "Smart CUDA: blend needs the layers, and then a weight for each. the last weight can be left out");
 			typedef typename RealOf<A...>::type R;
 			const R v[] = {(R)a...};
-			const int n = sizeof...(A) / 2;
-			R sum = 0, all = 0, used = 0;
+			const int n = (sizeof...(A) + 1) / 2;
+			R rest = 1, sum = 0, all = 0, used = 0;
+			for (int i = n; i < (int)sizeof...(A); i++) rest -= v[i];
 			bool missing = false;
 			for (int i = 0; i < n; i++)
 			{
-				all += v[n + i];
+				const R weight = n + i < (int)sizeof...(A) ? v[n + i] : rest;
+				all += weight;
 				if (isMissing(v[i])) missing = true;
-				else { sum += v[i] * v[n + i]; used += v[n + i]; }
+				else { sum += v[i] * weight; used += weight; }
 			}
 			return !missing ? sum : used != 0 ? sum * (all / used) : (R)NAN;
 		}
@@ -125,6 +128,14 @@ namespace smartDetail
 		template <typename A, typename B> smartAnywhere auto operator()(const A &a, const B &factor) const { return a * factor; }
 		template <typename A, typename B, typename C> smartAnywhere auto operator()(const A &a, const B &factor, const C &offset) const { return a * factor + offset; }
 	};
+	struct Saxpy { template <typename A, typename B, typename C> smartAnywhere auto operator()(const A &x, const B &y, const C &factor) const { return factor * x + y; } };
+	struct Power { template <typename A, typename B> smartAnywhere typename RealOf<A, B>::type operator()(const A &a, const B &exponent) const { typedef typename RealOf<A, B>::type R; return std::pow((R)a, (R)exponent); } };
+	struct Absolute { template <typename A> smartAnywhere A operator()(const A &a) const { return a < 0 ? (A)-a : a; } };
+	struct Root { template <typename A> smartAnywhere typename RealOf<A>::type operator()(const A &a) const { return std::sqrt((typename RealOf<A>::type)a); } };
+	struct Exponential { template <typename A> smartAnywhere typename RealOf<A>::type operator()(const A &a) const { return std::exp((typename RealOf<A>::type)a); } };
+	struct Logarithm { template <typename A> smartAnywhere typename RealOf<A>::type operator()(const A &a) const { return std::log((typename RealOf<A>::type)a); } };
+	struct Sine { template <typename A> smartAnywhere typename RealOf<A>::type operator()(const A &a) const { return std::sin((typename RealOf<A>::type)a); } };
+	struct Cosine { template <typename A> smartAnywhere typename RealOf<A>::type operator()(const A &a) const { return std::cos((typename RealOf<A>::type)a); } };
 	struct Limit { template <typename A, typename B, typename C> smartAnywhere A operator()(const A &a, const B &low, const C &high) const { return a < low ? (A)low : a > high ? (A)high : a; } };
 	struct Above { template <typename A, typename B> smartAnywhere int operator()(const A &a, const B &level) const { return a > level; } };
 	struct Below { template <typename A, typename B> smartAnywhere int operator()(const A &a, const B &level) const { return a < level; } };
@@ -149,14 +160,23 @@ namespace smartOps
 	inline constexpr smartDetail::Extreme<true> largest{};
 	inline constexpr smartDetail::Extreme<false> smallest{};
 	inline constexpr smartDetail::First first{};           // the first one that is not missing
-	inline constexpr smartDetail::Blend blend{};           // a, b, weight of a, weight of b
+	inline constexpr smartDetail::Blend blend{};           // a, b, weight of a, weight of b. or a, b, w: a * w + b * (1 - w)
 	inline constexpr smartDetail::Fuse<false> fuse{};      // a, error of a, b, error of b
 	inline constexpr smartDetail::Fuse<true> fuseError{};  // the error that is left
 	// two or three
 	inline constexpr smartDetail::Difference difference{}; // a - b
 	inline constexpr smartDetail::Ratio ratio{};           // a / b
 	inline constexpr smartDetail::Pick pick{};             // mask, a, b: a where the mask is not 0
+	inline constexpr smartDetail::Saxpy saxpy{};           // x, y, factor: factor * x + y
+	// one
+	inline constexpr smartDetail::Absolute abs{};
+	inline constexpr smartDetail::Root sqrt{};
+	inline constexpr smartDetail::Exponential exp{};
+	inline constexpr smartDetail::Logarithm log{};
+	inline constexpr smartDetail::Sine sin{};
+	inline constexpr smartDetail::Cosine cos{};
 	// one, and numbers
+	inline constexpr smartDetail::Power pow{};             // a to the power of a number, or of another layer
 	inline constexpr smartDetail::Scale scale{};           // a * factor, or a * factor + offset
 	inline constexpr smartDetail::Limit limit{};           // between low and high
 	inline constexpr smartDetail::Above above{};           // 1 where a > level, else 0
@@ -189,6 +209,54 @@ namespace smartDetail
 	{
 		const smartSize i = smartX();
 		if (i < out.size()) out[i] = (Out)function.call(in[in.size() == 1 ? 0 : i]...);
+	}
+
+	// matrices: x is the column, y is the row. z and w are more of them
+	template <typename T>
+	smartCompute multiplyKernel(smartView<T> a, smartView<T> b, smartView<T, smartWrite> out, bool vector)
+	{
+		smartSize i = smartX();
+		if (i >= out.size()) return;
+		T &result = out[i];
+		smartSize x = i % out.sizeX(); i /= out.sizeX();
+		smartSize y = i % out.sizeY(); i /= out.sizeY();
+		const smartSize z = i % out.sizeZ(), w = i / out.sizeZ();
+		if (vector) { y = x; x = 0; } // the result has one column, written as a 1D array
+		const T *row = &a(0, y, a.sizeZ() == 1 ? 0 : z, a.sizeW() == 1 ? 0 : w);
+		const T *column = &b(vector ? 0 : x, 0, b.sizeZ() == 1 ? 0 : z, b.sizeW() == 1 ? 0 : w);
+		const smartSize step = vector ? 1 : b.sizeX(), n = a.sizeX();
+		T sum = 0;
+		for (smartSize k = 0; k < n; k++, column += step) sum += row[k] * *column;
+		result = sum;
+	}
+	template <typename T>
+	smartCompute transposeKernel(smartView<T> in, smartView<T, smartWrite> out)
+	{
+		smartSize i = smartX();
+		if (i >= out.size()) return;
+		T &result = out[i];
+		const smartSize x = i % out.sizeX(); i /= out.sizeX();
+		const smartSize y = i % out.sizeY(); i /= out.sizeY();
+		result = in(y, x, i % out.sizeZ(), i / out.sizeZ());
+	}
+	// sums in several rounds: each element of out is the sum of every out.size()-th element
+	template <typename T, typename S>
+	smartCompute dotKernel(smartView<T> a, smartView<T> b, smartView<S, smartWrite> out)
+	{
+		const smartSize i = smartX();
+		if (i >= out.size()) return;
+		S sum = 0;
+		for (smartSize k = i; k < a.size(); k += out.size()) sum += (S)a[k] * (S)b[k];
+		out[i] = sum;
+	}
+	template <typename S, typename Out>
+	smartCompute addUpKernel(smartView<S> in, smartView<Out, smartWrite> out)
+	{
+		const smartSize i = smartX();
+		if (i >= out.size()) return;
+		S sum = 0;
+		for (smartSize k = i; k < in.size(); k += out.size()) sum += in[k];
+		out[i] = (Out)sum;
 	}
 
 	// puts an array into a larger one, starting at this position in one direction
