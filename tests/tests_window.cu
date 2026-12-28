@@ -90,6 +90,13 @@ int main()
 			image = window.image();
 			CHECK(same(image[0], make_uchar4(255, 255, 255, 255)) && same(image[1], make_uchar4(0, 0, 0, 255)));
 		}
+		smartPipeline<float> shapes; // layers that cannot be compared with the input are shown alone
+		shapes.add("planes", {2, 2, 3}, [](const smartMemory<float> &, smartMemory<float> &out) { out = {0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1}; });
+		shapes.run(first);
+		smartWindow other(64, 64, "test", false);
+		other.show(shapes, 0, 1);
+		image = other.image();
+		CHECK(image.size() == 16 && same(image[0], make_uchar4(0, 0, 0, 255)) && same(image[2], make_uchar4(255, 255, 255, 255)) && same(image[13], make_uchar4(255, 255, 255, 255)));
 		window.label("");
 
 		auto cube = smartOwn<float>(4, 4, 4);

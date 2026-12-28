@@ -3,6 +3,7 @@
  *
  *      smartSave(a, "a.png");          // 1D or 2D data as a picture
  *      smartStats s = smartMeasure(a); // s.low, s.high, s.mean, s.bad
+ *      smartSave(smartTiles(v), "v.png"); // all planes of 3D data, side by side
  */
 
 #pragma once
@@ -245,6 +246,36 @@ namespace smartDetail
 		smartStats s = smartMeasure(data);
 		return Range{low == low ? low : (float)s.low, high == high ? high : (float)s.high};
 	}
+}
+
+namespace smartDetail
+{
+	template <typename T>
+	smartCompute tilesKernel(smartView<const T> data, smartView<T> tiles, smartSize columns, T empty)
+	{
+		const smartSize i = smartX(), j = smartY();
+		if (i >= tiles.sizeX() || j >= tiles.sizeY()) return;
+		const smartSize w = data.sizeX(), h = data.sizeY(), plane = i / w + columns * (j / h);
+		tiles(i, j) = plane < data.sizeZ() * data.sizeW() ? data[i % w + w * (j % h + h * plane)] : empty;
+	}
+}
+
+// all planes of 3D or 4D data next to each other in a new 2D array, to look at them: smartSave(smartTiles(a), "a.png").
+// the first plane is at the top left. places without a plane get the value empty
+template <typename T, int location>
+[[nodiscard]] smartMemory<typename std::remove_const<T>::type, location> smartTiles(const smartMemory<T, location> &data, smartSize columns = 0, typename std::remove_const<T>::type empty = {})
+{
+	typedef typename std::remove_const<T>::type Value;
+	static_assert(location != smartHost, "Smart CUDA: copy the data to the GPU first");
+	if (data.size() == 0) smartFail("there is no data to show");
+	if (columns < 0) smartFail("the number of columns cannot be negative");
+	const smartSize planes = data.sizeZ() * data.sizeW();
+	if (columns == 0) while (columns * columns < planes) columns++;
+	if (columns > planes) columns = planes;
+	smartOnDevice on(location == smartDevice ? data.device() : smartCurrentDevice());
+	auto tiles = smartOwn<Value, location>(data.sizeX() * columns, data.sizeY() * ((planes + columns - 1) / columns));
+	smartLaunch(smartDetail::tilesKernel<Value>, tiles.shape(), data, tiles, columns, empty);
+	return tiles;
 }
 
 // saves 1D or 2D data as a .png or .ppm picture, one pixel for each element, with row 0 at the top

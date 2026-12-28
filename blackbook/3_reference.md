@@ -73,7 +73,7 @@ a = std::vector<float>(5);   // throws: "cannot copy 5 elements into 4. use slic
 | Sums, sorting, scans, filters, `smartMeasure` | any. They see all elements in memory order |
 | Pipelines | 4 with functions, 3 with kernels |
 | `smartLaunch` | 3, because CUDA has 3 directions. For 4D, use `smartFor4D`, or launch it for each `a.slice(w, 1)` |
-| Pictures and `window.show` | 2. Show a plane of a volume with `a.slice(k, 1)` |
+| Pictures and `window.show` | 2. Show a plane of a volume with `a.slice(k, 1)`, or all of them with `smartTiles(a)` |
 | `showVolume`, `smartDrawVolume` | 3. Show a moment of a 4D array with `a.slice(w, 1)` |
 
 For more than 4, combine two directions into one: `x = a + na * b`, and back with `a = x % na` and `b = x / na`.
@@ -221,6 +221,7 @@ New memory is on the current GPU. Kernels, loops and algorithms run where their 
 | `smartMeasure(a)` | a `smartStats`: `low`, `high`, `sum`, `mean`, `count`, and `bad` for NaN and infinite values, which are left out of the others |
 | `smartSave(a, "a.png", low, high, smartHeat)` | 1D or 2D data as a picture, one pixel for each element. Also `.ppm`. Without a range, from the smallest to the largest value |
 | `smartSave(picture, "a.png")` | a 2D `smartMemory<uchar4>`, with your own colors |
+| `smartTiles(a, columns, empty)` | a new 2D array with all planes of 3D or 4D data side by side, for `smartSave` or a window. Places without a plane get the value `empty` |
 
 The colors are `smartHeat`, black over purple and orange to yellow, or `smartGray`. Their type is `smartColors`, and that of the three styles for volumes `smartVolumeStyle`.
 
@@ -259,7 +260,7 @@ smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.
 | `isOpen()` | once for each frame. False when the user closes the window or presses Escape |
 | `show(a, low, high, colors)` | 1D or 2D data |
 | `show(picture)` | your own colors, `uchar4` |
-| `show(pipeline)` | the layers of a pipeline: arrow keys for the layer, space for divider or overlay, D switches a stage off, S saves |
+| `show(pipeline)` | the layers of a pipeline: arrow keys for the layer, space for divider or overlay, D switches a stage off, S saves. A layer of another shape than the input is shown alone, and 3D as tiles |
 | `showContours(a, levels, low, high, colors)` | a map with lines |
 | `showPoints(points, radius, brightness)` | also `showPoints(points, values, radius, brightness, low, high)` |
 | `showBalls(points, radius)` | also `showBalls(points, values, radius, low, high)` |
@@ -268,7 +269,7 @@ smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.
 | `overlay(data, effect)` | an effect in color on top of the data in gray |
 | `axes("x", "y", x0, x1, y0, y1)` | names and numbers around 2D data, until `noAxes()`. Also `axes3D` with `z` |
 | `label("text")` | in the corner. `\n` starts a new line, `""` removes it |
-| `label(x, y, "text")`, `label(x, y, z, "text")` | at a place in the data, until `clearLabels()` |
+| `label(x, y, "text")`, `label(x, y, z, "text")` | at a place in the data, with a small cross, until `clearLabels()`. Without the cross on a picture with your own colors |
 | `mouse(i, j)` | 2D: true while the left button is held, with the element under it |
 | `scroll()` | 2D: how far the wheel was turned since the last call |
 | `pressed(key)` | true once for each press: `'A'`, `GLFW_KEY_SPACE` |
@@ -304,15 +305,18 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 | Call | |
 |---|---|
 | `add("name", kernel, arguments...)` | a kernel with the input first, the output second, and then its arguments |
-| `add("name", function)` | any function that takes `const smartMemory<T> &in, smartMemory<T> &out` |
+| `add("name", {128, 0}, kernel, arguments...)` | the same, with an output of another shape, up to 4 directions. 0 is the same as the layer before |
+| `add("name", function)`, `add("name", {10}, function)` | any function that takes `const smartMemory<T> &in, smartMemory<T> &out` |
 | `run(input)` | runs all stages. The result is borrowed, and valid until the next run |
 | `layer(i)`, `layer("name")` | the output of a stage. 0 is the input |
-| `enable("name", false)` | switches a stage off: it passes its input on. `enabled(i)` asks |
+| `enable("name", false)` | switches a stage off: it passes its input on. `enabled(i)` asks. Not for a stage with a shape of its own: `resizes(i)` |
 | `milliseconds(i)` | the time of a stage, 0 for all |
 | `save("folder", low, high, colors)` | every layer as a picture, and `layers.txt` with values and times |
 | `size()`, `name(i)` | number of stages, and their names |
 
-* All layers have the same type and shape as the input.
+* All layers have the same type. Without a shape, a stage makes the same shape as the layer before.
+* A kernel runs once for each element of its **output**. Directions that you leave out are 1, not 0.
+* The shapes are fixed numbers. For input of another size, only what is 0 or not given changes.
 * Input on the GPU is borrowed: do not free or change it while you look at `layer(0)`. A temporary is taken over.
 * Memory passed as an extra argument is borrowed too, and must live as long as the pipeline.
 

@@ -467,6 +467,7 @@ class smartWindow
 				x = left + (m.x + 0.5f) / dataX * width;
 				y = h - bottom - height + (m.y + 0.5f) / dataY * height;
 			}
+			if (ownColors && !solid) { write((int)x, (int)y - 7, m.text, true); continue; }
 			glColor4f(1, 1, 1, 1);
 			line(x - 4, y, x + 4, y);
 			line(x, y - 4, x, y + 4);
@@ -504,7 +505,8 @@ class smartWindow
 		if (camera.zoom > 50) camera.zoom = 50;
 		scrolled = 0;
 	}
-	void show2D(smartSize x, smartSize y) { dataX = (int)x; dataY = (int)y; solid = false; bar.on = false; }
+	void show2D(smartSize x, smartSize y) { dataX = (int)x; dataY = (int)y; solid = false; bar.on = false; ownColors = false; }
+	bool ownColors = false; // show(picture): labels are text, without a cross at their place
 	static void onScroll(GLFWwindow *w, double, double y) { ((smartWindow *)glfwGetWindowUserPointer(w))->scrolled += y; }
 	smartDetail::Vector middle = {0, 0, 0}; // of the scene
 
@@ -667,6 +669,7 @@ public:
 		if (picture.size() == 0 || picture.sizeZ() > 1 || picture.sizeW() > 1) smartFail("this is not a picture");
 		smartDetail::withDevice(picture, [&](const auto &p) {
 			show2D(p.sizeX(), p.sizeY());
+			ownColors = true;
 			present(p.sizeX(), p.sizeY(), p.device(), [&](const smartMemory<uchar4> &pixels) { pixels.borrow() = p; });
 		});
 	}
@@ -734,26 +737,39 @@ public:
 		if (pressed(GLFW_KEY_RIGHT)) chosen = chosen == last ? 0 : chosen + 1;
 		if (pressed(GLFW_KEY_LEFT)) chosen = chosen == 0 ? last : chosen - 1;
 		if (pressed(GLFW_KEY_SPACE)) overlaid = !overlaid;
-		if (pressed(GLFW_KEY_D) && chosen > 0) p.enable(p.name(chosen), !p.enabled(chosen));
 		char note[64] = "";
+		if (pressed(GLFW_KEY_D) && chosen > 0)
+		{
+			if (p.resizes(chosen)) printf("%s has an output shape of its own, so it cannot be switched off\n", p.name(chosen));
+			else p.enable(p.name(chosen), !p.enabled(chosen));
+		}
 		if (pressed(GLFW_KEY_S))
 		{
 			snprintf(note, sizeof(note), "snapshot_%d", ++snapshots);
 			p.save(note, low, high);
 			printf("saved %s\n", note);
 		}
-		char line[200];
-		snprintf(line, sizeof(line), "%d/%d %s%s  %.2f ms of %.2f\n%s  %s", chosen, last, p.name(chosen), p.enabled(chosen) ? "" : " (off)",
-			chosen == 0 ? 0.0f : p.milliseconds(chosen), p.milliseconds(), overlaid ? "overlay" : "input | layer", note);
-		label(line);
 		smartMemory<T> input = p.layer(0), layer = p.layer(chosen);
+		const bool same = input.sizeX() == layer.sizeX() && input.sizeY() == layer.sizeY() && input.sizeZ() * input.sizeW() * layer.sizeZ() * layer.sizeW() == 1;
+		char line[200], shape[90];
+		snprintf(shape, sizeof(shape), "%lld x %lld x %lld", (long long)layer.sizeX(), (long long)layer.sizeY(), (long long)(layer.sizeZ() * layer.sizeW()));
+		snprintf(line, sizeof(line), "%d/%d %s%s  %.2f ms of %.2f\n%s  %s", chosen, last, p.name(chosen), p.enabled(chosen) ? "" : " (off)",
+			chosen == 0 ? 0.0f : p.milliseconds(chosen), p.milliseconds(), !same ? shape : overlaid ? "overlay" : "input | layer", note);
+		label(line);
+		if (!same) // nothing to compare with
+		{
+			if (layer.sizeZ() * layer.sizeW() > 1) show(smartTiles(layer), low, high, smartGray);
+			else show(layer, low, high, smartGray);
+			return;
+		}
 		presentTwo(input, layer, smartDetail::rangeOf(input, low, high), smartDetail::rangeOf(layer, low, high), overlaid, smartGray);
 	}
 
 	// text on top of the data, until it is changed. "" removes it
 	void label(const char *_text) { snprintf(text, sizeof(text), "%s", _text); }
 
-	// text at a position in the data, or in the scene of showPoints. stays until clearLabels()
+	// text at a position in the data, or in the scene of showPoints, with a small cross there. stays until clearLabels().
+	// on a picture with your own colors, it is only text
 	void label(float x, float y, const char *_text) { label(x, y, 0, _text); }
 	void label(float x, float y, float z, const char *_text)
 	{

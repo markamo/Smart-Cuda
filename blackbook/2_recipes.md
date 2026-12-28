@@ -949,3 +949,35 @@ p.enable("sort");
 result = p.run(image);
 ```
 With a window: `window.show(p)`. Then the arrow keys change the layer, and D switches a step off.
+
+### Let a pipeline make smaller or larger data
+Give the stage the shape of its output. The kernel then runs once for each element of the output. 0 means the same as the layer before.
+<!-- code
+auto image = smartOwn<float>(64, 48);
+smartFor2D(i, j, 64, 48, image) { image(i, j) = (float)i; };
+---
+CHECK(p.layer("half").sizeX() == 32 && p.layer("half").sizeY() == 24 && result.sizeX() == 1 && result.sizeY() == 24);
+NEAR(result.get(0, 7), 31.5, 1e-4);
+-->
+```C++
+smartCompute half(smartView<const float> in, smartView<float> out)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i >= out.sizeX() || j >= out.sizeY()) return;
+	out(i, j) = (in(2 * i, 2 * j) + in(2 * i + 1, 2 * j) + in(2 * i, 2 * j + 1) + in(2 * i + 1, 2 * j + 1)) / 4;
+}
+smartCompute averageOfRow(smartView<const float> in, smartView<float> out)
+{
+	const smartSize j = smartY();
+	if (smartX() >= out.sizeX() || j >= out.sizeY()) return;
+	float sum = 0;
+	for (smartSize i = 0; i < in.sizeX(); i++) sum += in(i, j);
+	out(0, j) = sum / in.sizeX();
+}
+
+smartPipeline<float> p;
+p.add("half", {32, 24}, half);
+p.add("averages", {1, 0}, averageOfRow);     // one for each row
+auto result = p.run(image);
+```
+A small neural network made like this is in [lesson 10](../tutorials/10_digits.md).
