@@ -36,6 +36,28 @@ smartCompute blur(smartView<const float> in, smartView<float> out, int radius)
 	out(i, j) = sum / count;
 }
 
+// the middle one of the pixels around each pixel. outlines stay sharper than with the average
+smartCompute median(smartView<const float> in, smartView<float> out, int radius)
+{
+	smartSize i = smartX(), j = smartY();
+	if (i >= in.sizeX() || j >= in.sizeY()) return;
+	int count = 0;
+	for (smartSize y = j - radius; y <= j + radius; y++)
+		for (smartSize x = i - radius; x <= i + radius; x++)
+			if (x >= 0 && y >= 0 && x < in.sizeX() && y < in.sizeY()) count++;
+	float low = -1, high = 2; // halve the range until it is found: no sorting, and no memory for it
+	for (int step = 0; step < 12; step++)
+	{
+		const float middle = (low + high) / 2;
+		int below = 0;
+		for (smartSize y = j - radius; y <= j + radius; y++)
+			for (smartSize x = i - radius; x <= i + radius; x++)
+				if (x >= 0 && y >= 0 && x < in.sizeX() && y < in.sizeY() && in(x, y) < middle) below++;
+		if (2 * below > count) high = middle; else low = middle;
+	}
+	out(i, j) = (low + high) / 2;
+}
+
 // how quickly the picture changes at each pixel
 smartCompute edges(smartView<const float> in, smartView<float> out)
 {
@@ -60,10 +82,13 @@ try
 	auto picture = smartOwn<float>(640, 480);
 
 	smartPipeline<float> p;
-	p.add("blur", blur, 3);
+	auto radius = p.knob("radius", 3, 0, 12); // the arrow keys turn it
+	auto level = p.knob("level", 0.22f, 0, 1);
+	p.add("blur", blur, radius);
+	p.alternative("blur", "median", median, radius); // V switches between them
 	p.add("smoother", blur, 2);
 	p.add("edges", edges);
-	p.add("outline", threshold, 0.22f);
+	p.add("outline", threshold, level);
 
 	if (frames > 0)
 	{
@@ -79,7 +104,11 @@ try
 	printf("drag the mouse   moves the divider between the input and the layer\n"
 		"left and right   another layer\n"
 		"space            divider, or the layer on top of the input\n"
+		"A                all layers at once\n"
 		"D                switches the layer off and on\n"
+		"up and down      turn a knob, faster with shift. tab: the next knob. R: back to its start\n"
+		"V                another version of the layer: blur, or median\n"
+		"K                keeps the settings, and compares them with the ones you try next\n"
 		"S                saves pictures of all layers\n"
 		"P                pauses\n"
 		"Escape           closes the window\n");

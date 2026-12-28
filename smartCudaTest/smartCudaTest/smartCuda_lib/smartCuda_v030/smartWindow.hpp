@@ -59,6 +59,14 @@ namespace smartDetail
 		else pixels[i] = x == how.divider ? make_uchar4(255, 160, 0, 255) : colorOf(x < how.divider ? a : b, how.colors);
 	}
 
+	// the same for two pictures
+	smartCompute dividePictures(smartView<const uchar4> before, smartView<const uchar4> now, smartView<uchar4> out, smartSize divider)
+	{
+		const smartSize i = smartX(), j = smartY();
+		if (i >= out.sizeX() || j >= out.sizeY()) return;
+		out(i, j) = i == divider ? make_uchar4(255, 160, 0, 255) : i < divider ? before(i, j) : now(i, j);
+	}
+
 	// 5 x 7 letters, from space to ~. one byte for each column, lowest bit at the top
 	inline const unsigned char *letter(char c)
 	{
@@ -89,13 +97,17 @@ class smartWindow
 
 	GLFWwindow *window = NULL;
 	char title[128];
-	char text[256] = "";                 // drawn on top of the data
+	char text[1024] = "";                // drawn on top of the data
 	bool wasPressed[GLFW_KEY_LAST + 1] = {};
 	int chosen = -1;                       // the layer of a pipeline, -1 is the last one
 	bool overlaid = false;                 // the view of a pipeline: divider or overlay
 	bool everything = false;               // all layers of a pipeline at once?
 	float divider = 0.5f;
 	int snapshots = 0;
+	int knob = 0;                          // the one that the arrow keys turn
+	double turning = 0;                    // when its key repeats next
+	const void *keptFrom = NULL;           // the pipeline whose settings are compared, NULL if none
+	smartSettings kept;
 	GenBuffers genBuffers = NULL;
 	DeleteBuffers deleteBuffers = NULL;
 	BindBuffer bindBuffer = NULL;
@@ -279,6 +291,88 @@ class smartWindow
 		present(base.sizeX(), base.sizeY(), base.device(), [&](const smartMemory<uchar4> &pixels) {
 			smartLaunch(smartDetail::composeKernel<typename std::remove_const<T>::type>, base.size(), base, effect, pixels, compose);
 		});
+	}
+
+	// ---- for show(pipeline)
+
+	template <typename T>
+	bool turnKnobs(const smartPipeline<T> &p)
+	{
+		const auto &knobs = p.knobs();
+		if (knobs.empty()) return false;
+		if (pressed(GLFW_KEY_TAB)) knob++;
+		knob %= (int)knobs.size();
+		smartDetail::Knob &k = *knobs[knob];
+		const double before = k.value, now = glfwGetTime();
+		if (pressed(GLFW_KEY_R)) k.value = k.start;
+		const bool up = pressed(GLFW_KEY_UP), down = pressed(GLFW_KEY_DOWN); // both have to be asked
+		int direction = up ? 1 : down ? -1 : 0;
+		if (direction != 0) turning = now + 0.4;
+		else if (now >= turning && wasPressed[GLFW_KEY_UP] != wasPressed[GLFW_KEY_DOWN]) // held
+		{
+			direction = wasPressed[GLFW_KEY_UP] ? 1 : -1;
+			turning = now + 0.04;
+		}
+		const bool far = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+		k.value += direction * k.step * (far ? 10 : 1);
+		if (k.value < k.low) k.value = k.low;
+		if (k.value > k.high) k.value = k.high;
+		return k.value != before;
+	}
+	// one line for each knob, or only for one
+	template <typename T>
+	std::string describeKnobs(const smartPipeline<T> &p, int only = -1) const
+	{
+		std::string all;
+		const auto &knobs = p.knobs();
+		for (int i = 0; i < (int)knobs.size() && i < 12; i++)
+		{
+			if (only >= 0 && i != only) continue;
+			char line[80], bar[13] = "";
+			const int full = (int)(10 * (knobs[i]->value - knobs[i]->low) / (knobs[i]->high - knobs[i]->low) + 0.5);
+			for (int b = 0; b < 10; b++) bar[b] = b < full ? '#' : '-';
+			snprintf(line, sizeof(line), "\n%c%-14.24s [%s] %.4g", i == knob ? '>' : ' ', knobs[i]->name.c_str(), bar, knobs[i]->value);
+			all += line;
+		}
+		return all;
+	}
+	// kept on the left, now on the right, with the same colors. or the difference on top
+	template <typename T>
+	void showChange(const smartPipeline<T> &p, const smartChange &change, float low, float high)
+	{
+		if (p.isPicture(chosen))
+		{
+			smartMemory<uchar4> before = change.before->picture(), now = p.picture(chosen), here;
+			if (now.sizeZ() * now.sizeW() > 1) { auto a = smartTiles(before), b = smartTiles(now); swap(before, a); swap(now, b); }
+			smartOnDevice on(now.device());
+			if (before.device() != now.device()) { here = before; swap(before, here); }
+			smartSize i, j;
+			if (dataX == now.sizeX() && mouse(i, j)) divider = (i + 0.5f) / dataX;
+			auto both = smartOwn<uchar4>(now.sizeX(), now.sizeY());
+			smartLaunch(smartDetail::dividePictures, both.shape(), before, now, both, (smartSize)(divider * now.sizeX()));
+			show(both);
+			return;
+		}
+		smartMemory<float> before = overlaid ? change.difference.borrow() : change.before->numbers(), now = p.numbers(chosen), here;
+		smartOnDevice on(now.device());
+		if (before.device() != now.device()) { here = before; swap(before, here); }
+		if (now.sizeZ() * now.sizeW() > 1)
+		{
+			auto a = smartTiles(before), b = smartTiles(now);
+			swap(before, a);
+			swap(now, b);
+		}
+		smartDetail::Range range = smartDetail::rangeOf(now, low, high);
+		if (overlaid)
+		{
+			const float largest = change.largest > 0 && change.largest < INFINITY ? (float)change.largest : 1;
+			presentTwo(now, before, range, smartDetail::Range{0, largest}, true, smartGray);
+			return;
+		}
+		const smartDetail::Range other = smartDetail::rangeOf(before, low, high);
+		if (other.low < range.low) range.low = other.low;
+		if (other.high > range.high) range.high = other.high;
+		presentTwo(before, now, range, range, false, smartGray);
 	}
 
 	// text and lines, in pixels from the top left corner of the window
@@ -731,6 +825,10 @@ public:
 	//     left and right  another layer            space  divider or overlay
 	//     D               switches the stage off   S      saves all layers to a new folder, snapshot_1, snapshot_2...
 	//     A               all layers at once: click one to see it
+	//     up and down     turn a knob, ten times as far with shift. tab: the next knob. R: back to its start
+	//     V               the next version of the stage
+	//     K               keeps the settings, and compares: kept on the left, now on the right. again: stops.
+	//                     while it compares, the pipeline runs three times for each frame
 	template <typename T>
 	void show(smartPipeline<T> &p, float low = NAN, float high = NAN)
 	{
@@ -741,11 +839,19 @@ public:
 		if (pressed(GLFW_KEY_LEFT)) chosen = chosen == 0 ? last : chosen - 1;
 		if (pressed(GLFW_KEY_SPACE)) overlaid = !overlaid;
 		char note[64] = "";
+		bool changed = turnKnobs(p);
+		if (pressed(GLFW_KEY_V) && p.versions(chosen) > 1) { p.choose(p.name(chosen), (p.version(chosen) + 1) % p.versions(chosen)); changed = true; }
+		if (pressed(GLFW_KEY_K))
+		{
+			if (keptFrom == &p) keptFrom = NULL;
+			else { kept = p.settings(); keptFrom = &p; }
+		}
 		if (pressed(GLFW_KEY_D) && chosen > 0)
 		{
-			if (p.canDisable(chosen)) p.enable(p.name(chosen), !p.enabled(chosen));
+			if (p.canDisable(chosen)) { p.enable(p.name(chosen), !p.enabled(chosen)); changed = true; }
 			else printf("%s makes another shape or type than it reads, so it cannot be switched off\n", p.name(chosen));
 		}
+		if (changed) p.run(); // with the same inputs
 		if (pressed(GLFW_KEY_S))
 		{
 			snprintf(note, sizeof(note), "snapshot_%d", ++snapshots);
@@ -754,11 +860,22 @@ public:
 		}
 		if (everything) { showAll(p); return; }
 
-		char line[200], shape[90] = "";
+		char line[sizeof(text)], shape[160] = "";
+		const std::string knobText = describeKnobs(p);
+		const std::string stage = std::string(p.name(chosen)) + (p.versions(chosen) > 1 ? std::string(" [") + p.versionName(chosen) + "]" : "") + (p.enabled(chosen) ? "" : " (off)");
+		if (keptFrom == &p && (p.isNumber(chosen) || p.isPicture(chosen)))
+		{
+			smartChange change = p.compare(kept, chosen);
+			snprintf(line, sizeof(line), "%d/%d %.100s\nkept %.2f ms %s now %.2f ms\n%.3g %% different, by %.3g at most%s", chosen, last, stage.c_str(),
+				change.millisecondsBefore, overlaid ? "/" : "|", change.millisecondsNow, 100.0 * (double)change.different / (double)(change.count > 0 ? change.count : 1), change.largest, knobText.c_str());
+			label(line);
+			showChange(p, change, low, high);
+			return;
+		}
 		auto describe = [&](bool same, smartSize x, smartSize y, smartSize z) {
 			if (!same) snprintf(shape, sizeof(shape), "%lld x %lld x %lld", (long long)x, (long long)y, (long long)z);
-			snprintf(line, sizeof(line), "%d/%d %.60s%s  %.2f ms of %.2f\n%s  %s", chosen, last, p.name(chosen), p.enabled(chosen) ? "" : " (off)",
-				p.milliseconds(chosen), p.milliseconds(), !same ? shape : overlaid ? "overlay" : "input | layer", note);
+			snprintf(line, sizeof(line), "%d/%d %.100s  %.2f ms of %.2f\n%s  %s%s", chosen, last, stage.c_str(),
+				p.milliseconds(chosen), p.milliseconds(), !same ? shape : overlaid ? "overlay" : "input | layer", note, knobText.c_str());
 			label(line);
 		};
 		if (p.isPicture(chosen))
@@ -802,7 +919,7 @@ public:
 		const smartDetail::Overview places = p.placesFor(w, h);
 		std::vector<Mark> mine; // the labels of the user come back after this
 		std::swap(mine, marks);
-		char all[256];
+		char all[sizeof(text)];
 		snprintf(all, sizeof(all), "%s", text);
 		text[0] = 0;
 		for (int i = 0; i <= p.size(); i++)
@@ -813,6 +930,7 @@ public:
 			snprintf(title, sizeof(title), "%.*s%s", room > 36 ? 36 : room > 0 ? room : 0, (std::string(p.name(i)) + (p.enabled(i) ? "" : " (off)")).c_str(), time);
 			label((float)places.x(i), (float)places.y(i) + 13, title);
 		}
+		if (!p.knobs().empty()) label(4, (float)h - 14, describeKnobs(p, knob).c_str() + 1);
 		smartSize i, j;
 		const bool clicked = mouse(i, j) && dataX == w && dataY == h;
 		if (clicked)

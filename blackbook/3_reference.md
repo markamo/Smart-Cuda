@@ -260,7 +260,7 @@ smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.
 | `isOpen()` | once for each frame. False when the user closes the window or presses Escape |
 | `show(a, low, high, colors)` | 1D or 2D data |
 | `show(picture)` | your own colors, `uchar4` |
-| `show(pipeline)` | the layers of a pipeline: arrow keys for the layer, A for all of them, space for divider or overlay, D switches a stage off, S saves. A layer of another shape than the input is shown alone, and 3D as tiles |
+| `show(pipeline)` | the layers of a pipeline: arrow keys for the layer, A for all of them, space for divider or overlay, D switches a stage off, S saves. Up and down turn a knob, tab chooses it and R resets it. V: the next version of a stage. K: compares with the settings of this moment. A layer of another shape than the input is shown alone, and 3D as tiles |
 | `showAll(pipeline)` | all layers at once, with their times |
 | `showContours(a, levels, low, high, colors)` | a map with lines |
 | `showPoints(points, radius, brightness)` | also `showPoints(points, values, radius, brightness, low, high)` |
@@ -317,17 +317,24 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 | `layer(l)`, `layer<U>("name")`, `layer(i)` | the output of a stage. 0 is the first input. Without `<U>`, the type is `T` |
 | `enable("name", false)` | switches a stage off: it passes its first input on. `enabled(i)` asks. Not for a stage with a shape of its own, or that changes the type: `canDisable(i)` |
 | `useDevice(gpu)`, `useDevice("name", gpu)` | the GPU for all stages, or for one. Else they run where the first input is |
+| `knob("name", start, low, high, step)` | a number that can change between runs, a `smartKnob`. Give it to `add`, or use it in a function. `knob = 5` or `turn("name", 5)`. Outside of the range is an error |
+| `alternative("stage", "version", kernel, layers..., arguments...)` | another kernel or function for a stage, with the same type of output. Without layers it reads the same one |
+| `choose("stage", "version")`, `choose("stage", 1)` | which version runs. 0 is the first, with the name of the stage |
+| `settings()`, `use(settings)` | all knobs, versions, and what is switched off, as a small `smartSettings`. `use` changes nothing if it fails |
+| `saveSettings("file")`, `loadSettings("file")` | the same as a text file |
+| `compare(settings, layer)` | runs the pipeline with these settings and with the current ones, on the same inputs. Returns a `smartChange`: `largest`, `average`, `different`, `count`, `difference`, `millisecondsBefore`, `millisecondsNow` |
 | `sync()` | the next stage that you add waits for all stages before it |
 | `wait()` | until all GPUs are done. Throws if a kernel failed |
 | `overview(width, height)` | all layers in one picture |
 | `graph()` | the plan as text for Graphviz |
 | `reads(i)` | the numbers of the layers that a stage reads |
 | `milliseconds(i)` | the time of a stage, 0 for all |
-| `save("folder", low, high, colors)` | every layer as a picture, `layers.txt` with values and times, and the plan as `pipeline.dot` |
+| `save("folder", low, high, colors)` | every layer as a picture, `layers.txt` with values and times, the plan as `pipeline.dot`, and `settings.txt` |
 | `size()`, `name(i)` | number of stages, and their names |
 
 * Without a shape, a stage makes the same shape as the first layer that it reads.
 * Two layers cannot have the same name.
+* `compare` runs everything twice, so a function with side effects does them twice. A version that uses random numbers is different each time.
 * A stage can only read layers that were added before it, so there are no circles. For feedback, copy a result and give it to an input for the next run.
 * The stages are started in the order in which you add them. Those on different GPUs run at the same time, those on one GPU one after the other.
 * A kernel runs once for each element of its **output**. Directions that you leave out are 1, not 0.

@@ -644,6 +644,115 @@ static void testPipelineGraph()
 	CHECK(next.run(moved.layer(1)).device() == there && next.layer(1).get(3) == 9);
 }
 
+// knobs, versions and settings
+static void testPipelineTuning()
+{
+	auto a = smartOwn<float>(6, 4);
+	std::vector<float> v(24);
+	for (int i = 0; i < 24; i++) v[i] = (float)i;
+	a = v;
+	smartPipeline<float> p;
+	auto plus = p.knob("plus", 1.0f, 0, 50);
+	auto level = p.knob("level", 10, 0, 100);
+	static_assert(std::is_same<decltype(level), smartKnob<int>>::value, "a knob has the type of its start");
+	auto added = p.add("added", addTo, plus);
+	auto large = p.add("large", above, added, level);          // int to float, as for normal arguments
+	auto sum = p.add("sum", mixTwo, added, p.input(), plus);
+	auto last = p.add("last", [plus](const smartMemory<float> &in, smartMemory<float> &out) { smartLaunch(addTo, in.shape(), in, out, plus * 100); });
+	CHECK(p.run(a).get(3) == 4 + 3 + 100 && p.layer(large).get(9) == 0 && p.layer(large).get(10) == 1);
+	plus = 2;
+	p.turn("level", 5);
+	CHECK(level == 5 && plus.get() == 2 && p.knobs().size() == 2 && p.knobs()[0]->step == 0.5 && p.knobs()[1]->step == 1);
+	CHECK(p.run().get(3) == 5 + 2 * 3 + 200 && p.layer(large).get(3) == 0 && p.layer(large).get(4) == 1);
+	CHECK_ERROR(plus = 51.0f);
+	CHECK_ERROR(plus = NAN);
+	CHECK_ERROR(p.turn("level", -1));
+	CHECK_ERROR(p.turn("nothing", 1));
+	CHECK_ERROR(p.knob("plus", 1, 0, 2));
+	CHECK_ERROR(p.knob("x", 5, 0, 2));
+	CHECK_ERROR((void)smartKnob<int>().get());
+	CHECK(plus == 2);
+
+	// versions
+	p.alternative("added", "twice", [](const smartMemory<float> &in, smartMemory<float> &out) { smartLaunch(mixTwo, in.shape(), in, in, out, 1.0f); });
+	p.alternative("sum", "other", mixTwo, p.input(), p.input(), 3.0f); // reads other layers
+	CHECK(p.versions(1) == 2 && p.version(1) == 0 && p.versions(2) == 1 && p.versions(0) == 0 && std::string(p.versionName(1)) == "added");
+	CHECK(p.run().get(3) == 5 + 2 * 3 + 200);                  // nothing is chosen yet
+	const smartSettings first = p.settings();
+	p.choose("added", "twice");
+	CHECK(p.run().get(3) == 6 + 6 + 200 && std::string(p.versionName(1)) == "twice");
+	p.choose("sum", 1);
+	p.run();
+	CHECK(p.layer(sum).get(3) == 3 + 9 && p.reads(3) == std::vector<int>({0, 0}));
+	CHECK_ERROR(p.choose("sum", 2));
+	CHECK_ERROR(p.choose("sum", "nothing"));
+	CHECK_ERROR(p.alternative("sum", "other", mixTwo, p.input(), p.input(), 3.0f)); // the name is used
+	CHECK_ERROR(p.alternative("sum", "x", addTo, 3.0f));               // reads one layer instead of two
+	CHECK_ERROR(p.alternative("sum", "x", mixTwo, sum, p.input(), 1.0f)); // itself
+	CHECK_ERROR(p.alternative("large", "x", addTo, 1.0f));             // another type
+	CHECK_ERROR(p.alternative("nothing", "x", addTo, 1.0f));
+	const auto after = p.add("after", addTo, 0.0f);                    // add() still adds
+	CHECK(p.size() == 5 && p.versions(5) == 1 && p.reads(5) == std::vector<int>({4}));
+
+	// comparing: both run on the same input, and the current settings stay
+	p.run();
+	const float now = p.layer(sum).get(3);
+	smartChange change = p.compare(first, sum);
+	CHECK(change.count == 24 && change.different == 23 && change.largest == 23 - 2 && p.layer(sum).get(3) == now); // 3 v + 2 before, 4 v now: v = 2 is the same
+	CHECK(change.difference.get(5) == 3 && change.difference.sizeX() == 6 && change.before->numbers().get(5) == 17);
+	CHECK(fabs(change.average - (2 + 1 + 21 * 22 / 2) / 24.0) < 1e-6);
+	CHECK(change.millisecondsBefore > 0 && change.allMillisecondsNow >= change.millisecondsNow);
+	CHECK(p.compare(p.settings(), "after").different == 0 && p.compare(first, 0).different == 0);
+	CHECK(p.compare(first, "large").largest == 1);                     // int
+	{
+		smartPipeline<float> bad;
+		auto shift = bad.knob("shift", 0.0f, 0, 1);
+		bad.add("nan", [shift](const smartMemory<float> &in, smartMemory<float> &out) { std::vector<float> x((size_t)in.size(), 1.0f); if (shift > 0) x[2] = NAN; out = x; });
+		bad.run(a);
+		const auto good = bad.settings();
+		shift = 1;
+		CHECK(bad.compare(good, 1).different == 1 && bad.compare(good, 1).largest == INFINITY);
+		CHECK(bad.compare(bad.settings(), 1).different == 0);          // NaN in both
+	}
+
+	// settings
+	p.enable("added", false);
+	p.saveSettings("test_settings.txt");
+	const float saved = p.run().get(7);
+	p.use(first);
+	CHECK(p.enabled(1) && p.version(3) == 0 && p.run().get(7) != saved);
+	p.loadSettings("test_settings.txt");
+	CHECK(!p.enabled(1) && p.version(1) == 1 && p.version(3) == 1 && p.run().get(7) == saved);
+	smartSettings wrong = first;
+	wrong.stages.push_back({"nothing", "x", true});
+	CHECK_ERROR(p.use(wrong));
+	CHECK(!p.enabled(1) && p.version(3) == 1);                         // nothing changed
+	CHECK_ERROR(p.compare(wrong, sum));
+	CHECK(p.run().get(7) == saved);
+	for (const char *text : {"knob\tplus\n", "knob\tplus\t3x\n", "hello\n", "stage\tsum\tmaybe\tsum\n", "knob\tplus\t99\n"})
+	{
+		FILE *f = fopen("test_settings.txt", "w");
+		fputs(text, f);
+		fclose(f);
+		CHECK_ERROR(p.loadSettings("test_settings.txt"));
+	}
+	CHECK(plus == 2);
+	remove("test_settings.txt");
+	CHECK_ERROR(p.loadSettings("test_settings.txt"));
+	p.save("test_graph");                                              // also writes the settings
+	p.use(first);
+	p.loadSettings("test_graph/settings.txt");
+	CHECK(p.version(3) == 1);
+	(void)last; (void)after;
+
+	if (smartDeviceCount() < 2) return;
+	p.use(first);
+	p.useDevice("added", smartCurrentDevice() == 0 ? 1 : 0);
+	p.run();
+	p.enable("added", false); // now its layer is on this GPU, and was on the other one
+	CHECK(p.compare(first, "added").largest == 2);
+}
+
 // one array for the CPU and the GPU
 static void testUnified()
 {
@@ -748,7 +857,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testPipelineGraph(); testUnified(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testPipelineGraph(); testPipelineTuning(); testUnified(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

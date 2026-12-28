@@ -154,6 +154,19 @@ p.layer(both).get(0, 0);                  // or by name, with the type if it is 
 ```
 The type of a layer is the type of its kernel's output. A stage without layers in its call reads the stage before. Names must be different. `run` returns the last layer, or empty memory if that has another type: then use `p.layer(...)`. `p.useDevice(1)` or `p.useDevice("soft", 1)`, before `run`, chooses the GPU, and data is copied to where it is needed. `p.wait()` waits for all GPUs. Stages wait for their inputs by themselves. Only if a function uses something that the pipeline does not know: `p.sync()` before `add` lets the next stage wait for all before it. `p.graph()` is the plan as Graphviz text.
 
+Trying things out:
+```C++
+auto radius = p.knob("radius", 3, 0, 20);        // start, lowest, highest. give it to add() like a number, or use it in a function
+p.add("blur", blur, p.input(), radius);
+p.alternative("blur", "median", median, radius); // another kernel for this stage. name the layers again if it reads several
+auto before = p.settings();                      // knobs, versions, and what is switched off. no data
+radius = 8;                                      // or p.turn("radius", 8). used by the next run
+p.choose("blur", "median");                      // the first version has the name of the stage: p.choose("blur", "blur")
+smartChange c = p.compare(before, "edges");      // runs both on the same input. c.largest, c.average, c.different, c.count, c.millisecondsBefore, c.millisecondsNow
+p.use(before);                                   // back. also p.saveSettings("a.txt"), p.loadSettings("a.txt")
+```
+In `window.show(p)`, up and down turn a knob, V changes the version, and K compares with the settings at that moment.
+
 Without a shape, a layer has the shape of the first layer that it reads. A kernel runs once for each element of its output, so check against `out`. The input is borrowed if it is on the GPU: do not free or change it while you look at `layer(0)`. A temporary is taken over. Memory passed as an extra argument is borrowed too, and must live as long as the pipeline. Also: `p.enable("scale", false)` (it passes its first input on. not for a stage with a shape, or that changes the type), `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
 
 ## Live view (optional, needs GLFW)

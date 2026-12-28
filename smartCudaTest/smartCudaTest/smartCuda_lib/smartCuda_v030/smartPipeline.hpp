@@ -14,6 +14,14 @@
  *      auto lines = p.add("edges", edges, p.input());
  *      p.add("mix", mix, soft, lines, 0.5f);          // and join: several inputs, then the output, then the rest
  *
+ *      auto radius = p.knob("radius", 3, 0, 20);      // a number that you can turn while it runs
+ *      p.add("blur", blur, radius);
+ *      p.alternative("blur", "median", median, radius); // another kernel for the same stage
+ *      auto before = p.settings();                    // knobs, versions, and what is switched off
+ *      radius = 8;
+ *      p.choose("blur", "median");
+ *      p.compare(before, "edges").largest;            // runs both on the same input
+ *
  *      p.layer("blur");                        // the output of any stage
  *      p.save("snapshots");                    // every layer as a picture, and a table of their values
  *
@@ -26,6 +34,7 @@
 #include "smartImage.hpp"
 #include "smartTimer.hpp"
 #include <cctype>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -55,9 +64,59 @@ struct smartLayer
 
 namespace smartDetail
 {
+	struct Knob { std::string name; double value, start, low, high, step; };
+	struct AnyLayer;
+}
+
+// a number that can change between two runs, from p.knob(). give it to a stage like a normal argument,
+// or use it in a function as a number. a copy is the same knob
+template <typename T>
+class smartKnob
+{
+	std::shared_ptr<smartDetail::Knob> knob;
+	template <typename U> friend class smartPipeline;
+	explicit smartKnob(std::shared_ptr<smartDetail::Knob> k) : knob(std::move(k)) {}
+public:
+	smartKnob() {}
+	T get() const { if (!knob) smartFail("this knob is empty. make it with p.knob()"); return (T)knob->value; }
+	operator T() const { return get(); }
+	smartKnob &operator=(T value)
+	{
+		(void)get();
+		if (!((double)value >= knob->low && (double)value <= knob->high)) smartFail("%s goes from %g to %g, not to %g", knob->name.c_str(), knob->low, knob->high, (double)value);
+		knob->value = (double)value;
+		return *this;
+	}
+};
+
+// what can be changed in a pipeline between two runs: from p.settings(), and back with p.use()
+struct smartSettings
+{
+	struct Knob { std::string name; double value; };
+	struct Stage { std::string name, version; bool on; };
+	std::vector<Knob> knobs;
+	std::vector<Stage> stages;
+};
+
+// how a layer changed, from p.compare()
+struct smartChange
+{
+	double largest = 0, average = 0;           // the differences. infinite if only one of the two is NaN or infinite
+	smartSize different = 0, count = 0;        // how many elements are not the same, of how many
+	float millisecondsBefore = 0, millisecondsNow = 0;           // of this stage
+	float allMillisecondsBefore = 0, allMillisecondsNow = 0;     // of the pipeline
+	smartMemory<float> difference;             // for each element, for smartSave or a window
+	std::shared_ptr<smartDetail::AnyLayer> before;
+};
+
+namespace smartDetail
+{
 	// an extra argument, kept until the stage runs. memory is borrowed: it must live as long as the pipeline
 	template <typename A> A hold(const A &value) { return value; }
 	template <typename T, int location> smartMemory<T, location> hold(const smartMemory<T, location> &memory) { return memory.borrow(); }
+	// and its value when the stage runs
+	template <typename A> const A &current(const A &value) { return value; }
+	template <typename T> T current(const smartKnob<T> &knob) { return knob.get(); }
 
 	template <typename T> struct TypeOf { static const char tag; }; // its address says which type a layer has
 	template <typename T> const char TypeOf<T>::tag = 0;
@@ -79,6 +138,22 @@ namespace smartDetail
 	{
 		const smartSize i = smartX();
 		if (i < out.size()) out[i] = (float)in[i];
+	}
+
+	smartAnywhere double apart(double a, double b) { return a == b || (a != a && b != b) ? 0 : a > b ? a - b : b - a; }
+	smartAnywhere double apart(uchar4 a, uchar4 b)
+	{
+		const double x = apart((double)a.x, (double)b.x), y = apart((double)a.y, (double)b.y), z = apart((double)a.z, (double)b.z);
+		return x > y ? (x > z ? x : z) : (y > z ? y : z);
+	}
+	template <typename T>
+	smartCompute differenceKernel(smartView<const T> before, smartView<const T> now, smartView<float> difference, smartView<float> different)
+	{
+		const smartSize i = smartX();
+		if (i >= now.size()) return;
+		const double d = apart(before[i], now[i]);
+		difference[i] = (float)d;
+		different[i] = d == 0 ? 0.0f : 1.0f;
 	}
 
 	// a moment on one GPU
@@ -108,6 +183,8 @@ namespace smartDetail
 		virtual smartStats measure() const = 0;
 		virtual smartMemory<float> numbers() const = 0;     // to look at
 		virtual smartMemory<uchar4> picture() const = 0;
+		virtual std::shared_ptr<AnyLayer> copy() const = 0;
+		virtual void compare(const AnyLayer &before, smartChange &change) const = 0;
 		bool empty() const { smartSize n[4]; shape(n); return n[0] * n[1] * n[2] * n[3] == 0; }
 	};
 
@@ -185,6 +262,34 @@ namespace smartDetail
 			if constexpr (std::is_same<T, uchar4>::value) return memory.borrow();
 			else smartFail("a layer of %s is not a picture", typeName);
 		}
+		std::shared_ptr<AnyLayer> copy() const override
+		{
+			std::shared_ptr<LayerOf<T>> result(new LayerOf<T>());
+			smartOnDevice on(memory.device());
+			auto fresh = memory.copy();
+			swap(result->memory, fresh);
+			return result;
+		}
+		void compare(const AnyLayer &other, smartChange &change) const override
+		{
+			if constexpr (std::is_arithmetic<T>::value || std::is_same<T, uchar4>::value)
+			{
+				const smartMemory<T> &old = static_cast<const LayerOf<T> &>(other).memory;
+				if (old.sizeX() != memory.sizeX() || old.sizeY() != memory.sizeY() || old.sizeZ() != memory.sizeZ() || old.sizeW() != memory.sizeW()) smartFail("the two versions have different shapes");
+				smartOnDevice on(memory.device());
+				smartMemory<T> here;
+				if (old.device() != memory.device()) here = old; // a stage that was off can show a layer of another GPU
+				change.difference = smartOwn<float>(memory.sizeX(), memory.sizeY(), memory.sizeZ(), memory.sizeW());
+				auto different = smartOwn<float>(memory.size());
+				smartLaunch(differenceKernel<T>, memory.size(), here.size() > 0 ? here : old, memory, change.difference, different);
+				const smartStats s = smartMeasure(change.difference);
+				change.count = memory.size();
+				change.different = (smartSize)(smartMeasure(different).sum + 0.5);
+				change.largest = s.bad > 0 ? INFINITY : s.high;
+				change.average = s.bad > 0 ? INFINITY : s.mean;
+			}
+			else smartFail("layers of %s cannot be compared", typeName);
+		}
 	};
 
 	struct Step
@@ -205,7 +310,7 @@ namespace smartDetail
 		template <size_t... i, size_t... h>
 		void call(AnyLayer *const *in, const smartMemory<Out> &out, std::index_sequence<i...>, std::index_sequence<h...>)
 		{
-			launch(out.shape(), memoryOf<In>(*in[i])..., out, std::get<h>(held)...);
+			launch(out.shape(), memoryOf<In>(*in[i])..., out, current(std::get<h>(held))...);
 		}
 		template <typename... A> void launch(smartShape shape, const A &...arguments) { smartLaunch(kernel, shape, arguments...); }
 	};
@@ -298,10 +403,13 @@ namespace smartDetail
 template <typename T = float>
 class smartPipeline
 {
+	struct Version { std::string name; std::shared_ptr<smartDetail::Step> step; std::vector<int> reads; };
 	struct Node // an input, or a stage and its output
 	{
 		char name[64];
-		std::unique_ptr<smartDetail::Step> step; // none: an input
+		std::vector<Version> versions;           // step and reads are those of the chosen one
+		int version = 0;
+		std::shared_ptr<smartDetail::Step> step; // none: an input
 		std::unique_ptr<smartDetail::AnyLayer> layer;
 		std::vector<int> reads;
 		bool enabled = true;
@@ -318,6 +426,8 @@ class smartPipeline
 	int device = -1;         // -1: where the first input is
 	bool syncNext = false, ran = false;
 	long long runs = 0;
+	int into = -1;           // the stage that gets another version, while it is added
+	std::vector<std::shared_ptr<smartDetail::Knob>> allKnobs;
 
 	template <typename U>
 	Node &addNode(const char *name)
@@ -364,14 +474,26 @@ class smartPipeline
 	smartLayer<Out> connect(const char *name, const smartLayerShape *shape, std::tuple<In...>, smartLayer<Out>, std::vector<int> reads, std::unique_ptr<smartDetail::Step> step)
 	{
 		if (shape) for (smartSize n : shape->n) if (n < 0) smartFail("stage %s: sizes cannot be negative", name);
+		if (reads.empty() && into >= 0) reads = nodes[into].reads;
 		if (reads.empty()) reads.push_back(last);
+		if (reads.size() != sizeof...(In)) smartFail("%s needs %d layers, but its stage reads %d. name them", name, (int)sizeof...(In), (int)reads.size());
 		const void *types[] = {&smartDetail::TypeOf<In>::tag...};
 		const char *names[] = {smartDetail::nameOf<In>()...};
 		for (size_t i = 0; i < reads.size(); i++)
 			if (nodes[reads[i]].layer->type != types[i]) smartFail("stage %s reads %s, but %s is %s", name, names[i], nodes[reads[i]].name, nodes[reads[i]].layer->typeName);
+		if (into >= 0) // another version of a stage
+		{
+			Node &node = nodes[into];
+			for (int from : reads) if (from >= into) smartFail("%s cannot read %s, which is not before its stage", name, nodes[from].name);
+			if (node.layer->type != &smartDetail::TypeOf<Out>::tag) smartFail("%s makes %s, but its stage %s makes %s", name, smartDetail::nameOf<Out>(), node.name, node.layer->typeName);
+			for (const Version &version : node.versions) if (version.name == name) smartFail("stage %s already has a version called %s", node.name, name);
+			node.versions.push_back({name, std::shared_ptr<smartDetail::Step>(std::move(step)), std::move(reads)});
+			return {into, this};
+		}
 		Node &node = addNode<Out>(name);
 		node.step = std::move(step);
 		node.reads = std::move(reads);
+		node.versions.push_back({node.name, node.step, node.reads});
 		node.sync = syncNext;
 		syncNext = false;
 		if (shape) { node.resizes = true; node.shape = *shape; }
@@ -486,6 +608,147 @@ public:
 	template <typename Function, typename... From, typename = typename NoPointer<Function>::type>
 	auto add(const char *name, smartLayerShape shape, Function function, const smartLayer<From> &...from) { return addFunction(name, &shape, std::move(function), from...); }
 
+	// ---- trying things out
+
+	// a number that can change between two runs, for example with the arrow keys in a window. give it to stages as an argument.
+	//     auto radius = p.knob("radius", 3, 0, 20);
+	//     p.add("blur", blur, radius);
+	//     radius = 5;                              or p.turn("radius", 5)
+	// step is what one key press changes. 0: 1 for whole numbers, and else 1 % of the way
+	template <typename V> smartKnob<V> knob(const char *name, V start, double low, double high, double step = 0)
+	{
+		static_assert(std::is_arithmetic<V>::value, "Smart CUDA: a knob is a number");
+		for (const auto &k : allKnobs) if (k->name == name) smartFail("this pipeline already has a knob called %s", name);
+		if (!(low < high) || !((double)start >= low && (double)start <= high) || !(step >= 0)) smartFail("knob %s: it needs low < high, and must start between them", name);
+		if (step == 0) step = std::is_integral<V>::value ? 1 : (high - low) / 100;
+		allKnobs.push_back(std::make_shared<smartDetail::Knob>(smartDetail::Knob{name, (double)start, (double)start, low, high, step}));
+		return smartKnob<V>(allKnobs.back());
+	}
+	void turn(const char *name, double value)
+	{
+		smartDetail::Knob &k = findKnob(name);
+		if (!(value >= k.low && value <= k.high)) smartFail("%s goes from %g to %g, not to %g", name, k.low, k.high, value);
+		k.value = value;
+	}
+	const std::vector<std::shared_ptr<smartDetail::Knob>> &knobs() const { return allKnobs; }
+
+	// another kernel or function for a stage that exists. choose() switches between them. the first version has the name of the stage.
+	//     p.alternative("blur", "median", median, radius);
+	// it reads the same layer as the stage. if it needs several, or others, name them as in add()
+	template <typename Function, typename... A>
+	void alternative(const char *stage, const char *version, Function function, const A &...arguments)
+	{
+		struct Into { int &i; ~Into() { i = -1; } } done{into};
+		into = findStage(stage);
+		if constexpr (std::is_pointer<Function>::value) addKernel(version, NULL, function, arguments...);
+		else addFunction(version, NULL, std::move(function), arguments...);
+	}
+	void choose(const char *stage, const char *version)
+	{
+		const int i = findStage(stage);
+		choose(stage, findVersion(i, version));
+	}
+	void choose(const char *stage, int version)
+	{
+		const int i = findStage(stage);
+		Node &node = nodes[i];
+		if (version < 0 || version >= (int)node.versions.size()) smartFail("stage %s has versions 0 to %d, not %d", stage, (int)node.versions.size() - 1, version);
+		node.version = version;
+		node.step = node.versions[version].step;
+		node.reads = node.versions[version].reads;
+		if (!canDisable(i)) node.enabled = true;
+	}
+	int versions(int i) const { return i >= 0 && i < (int)nodes.size() ? (int)nodes[i].versions.size() : 0; }
+	int version(int i) const { return versions(i) > 0 ? nodes[i].version : 0; }
+	const char *versionName(int i) const { return versions(i) > 0 ? nodes[i].versions[nodes[i].version].name.c_str() : ""; }
+
+	// all knobs, versions, and what is switched off. it is small, and holds no data
+	smartSettings settings() const
+	{
+		smartSettings s;
+		for (const auto &k : allKnobs) s.knobs.push_back({k->name, k->value});
+		for (int i = 0; i < (int)nodes.size(); i++) if (nodes[i].step) s.stages.push_back({nodes[i].name, versionName(i), nodes[i].enabled});
+		return s;
+	}
+	// back to these. what is not in them stays as it is. if something is wrong with them, nothing changes
+	void use(const smartSettings &s)
+	{
+		const smartSettings old = settings();
+		try { apply(s); }
+		catch (...) { apply(old); throw; }
+	}
+	void saveSettings(const char *path) const
+	{
+		const smartSettings s = settings();
+		std::string all;
+		char number[40];
+		auto plain = [](const std::string &name) { if (name.find_first_of("\t\r\n") != std::string::npos) smartFail("a name with a tab or a new line cannot be saved"); return name; };
+		for (const auto &k : s.knobs) { snprintf(number, sizeof(number), "%.17g", k.value); all += "knob\t" + plain(k.name) + "\t" + number + "\n"; }
+		for (const auto &stage : s.stages) all += "stage\t" + plain(stage.name) + "\t" + (stage.on ? "on" : "off") + "\t" + plain(stage.version) + "\n";
+		FILE *file = fopen(path, "w");
+		if (file == NULL) smartFail("cannot write %s", path);
+		const bool written = fwrite(all.data(), 1, all.size(), file) == all.size();
+		if (fclose(file) != 0 || !written) smartFail("cannot write %s", path);
+	}
+	void loadSettings(const char *path)
+	{
+		FILE *file = fopen(path, "r");
+		if (file == NULL) smartFail("cannot open %s", path);
+		std::string all;
+		char part[1024];
+		for (size_t n; (n = fread(part, 1, sizeof(part), file)) > 0;) all.append(part, n);
+		fclose(file);
+		smartSettings s;
+		int number = 0;
+		for (size_t at = 0; at < all.size();)
+		{
+			size_t end = all.find('\n', at);
+			if (end == std::string::npos) end = all.size();
+			std::string line = all.substr(at, end - at);
+			at = end + 1;
+			number++;
+			if (!line.empty() && line.back() == '\r') line.pop_back();
+			if (line.empty()) continue;
+			std::vector<std::string> words(1);
+			for (char c : line) if (c == '\t') words.emplace_back(); else words.back() += c;
+			char *rest = NULL;
+			if (words.size() == 3 && words[0] == "knob" && !words[2].empty())
+			{
+				s.knobs.push_back({words[1], strtod(words[2].c_str(), &rest)});
+				if (*rest == 0) continue;
+			}
+			else if (words.size() == 4 && words[0] == "stage" && (words[2] == "on" || words[2] == "off")) { s.stages.push_back({words[1], words[3], words[2] == "on"}); continue; }
+			smartFail("line %d of %s is not a setting: %s", number, path, line.c_str());
+		}
+		use(s);
+	}
+
+	// how different is a layer with other settings? runs the pipeline twice, with these settings and then with the current ones,
+	// on the same inputs. functions with side effects do them twice too
+	smartChange compare(const smartSettings &before, int i)
+	{
+		checkLayer(i);
+		const smartSettings now = settings();
+		smartChange change;
+		try
+		{
+			use(before);
+			run();
+			change.before = nodes[source(i)].layer->copy();
+			change.millisecondsBefore = i > 0 ? milliseconds(i) : 0;
+			change.allMillisecondsBefore = milliseconds();
+		}
+		catch (...) { use(now); throw; }
+		use(now);
+		run();
+		change.millisecondsNow = i > 0 ? milliseconds(i) : 0;
+		change.allMillisecondsNow = milliseconds();
+		nodes[source(i)].layer->compare(*change.before, change);
+		return change;
+	}
+	smartChange compare(const smartSettings &before, const char *name) { return compare(before, find(name)); }
+	template <typename U> smartChange compare(const smartSettings &before, const smartLayer<U> &which) { return compare(before, indexOf(which)); }
+
 	// a stage that is switched off passes its first input on
 	void enable(const char *name, bool on = true)
 	{
@@ -597,6 +860,25 @@ public:
 	}
 
 private:
+	smartDetail::Knob &findKnob(const std::string &name) const
+	{
+		for (const auto &k : allKnobs) if (k->name == name) return *k;
+		smartFail("this pipeline has no knob called %s", name.c_str());
+	}
+	int findVersion(int i, const std::string &version) const
+	{
+		for (size_t v = 0; v < nodes[i].versions.size(); v++) if (nodes[i].versions[v].name == version) return (int)v;
+		smartFail("stage %s has no version called %s", nodes[i].name, version.c_str());
+	}
+	void apply(const smartSettings &s)
+	{
+		for (const auto &k : s.knobs) turn(k.name.c_str(), k.value);
+		for (const auto &stage : s.stages)
+		{
+			choose(stage.name.c_str(), stage.version.c_str());
+			enable(stage.name.c_str(), stage.on);
+		}
+	}
 	bool severalDevices(int home) const
 	{
 		for (const Node &node : nodes) if (node.step ? node.device >= 0 && node.device != home : node.layer->device() != home) return true;
@@ -743,7 +1025,7 @@ public:
 		return text + "}\n";
 	}
 
-	// writes every layer of the last run to a folder: 00_input.png, 01_blur.png..., layers.txt with their values and pipeline.dot, the graph.
+	// writes every layer of the last run to a folder: 00_input.png, 01_blur.png..., layers.txt with their values pipeline.dot, the graph, and settings.txt, for loadSettings().
 	// without a range, each picture uses its own smallest and largest values
 	void save(const char *folder, float low = NAN, float high = NAN, smartColors colors = smartGray) const
 	{
@@ -760,6 +1042,8 @@ public:
 		const std::string text = graph();
 		const bool written = fwrite(text.data(), 1, text.size(), dot) == text.size();
 		if (fclose(dot) != 0 || !written) smartFail("cannot write to the folder %s", folder);
+		snprintf(path, sizeof(path), "%s/settings.txt", folder);
+		saveSettings(path);
 		snprintf(path, sizeof(path), "%s/layers.txt", folder);
 		FILE *table = fopen(path, "w");
 		if (table == NULL) smartFail("cannot write to the folder %s", folder);
@@ -773,6 +1057,7 @@ public:
 				for (char *c = file; *c; c++) if (!isalnum((unsigned char)*c) && *c != '-') *c = '_';
 				std::string from;
 				for (int k : nodes[i].reads) from += (from.empty() ? "" : ", ") + std::string(name(k));
+				if (versions(i) > 1) from += "  [" + std::string(versionName(i)) + "]";
 				if (!enabled(i)) from += "  (off)";
 				const smartStats s = nodes[source(i)].layer->measure();
 				const float ms = i == 0 ? 0.0f : milliseconds(i);

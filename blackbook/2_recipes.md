@@ -1036,6 +1036,44 @@ smartFor(i, 256, weights) { weights[i] = 7; };
 float after = p.run().get(0);                 // with the same inputs, and their new values
 ```
 
+### Try other numbers and other kernels, and compare
+<!-- code
+auto image = smartOwn<float>(64, 64);
+smartFor(i, 64 * 64, image) { image[i] = (float)(i % 7); };
+---
+CHECK(change.count == 64 * 64 && change.largest == 9 && change.different == 2925);
+CHECK(p.layer("stronger").get(1) == 2 && factor == 2);
+-->
+```C++
+smartCompute stronger(smartView<const float> in, smartView<float> out, float factor)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * factor;
+}
+smartCompute steeper(smartView<const float> in, smartView<float> out, float factor)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * in(i, j) - in(i, j) * factor;
+}
+
+smartPipeline<float> p;
+auto factor = p.knob("factor", 2.0f, 0, 10);         // start, lowest, highest
+p.add("stronger", stronger, factor);
+p.alternative("stronger", "steeper", steeper, factor);
+p.run(image);
+
+auto before = p.settings();                          // knobs, versions, and what is switched off
+factor = 4;
+p.choose("stronger", "steeper");
+smartChange change = p.compare(before, "stronger");  // runs both on the same input
+printf("%lld different, by %g at most. %g ms, was %g ms\n", (long long)change.different, change.largest, change.millisecondsNow, change.millisecondsBefore);
+
+p.saveSettings("better.txt");
+p.use(before);                                       // back again
+p.run();
+```
+`change.difference` has the difference of each element, for `smartSave` or a window. In `window.show(p)` you do all of this with keys: up and down, V and K.
+
 ### Run branches on several GPUs, and wait for all
 <!-- code
 auto image = smartOwn<float>(64, 64);
