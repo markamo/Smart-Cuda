@@ -970,10 +970,14 @@ public:
 		return now && !before;
 	}
 
-	// true while the left mouse button is held over the data, with the position in the data
-	bool mouse(smartSize &i, smartSize &j)
+	// true as long as a key is down: held(GLFW_KEY_LEFT_SHIFT), held('W')
+	bool held(int key) const { return key >= 0 && key <= GLFW_KEY_LAST && glfwGetKey(window, key) == GLFW_PRESS; }
+
+	// true while the left mouse button is held over the data, with the position in the data.
+	// or another button: GLFW_MOUSE_BUTTON_RIGHT. -1: always, for what is under the mouse
+	bool mouse(smartSize &i, smartSize &j, int button = GLFW_MOUSE_BUTTON_LEFT)
 	{
-		if (nx == 0 || solid || glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) return false;
+		if (nx == 0 || solid || (button >= 0 && glfwGetMouseButton(window, button) != GLFW_PRESS)) return false;
 		double x, y;
 		int w, h, fw, fh;
 		glfwGetCursorPos(window, &x, &y);

@@ -271,9 +271,10 @@ smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.
 | `axes("x", "y", x0, x1, y0, y1)` | names and numbers around 2D data, until `noAxes()`. Also `axes3D` with `z` |
 | `label("text")` | in the corner. `\n` starts a new line, `""` removes it |
 | `label(x, y, "text")`, `label(x, y, z, "text")` | at a place in the data, with a small cross, until `clearLabels()`. Without the cross on a picture with your own colors |
-| `mouse(i, j)` | 2D: true while the left button is held, with the element under it |
+| `mouse(i, j)` | 2D: true while the left button is held, with the element under it. `mouse(i, j, GLFW_MOUSE_BUTTON_RIGHT)`: another button. `mouse(i, j, -1)`: without one |
 | `scroll()` | 2D: how far the wheel was turned since the last call |
 | `pressed(key)` | true once for each press: `'A'`, `GLFW_KEY_SPACE` |
+| `held(key)` | true as long as the key is down, for example to fly |
 | `save("a.png")` | the colors, one pixel for each element |
 | `image()` | the same as a `std::vector<uchar4>` |
 | `saveWindow("a.png")` | the whole window, with axes and text |

@@ -247,6 +247,7 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | Example | Live | Checks itself |
 |---|---|---|
 | [Ocean](examples/ocean.cu) | `./build/oceanExample`: 262 144 waves, change the wind | `check` compares it with the theory of waves, and its FFT with cuFFT |
+| **[Flood](examples/flood.cu)** | `./build/floodExample`: break a dam and fly over the valley, in 3D | `check` compares it with exact solutions for dam breaks and rain |
 | [Galaxies, n-body](examples/nbody.cu) | `./build/nbodyExample`: 16 384 bodies | the energy must stay the same |
 | [Flow, CFD](examples/cfd.cu) | `./build/cfdExample`: draw obstacles with the mouse | `check` compares two cases with published results |
 | [Fluid](examples/fluid.cu) | `./build/fluidExample`: stir it with the mouse | no cell gains or loses fluid |
@@ -259,6 +260,22 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Pipeline](examples/pipeline.cu) | `./build/pipelineExample`: outlines of cells in a noisy picture | |
 | [Universes](examples/universes.cu) | `./build/universesExample`: the terrain of an optimization with 17 parameters | `check` compares it with the real terrains |
 | [Loops](examples/loop.cu), [benchmark](examples/benchmark.cu) | `./build/loopExample`, `./build/benchmarkExample` | |
+
+### A dam breaks
+![A valley with a dam, the flood in the town, and when the water came](docs/flood.png)
+
+`./build/floodExample` computes a flood on 1.5 million cells and draws it in 3D, live. Fly with W, A, S, D and the mouse, and press X to break the dam. With the right mouse button you build your own dams, F fills their lakes, and `./build/floodExample N36W113.hgt` does it in the Grand Canyon, or on any other SRTM elevation file.
+
+It solves the shallow water equations, and `check` compares them with exact solutions:
+
+| | |
+|---|---|
+| A dam break onto wet and onto dry ground | 0.2 and 0.3 % off with 2000 cells |
+| A lake between hills | stays at rest: slower than 0.1 mm/s |
+| A wave between hills | loses less than 0.0001 % of its water in 5000 steps |
+| Rain on a slope, against Manning's formula | depth 4 % off, and the rain that falls runs off |
+
+One step takes 0.12 ms on a TITAN RTX. It is made to understand floods, not to plan for them: that needs measured river beds, calibration and an approved model. [Lesson 12](tutorials/12_flood.md) explains how it works.
 
 ### Seeing an optimization with 17 parameters
 ![The guessed terrain of two parameters, the same ground in other universes, and all pairs of parameters](docs/universes.png)
@@ -299,6 +316,7 @@ The 2D plot is already good for the general shape. The guess is mostly better at
 | **[9. An ocean](tutorials/9_ocean.md)** | A complete program with an FFT: wave theory, cuFFT, sharp crests, light on water |
 | **[10. A network that reads digits](tutorials/10_digits.md)** | A neural network as a pipeline: from PyTorch to four kernels |
 | **[11. From terrain to rivers](tutorials/11_rivers.md)** | A pipeline with branches and joins, like GStreamer: where does the rain go? |
+| **[12. A flood in 3D](tutorials/12_flood.md)** | Shallow water on real terrain, exact checks, and drawing it with one ray for each pixel |
 
 ![Two galaxies before, during and after they meet](docs/nbody.png)
 
