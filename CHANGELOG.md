@@ -23,6 +23,7 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `showBalls` and `smartDrawBalls`: solid balls. `window.show(picture)`: your own colors. `window.scroll()`: the mouse wheel.
 - `tutorials`: seven lessons, from memory to a complete graphics pipeline and flow simulation.
 - `examples/fluid.cu` (stir it with the mouse), `examples/mandelbrot.cu`, `examples/particles.cu` (colliding balls) and `examples/cfd.cu` (vortices behind a cylinder, compared with published results).
+- `examples/universes.cu`: the terrain of an optimization with many parameters, guessed from its trials. Reads your own trials too.
 - `examples/nbody.cu` (colliding galaxies), `examples/volume.cu` and `examples/contours.cu`.
 - `smartPipeline`: runs a chain of your own kernels, and keeps every layer to look at. It borrows input that is on the GPU. `examples/pipeline.cu` finds the outlines of cells in a noisy picture.
 - `compare`, `overlay`, `label` and `pressed` in `smartWindow`, and a view of all stages of a pipeline.
