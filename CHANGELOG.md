@@ -1,6 +1,62 @@
 # Changelog
 
-## 0.2.1 (unreleased)
+## 0.3.0 (December 2026)
+
+Tested on Linux with GCC, CUDA 12.0 and 13.1. Not yet tested on Windows.
+
+A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. Needs C++17.
+
+- Operators for pipelines: `p.add` also takes a function of single values, and runs it for every element of any number of layers. `smartOps` has 26 of them, such as `average`, `blend` and `fuse`. Your own are a struct, a lambda, or `smartCall<name>`.
+- `p.stack`, `p.split`, `p.part` and `p.resize`: layers as planes of one array and back, and other sizes. `p.joinX` to `p.joinW`: layers next to each other.
+- `p.multiply`, `p.transpose` and `p.dot` for matrices and vectors.
+- A stage can read more than 16 layers.
+- `examples/fusion.cu`: one rain map from radar, gauges and a forecast, compared with the true rain.
+- Pipelines with branches and joins: `add` returns a layer that other stages can read. Layers can have different types, and there can be several inputs: `p.input<int>("name")` and `p.setInput`.
+- `p.knob`: numbers that you can turn while a pipeline runs. `p.addVersion` and `p.chooseVersion`: several versions of a stage. `p.settings`, `p.useSettings`, `p.saveSettings` and `p.loadSettings` keep them, and `p.compare` runs two of them on the same input. All with keys in `window.show(p)`.
+- `p.sync()`, `p.wait()` and `p.useDevice("stage", gpu)`: stages on several GPUs at the same time. `p.graph()` draws the plan with Graphviz, and `p.overview(w, h)` all layers in one picture.
+- `window.showAll(p)`, or the key A in `window.show(p)`: all layers at once.
+- Two layers of a pipeline cannot have the same name any more.
+- `examples/flood.cu`: a live flood in 3D, on a made-up valley or real elevation data: break dams, build new ones, let it rain. Compared with exact solutions. Tutorial 12 explains it.
+- `window.held(key)`, and `window.mouse(i, j, button)` for other buttons.
+- `examples/rivers.cu`: from terrain to rivers, lakes and catchments, on real elevation data. Tutorial 11 explains it.
+- `smartOwn`, `smartKeep` and `smartBorrow`: memory that knows who frees it.
+- `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
+- `smartUnified`: memory that the CPU and the GPUs use directly.
+- `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing. `smartView<T>` is read-only, `smartView<T, smartWrite>` can be written.
+- `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
+- The same program can be compiled for the CPU with any C++17 compiler, without CUDA. Kernels run on all cores with OpenMP. All hardware calls are in one file for each target.
+- Pipeline stages can make another shape: `p.add("small", {320, 240}, smaller)`. `smartTiles(a)` lays the planes of 3D data side by side.
+- `examples/digits.cu`: a small neural network that reads digits you draw, with every layer on the screen. `examples/digits_train.py` trains it with PyTorch.
+- `blackbook/7_from_v0.2.md`: how to switch from v0.2, with old and new code side by side.
+- `a.peek()`: the live state, read-only. `a.copy()`: a snapshot as a new array. Both, and `borrow`, also take a part: `(start, count)`.
+- `smartFor3D` and `smartFor4D`, also as `smartForOn3D` and `smartForOn4D`.
+- `blackbook`: everything in one place, also as a PDF: cheat sheet, recipes, reference, the same six live programs in plain CUDA, Thrust and Smart CUDA, and mistakes. Its code is tested.
+- `smartFor` and `smartFor2D`: a for loop that runs on the GPU, also with a `std::vector`. `smartForOn` chooses the GPU or the CPU, checks if the steps depend on each other, and runs loops with some dependencies in groups or waves.
+- `benchmarks/compare`: the same programs in plain CUDA, Thrust and Smart CUDA: a blur, and six problems with checked results and times.
+- `smartCompute` and `smartAnywhere`: words for kernels and for functions that kernels can call, on every target.
+- `smartCuda_algorithms.h`: `smartSum`, `smartLowest`, `smartHighest`, `smartSort`, `smartScan` and `smartFilter`.
+- `smartTimer`, `smartBenchmark` with a check of the results and a CSV report, and `smartLabel` for NVIDIA Nsight.
+- `benchmarks/speed` compares the speed with plain CUDA and Thrust.
+- `AGENTS.md`: the whole API on one page, for AI agents. `benchmarks/agents` compares it with plain CUDA.
+- `smartWindow` in `smartCuda_window.h`: shows 1D and 2D data live. Optional, needs GLFW and OpenGL. `examples/heat.cu` is a live heat simulation.
+- 3D in `smartWindow`: `showPoints` and `showVolume` (glow, surface or voxels), turned and zoomed with the mouse. `showContours` for 2D data. `axes`, `axes3D` with numbers and a color bar, labels at positions in the data, and `saveWindow`.
+- `smartDrawPoints`, `smartDrawVolume` and `smartDrawContours`: the same pictures without a window.
+- `showBalls` and `smartDrawBalls`: solid balls. `window.show(picture)`: your own colors. `window.scroll()`: the mouse wheel.
+- `tutorials`: seven lessons, from memory to a complete graphics pipeline and flow simulation.
+- `examples/fluid.cu` (stir it with the mouse), `examples/mandelbrot.cu`, `examples/particles.cu` (colliding balls) and `examples/cfd.cu` (vortices behind a cylinder, compared with published results).
+- `examples/universes.cu`: the terrain of an optimization with many parameters, guessed from its trials. Reads your own trials too.
+- `examples/ocean.cu`: an ocean of 262 144 waves with an FFT, compared with the theory of waves. Uses cuFFT if it is there.
+- Two tutorials that build a complete program: colliding galaxies and an ocean. The README now starts with v0.3, and v0.2 has [its own page](docs/v0.2.md).
+- `examples/nbody.cu` (colliding galaxies), `examples/volume.cu` and `examples/contours.cu`.
+- `smartPipeline`: runs a chain of your own kernels, and keeps every layer to look at. It borrows input that is on the GPU. `examples/pipeline.cu` finds the outlines of cells in a noisy picture.
+- `compare`, `overlay`, `label` and `pressed` in `smartWindow`, and a view of all stages of a pipeline.
+- `smartSave` writes arrays as PNG or PPM pictures, and `smartMeasure` gives their smallest, largest and average value. Neither needs a window.
+- Faster compilation, by avoiding large standard headers and Thrust: 2.9 s instead of 4.9 s for a small program, and 4.8 s instead of 14.8 s for the heat example.
+- `swap(a, b)`: exchanges two arrays without copying.
+- `smartOnDevice`: uses a GPU until the end of the scope.
+- Mistakes that used to crash or leak are reported: accidental copies and CPU memory passed to a kernel do not compile; wrong sizes, wrong kinds of pointer and double cleaning throw a `smartError`; kept memory that was never cleaned is listed when the program ends.
+
+## 0.2.1 (28 December 2026)
 
 Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Windows.
 
