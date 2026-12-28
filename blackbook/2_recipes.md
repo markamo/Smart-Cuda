@@ -1044,6 +1044,29 @@ p.run(image);
 ```
 Values that are NaN count as missing, and `fuse`, `blend`, `average`, `largest`, `smallest` and `first` leave them out.
 
+### Calculate with matrices
+<!-- code
+auto matrix = smartOwn<float>(3, 2), vector = smartOwn<float>(3);
+matrix = {1, 2, 3, 4, 5, 6};
+vector = {1, 0, 2};
+---
+CHECK(p.layer(product).get(0) == 7 && p.layer(product).get(1) == 16 && fabs(p.layer(length).get(0) - 17.464249f) < 1e-4);
+CHECK(fabs(p.layer(unit).get(1) - 0.916157f) < 1e-5 && p.layer(square).sizeX() == 2 && p.layer(square).get(0, 0) == 14 && p.layer(square).get(1, 0) == 32);
+-->
+```C++
+smartPipeline<float> p;
+auto a = p.input();                                          // 3 columns, 2 rows
+auto v = p.input<float>("v");                                // 3 elements
+auto product = p.multiply("product", a, v);                  // 2 elements
+auto length = p.add("length", smartOps::sqrt, p.dot("dot", product, product));
+auto unit = p.add("unit", smartOps::ratio, product, length); // the same direction, with length 1
+
+auto square = p.multiply("square", a, p.transpose("turned", a)); // 2 x 2
+p.setInput(v, vector);
+p.run(matrix);
+```
+For element by element, use `smartOps::product`. For large matrices, [cuBLAS](3_reference.md#matrices) is faster.
+
 ### Stack layers, or join them side by side
 `stack` adds a direction, like a pile of sheets. `joinX`, `joinY`, `joinZ` and `joinW` make a direction longer that is already there.
 <!-- code

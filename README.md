@@ -423,6 +423,7 @@ Give `add` a function of single values, and it runs for every element of any num
 ```C++
 auto model = p.resize("forecast", coarse, radar);                 // the same shape as the radar
 p.add("mean", smartOps::average, radar, gauges, model);      // missing values (NaN) are left out
+p.add("mix", smartOps::blend, radar, model, trust);               // radar * trust + model * (1 - trust), with a trust for each element
 p.add("rain", smartOps::fuse, radar, radarError, gauges, gaugeError, model, modelError);
 p.add("mine", smartCall<mix>, radar, gauges, 0.5f);           // your own: smartAnywhere float mix(float, float, float)
 
@@ -430,7 +431,7 @@ auto all = p.stack("all", radar, gauges, model);                  // three plane
 auto parts = p.split("part", all, 3);                             // and back, without a copy
 auto wide = p.joinX("wide", radar, model);                        // side by side. joinY: one below the other
 ```
-There are 18 [operators](blackbook/3_reference.md#operators), and your own are as fast as a kernel written by hand.
+`p.multiply`, `p.transpose` and `p.dot` calculate with [matrices](blackbook/3_reference.md#matrices). There are 26 [operators](blackbook/3_reference.md#operators), and your own are as fast as a kernel written by hand.
 
 The picture is from the [fusion example](examples/fusion.cu), `./build/fusionExample`. It makes one rain map from a noisy radar that sees nothing behind a mountain, from 60 rain gauges, and from a coarse forecast. The true rain is known, because it is made up: the typical error is 1.50, 1.43 and 1.00 mm/h for each of them, 0.78 for their average, and 0.73 for `fuse`, which also tells how sure it is at each place.
 

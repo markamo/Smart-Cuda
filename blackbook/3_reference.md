@@ -371,11 +371,14 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 | `sum`, `product` | of any number of layers. Missing if one value is missing |
 | `average`, `largest`, `smallest` | of any number of layers. Missing values are left out |
 | `first` | the first layer that has a value here: `radar, gauges, forecast` |
-| `blend` | layers, then a weight for each: `a, b, 0.3f, 0.7f`. The weight of a missing value goes to the others |
+| `blend` | layers, then a weight for each: `a, b, 0.3f, 0.7f`. Weights can be layers too, with a weight for each element: `a, b, w` is `a * w + b * (1 - w)`, and `a, b, wa, wb` is `a * wa + b * wb`. If the last weight is left out, it is 1 minus the others. The weight of a missing value goes to the others |
 | `fuse` | value, error, value, error...: the less certain a value is, the less it counts |
 | `fuseError` | the same layers: the error that is left |
 | `difference`, `ratio` | `a - b`, `a / b` |
+| `saxpy` | `x, y, factor`: `factor * x + y` |
 | `pick` | `mask, a, b`: `a` where the mask is not 0, else `b` |
+| `abs`, `sqrt`, `exp`, `log`, `sin`, `cos` | of one layer |
+| `pow` | `a, exponent`: a number, or another layer |
 | `scale` | `a, factor`, or `a, factor, offset` |
 | `limit` | `a, low, high`: never below or above |
 | `above`, `below` | `a, level`: 1 or 0, as a mask of `int` |
@@ -394,6 +397,22 @@ Your own function works in the same way, in three forms:
 * All layers need the same shape, or a single element, which is then used everywhere.
 * One stage can read about 100 layers. For more, use `stack`.
 * `fuse` expects standard deviations that are independent of each other. Inputs with the same mistake, for example from the same instrument, make it too sure. An error of 0 means exact, and a value with an error of NaN is left out.
+
+Add, subtract, multiply and divide element by element are `sum`, `difference`, `product` and `ratio`. A weighted sum is `blend`.
+
+### Matrices
+`x` is the column, and `y` is the row. In 3D and 4D, each plane is a matrix, and all are calculated at once.
+
+| Call | |
+|---|---|
+| `multiply("c", a, b)` | matrix times matrix: `a.sizeX()` must be `b.sizeY()`. The result has the rows of `a` and the columns of `b`. If one of them is a single matrix, it is used for all of the other |
+| `multiply("c", a, v)` | matrix times vector, if `v` is 1D with `a.sizeX()` elements. The result is 1D |
+| `transpose("t", a)` | rows become columns |
+| `dot("d", a, b)` | the sum of `a * b` over all elements, as a layer with one element. Added up as `double`, whole numbers as 64-bit |
+
+* The result of `dot` can be given to an operator with any other layer: `add("unit", smartOps::ratio, a, length)`.
+* `multiply` is simple, and good for small matrices. For 1024 x 1024, NVIDIA's cuBLAS is about 10 times faster. Call it in a function of your own: `add("c", [](const smartMemory<float> &a, const smartMemory<float> &b, smartMemory<float> &c) { ... }, a, b)`. Its matrices start with the columns, so exchange `a` and `b`.
+* For solving equations, inverses and eigenvalues, use cuSOLVER in the same way.
 
 ### Shapes of layers
 | Call | |

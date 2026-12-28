@@ -6,8 +6,9 @@ Tested on Linux with GCC, CUDA 12.0 and 13.1. Not yet tested on Windows.
 
 A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. Needs C++17.
 
-- Operators for pipelines: `p.add` also takes a function of single values, and runs it for every element of any number of layers. `smartOps` has 18 of them, such as `average`, `blend` and `fuse`. Your own are a struct, a lambda, or `smartCall<name>`.
+- Operators for pipelines: `p.add` also takes a function of single values, and runs it for every element of any number of layers. `smartOps` has 26 of them, such as `average`, `blend` and `fuse`. Your own are a struct, a lambda, or `smartCall<name>`.
 - `p.stack`, `p.split`, `p.part` and `p.resize`: layers as planes of one array and back, and other sizes. `p.joinX` to `p.joinW`: layers next to each other.
+- `p.multiply`, `p.transpose` and `p.dot` for matrices and vectors.
 - A stage can read more than 16 layers.
 - `examples/fusion.cu`: one rain map from radar, gauges and a forecast, compared with the true rain.
 - Pipelines with branches and joins: `add` returns a layer that other stages can read. Layers can have different types, and there can be several inputs: `p.input<int>("name")` and `p.setInput`.

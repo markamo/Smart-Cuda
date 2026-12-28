@@ -227,6 +227,116 @@ void testJoin()
 	}
 }
 
+void testBlend()
+{
+	smartPipeline<float> p;
+	auto a = p.input(), b = p.input<float>("b"), w = p.input<float>("w"), v = p.input<float>("v");
+	p.add("one", smartOps::blend, a, b, w);                 // a * w + b * (1 - w), for each element
+	p.add("both", smartOps::blend, a, b, w, v);
+	p.add("three", smartOps::blend, a, b, b, w, v);         // the third gets 1 - w - v
+	p.add("number", smartOps::blend, a, b, 0.25f);
+	auto how = p.knob("how", 0.25f, 0, 1);
+	p.add("knob", smartOps::blend, a, b, how);
+	auto x = smartOwn<float>(2, 2), y = smartOwn<float>(2, 2), wx = smartOwn<float>(2, 2), wy = smartOwn<float>(2, 2);
+	x = {10, 10, 10, NAN}; y = {20, 20, NAN, 20}; wx = {0, 0.25f, 0.5f, 0.5f}; wy = {2, 0.5f, 0.5f, 0.25f};
+	p.setInput(b, y); p.setInput(w, wx); p.setInput(v, wy);
+	p.run(x);
+	auto is = [&](const char *name, const Floats &expected) { const bool good = same(p.layer(name).toVector(), expected, 1e-5f); if (!good) printf("%s is wrong\n", name); return good; };
+	CHECK(is("one", {20, 17.5f, 10, 20}) && is("both", {40, 12.5f, 10, 15}) && is("three", {20, 17.5f, 10, 20}));
+	CHECK(is("number", {17.5f, 17.5f, 10, 20}) && is("knob", {17.5f, 17.5f, 10, 20}));
+}
+
+void testMath()
+{
+	smartPipeline<float> p;
+	auto a = p.input(), b = p.input<float>("b");
+	auto n = p.input<int>("n");
+	namespace op = smartOps;
+	p.add("saxpy", op::saxpy, a, b, 3.0f);
+	p.add("abs", op::abs, a); p.add("sqrt", op::sqrt, b); p.add("exp", op::exp, a); p.add("log", op::log, b);
+	p.add("sin", op::sin, a); p.add("cos", op::cos, a); p.add("pow", op::pow, b, 2); p.add("root", op::sqrt, n);
+	auto whole = p.add("whole", op::abs, n);
+	auto x = smartOwn<float>(3), y = smartOwn<float>(3);
+	auto z = smartOwn<int>(3);
+	x = {-1, 0, 2}; y = {1, 4, 9}; z = {4, 16, 25};
+	p.setInput(b, y); p.setInput(n, z);
+	p.run(x);
+	auto is = [&](const char *name, const Floats &expected) { const bool good = same(p.layer(name).toVector(), expected, 1e-5f); if (!good) printf("%s is wrong\n", name); return good; };
+	CHECK(is("saxpy", {-2, 4, 15}) && is("abs", {1, 0, 2}) && is("sqrt", {1, 2, 3}) && is("pow", {1, 16, 81}) && is("root", {2, 4, 5}));
+	CHECK(is("exp", {0.36787944f, 1, 7.3890561f}) && is("log", {0, 1.3862944f, 2.1972246f}) && is("sin", {-0.84147098f, 0, 0.90929743f}) && is("cos", {0.54030231f, 1, -0.41614684f}));
+	CHECK(p.layer(whole).get(2) == 25);
+}
+
+template <typename T> void testMatrices()
+{
+	// columns and rows of a, columns of b, and how many matrices of both
+	const int sizes[][7] = {{3, 2, 4, 1, 1, 1, 1}, {1, 5, 3, 1, 1, 1, 1}, {7, 1, 1, 1, 1, 1, 1}, {40, 33, 21, 3, 1, 3, 1}, {5, 6, 7, 2, 3, 1, 1}, {5, 6, 7, 1, 1, 2, 3}, {130, 70, 90, 1, 1, 1, 1}};
+	for (const auto &s : sizes)
+	{
+		smartPipeline<T> p;
+		auto second = p.template input<T>("second");
+		auto c = p.multiply("c", p.input(), second);
+		auto t = p.transpose("t", c);
+		auto back = p.transpose("back", t);
+		auto a = smartOwn<T, smartHost>(s[0], s[1], s[3], s[4]), b = smartOwn<T, smartHost>(s[2], s[0], s[5], s[6]);
+		for (int i = 0; i < a.size(); i++) a(i) = (T)(i * 7919 % 13 - 6);
+		for (int i = 0; i < b.size(); i++) b(i) = (T)(i * 104729 % 11 - 5);
+		p.setInput(second, b);
+		p.run(a);
+		const auto result = p.layer(c), turned = p.layer(t);
+		const std::vector<T> v = result.toVector(), u = turned.toVector();
+		const int nz = std::max(s[3], s[5]), nw = std::max(s[4], s[6]);
+		CHECK(result.sizeX() == s[2] && result.sizeY() == s[1] && result.sizeZ() == nz && result.sizeW() == nw && turned.sizeX() == s[1] && turned.sizeY() == s[2]);
+		int wrong = 0;
+		for (int w = 0; w < nw; w++) for (int z = 0; z < nz; z++) for (int y = 0; y < s[1]; y++) for (int x = 0; x < s[2]; x++)
+		{
+			T sum = 0; // small whole numbers, so also float is exact
+			for (int k = 0; k < s[0]; k++) sum += a(k, y, s[3] == 1 ? 0 : z, s[4] == 1 ? 0 : w) * b(x, k, s[5] == 1 ? 0 : z, s[6] == 1 ? 0 : w);
+			const int plane = s[1] * s[2] * (z + nz * w);
+			wrong += v[x + s[2] * y + plane] != sum || u[y + s[1] * x + plane] != sum;
+		}
+		CHECK(wrong == 0 && p.layer(back).toVector() == v);
+	}
+	smartPipeline<T> p; // matrix times vector, and dot
+	auto v = p.template input<T>("v");
+	auto c = p.multiply("c", p.input(), v);
+	auto d = p.dot("d", c, c);
+	auto unit = p.add("unit", smartOps::ratio, c, d);
+	auto m = smartOwn<T>(3, 2), w = smartOwn<T>(3), wrong = smartOwn<T>(4);
+	m = {1, 2, 3, 4, 5, 6}; w = {1, 0, 2};
+	p.setInput(v, w);
+	p.run(m);
+	CHECK(p.layer(c).toVector() == (std::vector<T>{7, 16}) && p.layer(c).sizeX() == 2 && p.layer(d).size() == 1 && p.layer(d).get(0) == 305);
+	CHECK(fabs(p.layer(unit).get(1) - 16.0 / 305) < 1e-6);
+	p.setInput(v, wrong);
+	CHECK_ERROR(p.run(m));
+}
+void testDot()
+{
+	for (int count : {1, 127, 16384, 16385, 3000001})
+	{
+		smartPipeline<int> p;
+		auto numbers = p.add("numbers", smartOps::convert<float>, p.input());
+		auto whole = p.dot("whole", p.input(), p.input());
+		auto real = p.dot("real", numbers, numbers);
+		static_assert(std::is_same<decltype(whole), smartLayer<long long>>::value && std::is_same<decltype(real), smartLayer<float>>::value, "types");
+		auto a = smartOwn<int>(count);
+		std::vector<int> v(count);
+		long long expected = 0;
+		for (int i = 0; i < count; i++) { v[i] = i % 1000 - 300; expected += (long long)v[i] * v[i]; }
+		a = v;
+		p.run(a);
+		p.run(a);
+		CHECK(p.layer(whole).get(0) == expected && p.layer(real).get(0) == (float)expected);
+	}
+	smartPipeline<float> p;
+	auto b = p.input<float>("b");
+	p.dot("d", p.input(), b);
+	auto x = smartOwn<float>(4), y = smartOwn<float>(5);
+	p.setInput(b, y);
+	CHECK_ERROR(p.run(x));
+}
+
 // the same as resizeKernel, written in the simplest way
 double at(const Floats &v, const smartSize *n, const smartSize *m, const smartSize *i, bool nearest)
 {
@@ -315,7 +425,7 @@ int main()
 {
 	try
 	{
-		testOperators(); testFuse(); testOwnFunctions(); testStackAndSplit(); testManyLayers(); testJoin(); testResize(); testDevicesAndCompare();
+		testOperators(); testFuse(); testOwnFunctions(); testStackAndSplit(); testManyLayers(); testJoin(); testBlend(); testMath(); testMatrices<float>(); testMatrices<int>(); testMatrices<double>(); testDot(); testResize(); testDevicesAndCompare();
 		smartWait();
 	}
 	catch (const std::exception &e) { printf("FAILED: %s\n", e.what()); failures++; }
