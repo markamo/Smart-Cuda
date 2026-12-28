@@ -101,7 +101,8 @@ Compile with `-lglfw -lGL` at the end. `smartSum` needs the first header as well
 ### 4. Where to go next
 * **Learn it step by step:** the [tutorials](tutorials/README.md) start with memory and end with two complete programs.
 * **See a complete program explained:** [colliding galaxies](tutorials/8_nbody.md) or [an ocean](tutorials/9_ocean.md), from the formula to the window.
-* **Look something up:** [AGENTS.md](AGENTS.md) is the whole library on one page. It is written for AI agents, and works for people too.
+* **Look something up:** [the blackbook](blackbook/README.md) has everything: a cheat sheet, recipes, the reference, and what goes wrong. Also as a [PDF](blackbook/Smart-CUDA-Blackbook.pdf).
+* **Coming from CUDA or Thrust?** [The same six live programs](blackbook/4_three_ways.md), each written in all three.
 
 ## The whole library in ten minutes
 
@@ -113,11 +114,22 @@ Compile with `-lglfw -lGL` at the end. `smartSum` needs the first header as well
 | `auto b = smartBorrow(pointer, x, y);` | someone else. For memory of other code |
 
 * Up to 4 dimensions. Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartOwn<T, smartUnified>(n)`, `smartBorrow<smartHost>(pointer, n)`.
-* `slice(start, count)` borrows a part: elements in 1D, rows in 2D, planes in 3D. A slice or `borrow()` must not be used after the memory is freed.
+* `start` and `count` are elements in 1D, rows in 2D, planes in 3D, and volumes in 4D.
+* What is live must not be used after the memory is freed.
 * `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
 
 ### Moving data: `=`
-**A copy is a snapshot, a borrow is the live state.** `before = now;` keeps this moment. `now.borrow()` always shows the current values.
+**A copy is a snapshot, a borrow is the live state:**
+
+| | All of it | A part |
+|---|---|---|
+| The live state, which you can change | `a.borrow()` | `a.borrow(start, count)`, the same as `a.slice(start, count)` |
+| The live state, read-only | `a.peek()` | `a.peek(start, count)` |
+| A snapshot, as a new array | `a.copy()` | `a.copy(start, count)` |
+| A snapshot, into an array that exists | `b = a;` | `b = a.slice(start, count);` |
+
+**Does `=` copy?** Look at what is on the left. `b = ...` copies into an array that exists. `auto x = ...` only gives a name to what the right side says: `auto x = a.borrow();` is live, and `auto x = a.copy();` is a snapshot.
+
 
 * `=` always copies data, between any two places, and the sizes must match. A `std::vector` works on the right side.
 * `toVector()` copies everything to the CPU, and `get(i)` one element.
@@ -144,6 +156,7 @@ std::vector<float> a(n), b(n), c(n);
 float factor = 2;
 smartFor(i, n, a, b, c) { c[i] = a[i] * factor + b[i]; };              // note the ; at the end
 smartFor2D(i, j, w, h, in, out) { out(i, j) = in(i, j) * 2; };
+smartFor3D(i, j, k, nx, ny, nz, in, out) { out(i, j, k) = in(i, j, k) * 2; };       // and smartFor4D
 ```
 After the size come the names of the arrays that the loop uses, up to 8. Everything else, such as `factor`, is copied into the loop and cannot be changed there. With nvcc, add `--extended-lambda`. With CMake, this is automatic.
 
@@ -161,7 +174,7 @@ After the size come the names of the arrays that the loop uses, up to 8. Everyth
 
 So it pays if there is a lot of work for each element, or if the data stays on the GPU.
 
-**Choosing where it runs:** `smartForOn(place, i, n, ...)` and `smartForOn2D(place, i, j, w, h, ...)`:
+**Choosing where it runs:** `smartForOn(place, i, n, ...)`, and `smartForOn2D`, `smartForOn3D` and `smartForOn4D`:
 
 | Place | |
 |---|---|
@@ -169,7 +182,7 @@ So it pays if there is a lot of work for each element, or if the data stays on t
 | `smartCores` | on all cores of the CPU. With nvcc and without CMake, add `-Xcompiler -fopenmp -lgomp` |
 | `smartInOrder` | on one core, step by step, like a normal `for` |
 | `smartOrderCheck` | in order, and once more backwards: an error if the results are different |
-| `smartGroups(d)` | step `i` may use results of step `i - d` and before: `d` steps at a time. In 2D, `d` rows at a time |
+| `smartGroups(d)` | step `i` may use results of step `i - d` and before: `d` steps at a time. In 2D, `d` rows at a time, in 3D planes, and in 4D volumes |
 | `smartWave()` | 2D: a step may use the results to the left, above, and above left. One diagonal at a time |
 
 In a program compiled by nvcc, light loops on the CPU are much slower than a normal `for`, because the compiler cannot simplify them. The CPU places are for comparing, checking and heavy loops.
@@ -400,7 +413,11 @@ The same small program, which copies a picture to the GPU, blurs it and copies i
 | Use memory of other code | pointer | wrapped pointer | `smartBorrow` |
 | See the data live | build it yourself | build it yourself | `window.show(a)` |
 
-**Six more problems, side by side:** [the code of all three](benchmarks/compare/README.md), with results that are checked against a normal loop. Times contain all copies:
+**Want to compare the details?** [Six complete programs with a live window](blackbook/4_three_ways.md), each written in plain CUDA, Thrust and Smart CUDA. They draw the same pictures:
+
+![Two waves, a flame, two patterns, sorting, a mosaic, bodies](docs/compare.png)
+
+**The speed of six problems:** [the code of all three](benchmarks/compare/README.md), with results that are checked against a normal loop. Times contain all copies:
 
 | | Lines: plain CUDA | Thrust | Smart CUDA | Time: plain CUDA | Thrust | Smart CUDA |
 |---|---|---|---|---|---|---|

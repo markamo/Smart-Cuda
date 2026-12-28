@@ -14,6 +14,8 @@ Each one is a short text and a complete program. Do them in order, or start with
 | [8. Colliding galaxies](8_nbody.md) | A complete n-body program, step by step: formula, kernel, check, window, speed |
 | [9. An ocean](9_ocean.md) | A complete program with an FFT: wave theory, cuFFT, sharp crests, light on water |
 
+To look something up later, use the [blackbook](../blackbook/README.md).
+
 ## Before you start
 From the folder of the repository:
 ```
