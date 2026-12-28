@@ -175,6 +175,7 @@ int main()
 		}
 		smartSize mi, mj;
 		CHECK(!window.mouse(mi, mj)); // the mouse turns the scene instead
+		CHECK(!window.mouse(mi, mj, -1) && !window.held('W') && !window.held(-5) && !window.held(100000));
 		CHECK_ERROR(window.showVolume(smartMemory<float>()));
 		window.saveWindow("smartWindow_test.ppm");
 		FILE *f = fopen("smartWindow_test.ppm", "rb");

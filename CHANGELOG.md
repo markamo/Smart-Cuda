@@ -9,6 +9,8 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `p.sync()`, `p.wait()` and `p.useDevice("stage", gpu)`: stages on several GPUs at the same time. `p.graph()` draws the plan with Graphviz, and `p.overview(w, h)` all layers in one picture.
 - `window.showAll(p)`, or the key A in `window.show(p)`: all layers at once.
 - Two layers of a pipeline cannot have the same name any more.
+- `examples/flood.cu`: a live flood in 3D, on a made-up valley or real elevation data: break dams, build new ones, let it rain. Compared with exact solutions. Tutorial 12 explains it.
+- `window.held(key)`, and `window.mouse(i, j, button)` for other buttons.
 - `examples/rivers.cu`: from terrain to rivers, lakes and catchments, on real elevation data. Tutorial 11 explains it.
 - `smartOwn`, `smartKeep` and `smartBorrow`: memory that knows who frees it.
 - `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
