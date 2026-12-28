@@ -14,6 +14,10 @@
  *      auto lines = p.add("edges", edges, p.input());
  *      p.add("mix", mix, soft, lines, 0.5f);          // and join: several inputs, then the output, then the rest
  *
+ *      p.add("sum", smartOps::sum, soft, lines); // a function of single values, for every element
+ *      auto both = p.stack("both", soft, lines);      // layers as planes of one array, and p.split() back
+ *      p.resize("small", soft, {320, 240});
+ *
  *      auto radius = p.knob("radius", 3, 0, 20);      // a number that you can turn while it runs
  *      p.add("blur", blur, radius);
  *      p.addVersion("blur", "median", median, radius); // another kernel for the same stage
@@ -32,9 +36,11 @@
 #pragma once
 
 #include "smartImage.hpp"
+#include "smartOperators.hpp"
 #include "smartTimer.hpp"
 #include <cctype>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -296,6 +302,8 @@ namespace smartDetail
 	{
 		virtual ~Step() {}
 		virtual void run(AnyLayer *const *in, AnyLayer &out) = 0;
+		virtual void shape(AnyLayer *const *in, smartSize *n) const { in[0]->shape(n); } // of its output, if add() was not given one
+		virtual bool share(AnyLayer *const *, AnyLayer &) { return false; }              // true: the output is a part of an input, so there is nothing to run
 	};
 	template <typename T> smartMemory<T> &memoryOf(AnyLayer &layer) { return static_cast<LayerOf<T> &>(layer).memory; }
 
@@ -324,6 +332,127 @@ namespace smartDetail
 		void run(AnyLayer *const *in, AnyLayer &out) override { call(in, memoryOf<Out>(out), std::index_sequence_for<In...>()); }
 		template <size_t... i>
 		void call(AnyLayer *const *in, smartMemory<Out> &out, std::index_sequence<i...>) { function(static_cast<const smartMemory<In> &>(memoryOf<In>(*in[i]))..., out); }
+	};
+
+	// a function of single values, for each element of its layers
+	template <typename In, typename Out, typename Function, typename Held> struct ElementStep;
+	template <typename... In, typename Out, typename Function, typename... Held>
+	struct ElementStep<std::tuple<In...>, Out, Function, std::tuple<Held...>> : Step
+	{
+		Function function;
+		std::tuple<Held...> held;
+		ElementStep(const Function &f, std::tuple<Held...> &&h) : function(f), held(std::move(h)) {}
+		void shape(AnyLayer *const *in, smartSize *n) const override
+		{
+			int from = -1; // the first layer with more than one element
+			for (int i = 0; i < (int)sizeof...(In); i++)
+			{
+				smartSize m[4];
+				in[i]->shape(m);
+				if (m[0] * m[1] * m[2] * m[3] == 1) continue;
+				if (from < 0) { from = i; for (int d = 0; d < 4; d++) n[d] = m[d]; }
+				else for (int d = 0; d < 4; d++) if (m[d] != n[d])
+					smartFail("layer %d that it reads is %lld x %lld x %lld x %lld, but layer %d is %lld x %lld x %lld x %lld. p.resize() makes them the same size", i + 1, m[0], m[1], m[2], m[3], from + 1, n[0], n[1], n[2], n[3]);
+			}
+			if (from < 0) in[0]->shape(n);
+		}
+		void run(AnyLayer *const *in, AnyLayer &out) override { call(in, memoryOf<Out>(out), std::index_sequence_for<In...>(), std::index_sequence_for<Held...>()); }
+		template <size_t... i, size_t... h>
+		void call(AnyLayer *const *in, const smartMemory<Out> &out, std::index_sequence<i...>, std::index_sequence<h...>)
+		{
+			typedef Bound<Function, typename std::decay<decltype(current(std::get<h>(held)))>::type...> What;
+			launch(elementsKernel<Out, What, In...>, out.size(), out, What(function, current(std::get<h>(held))...), memoryOf<In>(*in[i])...);
+		}
+		template <typename Kernel, typename... A> void launch(Kernel kernel, smartSize count, const A &...arguments) { smartLaunch(kernel, count, arguments...); }
+	};
+	// layers of the same shape as rows, planes or volumes of one array
+	template <typename T> struct StackStep : Step
+	{
+		int count;
+		explicit StackStep(int c) : count(c) {}
+		void shape(AnyLayer *const *in, smartSize *n) const override
+		{
+			in[0]->shape(n);
+			for (int i = 1; i < count; i++)
+			{
+				smartSize m[4];
+				in[i]->shape(m);
+				for (int d = 0; d < 4; d++) if (m[d] != n[d])
+					smartFail("layer %d that it reads is %lld x %lld x %lld x %lld, but the first is %lld x %lld x %lld x %lld. p.resize() makes them the same size", i + 1, m[0], m[1], m[2], m[3], n[0], n[1], n[2], n[3]);
+			}
+			if (n[3] > 1) smartFail("4D layers cannot be stacked, because there is no fifth direction");
+			n[n[2] > 1 ? 3 : n[1] > 1 ? 2 : 1] = count;
+		}
+		void run(AnyLayer *const *in, AnyLayer &out) override
+		{
+			smartMemory<T> &all = memoryOf<T>(out);
+			for (int i = 0; i < count; i++) all.slice(i, 1) = memoryOf<T>(*in[i]);
+		}
+	};
+	// layers next to each other in one direction, 0 for x to 3 for w. only there, their sizes can be different
+	template <typename T> struct JoinStep : Step
+	{
+		int count, direction;
+		JoinStep(int c, int d) : count(c), direction(d) {}
+		void shape(AnyLayer *const *in, smartSize *n) const override
+		{
+			in[0]->shape(n);
+			for (int i = 1; i < count; i++)
+			{
+				smartSize m[4];
+				in[i]->shape(m);
+				for (int d = 0; d < 4; d++) if (d != direction && m[d] != n[d])
+					smartFail("layer %d that it reads has size%c() %lld, but the first has %lld. only size%c() can be different", i + 1, "XYZW"[d], m[d], n[d], "XYZW"[direction]);
+				n[direction] += m[direction];
+			}
+		}
+		void run(AnyLayer *const *in, AnyLayer &out) override
+		{
+			const smartMemory<T> &all = memoryOf<T>(out);
+			smartSize start = 0;
+			for (int i = 0; i < count; i++)
+			{
+				const smartMemory<T> &layer = memoryOf<T>(*in[i]);
+				const smartSize n[4] = {layer.sizeX(), layer.sizeY(), layer.sizeZ(), layer.sizeW()};
+				smartLaunch(placeKernel<T>, layer.size(), layer, all, direction, start);
+				start += n[direction];
+			}
+		}
+	};
+	// a part of a layer, without copying it
+	template <typename T> struct PartStep : Step
+	{
+		std::function<smartSize()> start, count; // elements, rows, planes or volumes
+		int part = 0, parts = 0;                 // or one of so many equal parts
+		void shape(AnyLayer *const *in, smartSize *n) const override { const auto piece = slice(in); n[0] = piece.sizeX(); n[1] = piece.sizeY(); n[2] = piece.sizeZ(); n[3] = piece.sizeW(); }
+		bool share(AnyLayer *const *in, AnyLayer &out) override { auto piece = slice(in); swap(memoryOf<T>(out), piece); return true; }
+		void run(AnyLayer *const *, AnyLayer &) override {}
+		smartMemory<T> slice(AnyLayer *const *in) const
+		{
+			const smartMemory<T> &all = memoryOf<T>(*in[0]);
+			if (parts == 0) return all.slice(start(), count());
+			const smartSize n = all.sizeW() > 1 ? all.sizeW() : all.sizeZ() > 1 ? all.sizeZ() : all.sizeY() > 1 ? all.sizeY() : all.sizeX();
+			if (n % parts != 0) smartFail("%lld rows, planes or volumes cannot be split into %d equal parts", n, parts);
+			return all.slice(part * (n / parts), n / parts);
+		}
+	};
+	template <typename T> struct ResizeStep : Step
+	{
+		bool nearest, like; // like: the shape of the second layer
+		ResizeStep(bool _nearest, bool _like) : nearest(_nearest), like(_like) {}
+		void shape(AnyLayer *const *in, smartSize *n) const override { in[like ? 1 : 0]->shape(n); }
+		void run(AnyLayer *const *in, AnyLayer &out) override { const smartMemory<T> &to = memoryOf<T>(out); smartLaunch(resizeKernel<T>, to.size(), memoryOf<T>(*in[0]), to, nearest); }
+	};
+
+	// can the function be called with one value from each layer, and the numbers after them?
+	template <typename Function, typename Values, typename Numbers> struct TakesElements;
+	template <typename Function, typename... V, typename... N> struct TakesElements<Function, std::tuple<V...>, std::tuple<N...>> : std::is_invocable<const Function &, const V &..., const N &...> {};
+	template <typename Function, typename Values, typename Numbers> struct ResultOf;
+	template <typename Function, typename... V, typename... N> struct ResultOf<Function, std::tuple<V...>, std::tuple<N...>>
+	{
+		typedef typename std::decay<typename std::invoke_result<const Function &, const V &..., const N &...>::type>::type Result;
+		typedef typename std::conditional<std::is_same<Result, bool>::value, int, Result>::type type;
+		static constexpr size_t bytes = sizeof(smartView<float>) * (sizeof...(V) + 1) + sizeof(Bound<Function, N...>);
 	};
 
 	// what do the parameters of a kernel or a function hold?
@@ -425,6 +554,7 @@ class smartPipeline
 	std::vector<Node> nodes; // 0 is the first input
 	int last = 0;            // the last stage
 	int device = -1;         // -1: where the first input is
+	std::vector<smartDetail::AnyLayer *> inputs; // of the stage that runs
 	bool syncNext = false, ran = false;
 	long long runs = 0;
 	int into = -1;           // the stage that gets another version, while it is added
@@ -482,6 +612,11 @@ class smartPipeline
 		const char *names[] = {smartDetail::nameOf<In>()...};
 		for (size_t i = 0; i < reads.size(); i++)
 			if (nodes[reads[i]].layer->type != types[i]) smartFail("stage %s reads %s, but %s is %s", name, names[i], nodes[reads[i]].name, nodes[reads[i]].layer->typeName);
+		return connectChecked<Out>(name, shape, std::move(reads), std::move(step));
+	}
+	template <typename Out>
+	smartLayer<Out> connectChecked(const char *name, const smartLayerShape *shape, std::vector<int> reads, std::unique_ptr<smartDetail::Step> step)
+	{
 		if (into >= 0) // another version of a stage
 		{
 			Node &node = nodes[into];
@@ -572,7 +707,60 @@ class smartPipeline
 			return connect(name, shape, Types(), smartLayer<T>(), std::move(reads), std::unique_ptr<smartDetail::Step>(new Step(std::move(function))));
 		}
 	}
-	template <typename Function> struct NoPointer : std::enable_if<!std::is_pointer<typename std::decay<Function>::type>::value> {};
+	template <typename L> struct ValueOf { typedef void type; };
+	template <typename U> struct ValueOf<smartLayer<U>> { typedef U type; };
+	template <int given, typename Arguments, size_t... i> static auto valueTypes(std::index_sequence<i...>)
+	{
+		if constexpr (given == 0) return std::tuple<T>();
+		else return std::tuple<typename ValueOf<typename std::tuple_element<i, Arguments>::type>::type...>();
+	}
+	template <int given, typename Arguments, size_t... i> static auto numberTypes(std::index_sequence<i...>)
+	{
+		return std::tuple<typename std::decay<decltype(smartDetail::current(smartDetail::hold(std::declval<const typename std::tuple_element<given + i, Arguments>::type &>())))>::type...>();
+	}
+	// any function: of single values, or of whole layers
+	template <typename Function, typename... A>
+	auto addAny(const char *name, const smartLayerShape *shape, Function function, const A &...arguments)
+	{
+		constexpr int given = smartDetail::countLayers<A...>();
+		static_assert(smartDetail::layersFirst<A...>(), "Smart CUDA: give the layers that a stage reads first, then its other arguments");
+		typedef std::tuple<A...> Arguments;
+		typedef decltype(valueTypes<given, Arguments>(std::make_index_sequence<given>())) Values;
+		typedef decltype(numberTypes<given, Arguments>(std::make_index_sequence<sizeof...(A) - given>())) Numbers;
+		if constexpr (smartDetail::TakesElements<Function, Values, Numbers>::value)
+		{
+			typedef smartDetail::ResultOf<Function, Values, Numbers> Result;
+			typedef typename Result::type Out;
+			static_assert(!std::is_void<Out>::value, "Smart CUDA: a function of single values has to return the new value");
+			static_assert(Result::bytes <= 4096, "Smart CUDA: too many layers for one kernel, about 100 is the most. use p.stack(), or several stages");
+			if (shape) smartFail("stage %s works on each element, so it cannot have another shape. use p.resize()", name);
+			auto all = std::tie(arguments...);
+			auto held = holdFrom<given>(all, std::make_index_sequence<sizeof...(A) - given>());
+			typedef smartDetail::ElementStep<Values, Out, Function, decltype(held)> Step;
+			return connect(name, shape, Values(), smartLayer<Out>(), indices(all, std::make_index_sequence<given>()), std::unique_ptr<smartDetail::Step>(new Step(function, std::move(held))));
+		}
+		else
+		{
+			static_assert(given == sizeof...(A), "Smart CUDA: this function cannot be called with one value from each layer, and then these numbers. it needs as many parameters, and smartAnywhere");
+			if constexpr (given == sizeof...(A)) return addFunction(name, shape, std::move(function), arguments...);
+		}
+	}
+	template <typename U> smartLayer<U> joinLayers(const char *name, int direction, const std::vector<smartLayer<U>> &layers)
+	{
+		if (layers.size() < 2) smartFail("stage %s: it needs at least 2 layers to join", name);
+		std::vector<int> reads;
+		for (const auto &layer : layers) reads.push_back(indexOf(layer));
+		return reshaping(connectChecked<U>(name, NULL, std::move(reads), std::unique_ptr<smartDetail::Step>(new smartDetail::JoinStep<U>((int)layers.size(), direction))));
+	}
+	template <typename U, typename... More> static std::vector<smartLayer<U>> listOf(const smartLayer<U> &first, const smartLayer<More> &...more)
+	{
+		static_assert((std::is_same<U, More>::value && ...), "Smart CUDA: only layers of the same type can be joined. smartOps::convert<float> changes it");
+		return {first, more...};
+	}
+	template <typename U> static std::function<smartSize()> later(const U &value) { return [value]() { return (smartSize)smartDetail::current(value); }; } // a number or a knob
+	template <typename U> smartLayer<U> reshaping(smartLayer<U> layer) { nodes[layer.index].resizes = true; return layer; }
+
+	template <typename Function> struct NoPointer : std::enable_if<!std::is_pointer<typename std::decay<Function>::type>::value && !std::is_same<Function, smartLayerShape>::value> {};
 
 public:
 	smartPipeline() { addNode<T>("input"); }
@@ -604,10 +792,80 @@ public:
 
 	// adds any other function, for example with several kernels or Thrust. the layers that it reads can follow:
 	//     p.add("sort", [](const smartMemory<float> &in, smartMemory<float> &out) { ... });
-	template <typename Function, typename... From, typename = typename NoPointer<Function>::type>
-	auto add(const char *name, Function function, const smartLayer<From> &...from) { return addFunction(name, NULL, std::move(function), from...); }
-	template <typename Function, typename... From, typename = typename NoPointer<Function>::type>
-	auto add(const char *name, smartLayerShape shape, Function function, const smartLayer<From> &...from) { return addFunction(name, &shape, std::move(function), from...); }
+	// or a function of single values, which runs for every element: one value from each layer, then the numbers and knobs.
+	// see smartOps for those that exist. your own is a smartAnywhere lambda, a struct, or smartCall<name>:
+	//     p.add("mean", smartOps::average, a, b, c);
+	//     p.add("mix", smartCall<mix>, a, b, 0.5f);    with smartAnywhere float mix(float a, float b, float how)
+	template <typename Function, typename... A, typename = typename NoPointer<Function>::type>
+	auto add(const char *name, Function function, const A &...arguments) { return addAny(name, NULL, std::move(function), arguments...); }
+	template <typename Function, typename... A, typename = typename NoPointer<Function>::type>
+	auto add(const char *name, smartLayerShape shape, Function function, const A &...arguments) { return addAny(name, &shape, std::move(function), arguments...); }
+	template <typename R, typename... P, typename... A, typename = typename std::enable_if<!std::is_void<R>::value>::type>
+	void add(const char *, R (*)(P...), const A &...) { static_assert(std::is_void<R>::value, "Smart CUDA: give a normal function as smartCall<name>. it needs smartAnywhere"); }
+
+	// ---- shapes
+
+	// layers of the same shape and type as one array with one more direction: numbers become rows, pictures become planes, volumes 4D.
+	// any number of them:  p.stack("all", a, b, c);   or a std::vector of layers
+	template <typename U, typename... More>
+	smartLayer<U> stack(const char *name, const smartLayer<U> &first, const smartLayer<More> &...more)
+	{
+		static_assert((std::is_same<U, More>::value && ...), "Smart CUDA: only layers of the same type can be stacked. smartOps::convert<float> changes it");
+		return stack(name, std::vector<smartLayer<U>>{first, more...});
+	}
+	template <typename U> smartLayer<U> stack(const char *name, const std::vector<smartLayer<U>> &layers)
+	{
+		if (layers.size() < 2) smartFail("stage %s: a stack needs at least 2 layers", name);
+		std::vector<int> reads;
+		for (const auto &layer : layers) reads.push_back(indexOf(layer));
+		return reshaping(connectChecked<U>(name, NULL, std::move(reads), std::unique_ptr<smartDetail::Step>(new smartDetail::StackStep<U>((int)layers.size()))));
+	}
+	// layers next to each other, in a direction that they already have. in this direction, their sizes can be different.
+	// joinX: side by side. joinY: one below the other. joinZ: more planes. joinW: more volumes.
+	//     p.joinX("wide", left, right);    or a std::vector of layers
+	template <typename U, typename... More> smartLayer<U> joinX(const char *name, const smartLayer<U> &first, const smartLayer<More> &...more) { return joinLayers(name, 0, listOf(first, more...)); }
+	template <typename U, typename... More> smartLayer<U> joinY(const char *name, const smartLayer<U> &first, const smartLayer<More> &...more) { return joinLayers(name, 1, listOf(first, more...)); }
+	template <typename U, typename... More> smartLayer<U> joinZ(const char *name, const smartLayer<U> &first, const smartLayer<More> &...more) { return joinLayers(name, 2, listOf(first, more...)); }
+	template <typename U, typename... More> smartLayer<U> joinW(const char *name, const smartLayer<U> &first, const smartLayer<More> &...more) { return joinLayers(name, 3, listOf(first, more...)); }
+	template <typename U> smartLayer<U> joinX(const char *name, const std::vector<smartLayer<U>> &layers) { return joinLayers(name, 0, layers); }
+	template <typename U> smartLayer<U> joinY(const char *name, const std::vector<smartLayer<U>> &layers) { return joinLayers(name, 1, layers); }
+	template <typename U> smartLayer<U> joinZ(const char *name, const std::vector<smartLayer<U>> &layers) { return joinLayers(name, 2, layers); }
+	template <typename U> smartLayer<U> joinW(const char *name, const std::vector<smartLayer<U>> &layers) { return joinLayers(name, 3, layers); }
+	// a part of a layer, like slice(): elements in 1D, rows in 2D, planes in 3D, volumes in 4D. nothing is copied. start can be a knob
+	template <typename U, typename Start = int, typename Count = int>
+	smartLayer<U> part(const char *name, const smartLayer<U> &from, const Start &start, const Count &count = 1)
+	{
+		std::unique_ptr<smartDetail::PartStep<U>> step(new smartDetail::PartStep<U>());
+		step->start = later(start);
+		step->count = later(count);
+		return reshaping(connectChecked<U>(name, NULL, {indexOf(from)}, std::move(step)));
+	}
+	// so many equal parts, called "name 0", "name 1"... nothing is copied
+	template <typename U> std::vector<smartLayer<U>> split(const char *name, const smartLayer<U> &from, int parts)
+	{
+		if (parts < 1) smartFail("%s: split it into 1 part or more", name);
+		std::vector<smartLayer<U>> result;
+		for (int i = 0; i < parts; i++)
+		{
+			std::unique_ptr<smartDetail::PartStep<U>> step(new smartDetail::PartStep<U>());
+			step->part = i;
+			step->parts = parts;
+			result.push_back(reshaping(connectChecked<U>((std::string(name) + " " + std::to_string(i)).c_str(), NULL, {indexOf(from)}, std::move(step))));
+		}
+		return result;
+	}
+	// the same area with more or fewer elements. 0: as many as before.
+	//     p.resize("small", photo, {320, 240});    p.resize("rain", rain, terrain); has the shape of terrain
+	template <typename U> smartLayer<U> resize(const char *name, const smartLayer<U> &from, smartLayerShape shape, smartResizing how = smartSmooth)
+	{
+		checkResizing<U>(name, how);
+		return connectChecked<U>(name, &shape, {indexOf(from)}, std::unique_ptr<smartDetail::Step>(new smartDetail::ResizeStep<U>(how == smartNearest, false)));
+	}
+	template <typename U, typename V> smartLayer<U> resize(const char *name, const smartLayer<U> &from, const smartLayer<V> &like, smartResizing how = smartSmooth)
+	{
+		checkResizing<U>(name, how);
+		return reshaping(connectChecked<U>(name, NULL, {indexOf(from), indexOf(like)}, std::unique_ptr<smartDetail::Step>(new smartDetail::ResizeStep<U>(how == smartNearest, true))));
+	}
 
 	// ---- trying things out
 
@@ -642,7 +900,7 @@ public:
 		struct Into { int &i; ~Into() { i = -1; } } done{into};
 		into = findStage(stage);
 		if constexpr (std::is_pointer<Function>::value) addKernel(version, NULL, function, arguments...);
-		else addFunction(version, NULL, std::move(function), arguments...);
+		else addAny(version, NULL, std::move(function), arguments...);
 	}
 	void chooseVersion(const char *stage, const char *version)
 	{
@@ -833,19 +1091,22 @@ public:
 			if (node.after < 0) node.begin.record();
 			try
 			{
-				smartDetail::AnyLayer *in[16];
-				if (node.reads.size() > 16) smartFail("it reads more than 16 layers");
+				inputs.resize(node.reads.size());
+				smartDetail::AnyLayer **in = inputs.data();
 				for (size_t k = 0; k < node.reads.size(); k++)
 				{
 					const Node &from = nodes[source(node.reads[k])];
 					in[k] = &from.layer->on(gpu, runs, from.step ? from.end : from.begin);
 				}
 				smartSize n[4];
-				in[0]->shape(n);
+				node.step->shape(in, n);
 				for (int d = 0; d < 4; d++) if (node.shape.n[d] != 0) n[d] = node.shape.n[d];
-				node.layer->make(n);
 				smartLabel label(node.name); // for NVIDIA Nsight
-				node.step->run(in, *node.layer);
+				if (!node.step->share(in, *node.layer))
+				{
+					node.layer->make(n);
+					node.step->run(in, *node.layer);
+				}
 			}
 			catch (const smartError &e) { smartFail("stage %s: %s", node.name, e.what() + strlen("Smart CUDA: ")); }
 			node.end.record();
@@ -861,6 +1122,10 @@ public:
 	}
 
 private:
+	template <typename U> static void checkResizing(const char *name, smartResizing how)
+	{
+		if (!std::is_arithmetic<U>::value && how != smartNearest) smartFail("stage %s: only numbers can be resized smoothly. use smartNearest", name);
+	}
 	smartDetail::Knob &findKnob(const std::string &name) const
 	{
 		for (const auto &k : allKnobs) if (k->name == name) return *k;

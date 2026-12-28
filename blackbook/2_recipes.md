@@ -1011,6 +1011,83 @@ int first = p.layer(marked).get(0, 0);                      // or p.layer<int>("
 ```
 `run` returns the last layer if it has the type of the pipeline, and empty memory if not.
 
+### Merge layers without writing a kernel
+`smartOps` has the usual ones: `sum`, `average`, `largest`, `blend`, `fuse`... Your own function works in the same way.
+<!-- code
+auto image = smartOwn<float>(64, 48), sensor = smartOwn<float>(16, 12);
+smartFor(i, 64 * 48, image) { image[i] = 10; };
+smartFor(i, 16 * 12, sensor) { sensor[i] = 20; };
+---
+CHECK(fabs(p.layer(best).get(5) - 12) < 1e-5 && p.layer(mine).get(5) == 13 && p.layer(all).sizeZ() == 3 && p.layer(parts[2]).get(5) == 13);
+-->
+```C++
+smartAnywhere float mixTwo(float a, float b, float how) { return a * (1 - how) + b * how; }
+
+smartPipeline<float> p;
+auto coarse = p.input<float>("coarse");
+auto other = p.resize("other", coarse, p.input());            // the same shape as the first input
+auto error = p.input<float>("error"), otherError = p.input<float>("other error"); // one number each
+
+auto best = p.add("best", smartOps::fuse, p.input(), error, other, otherError); // the more certain one counts more
+auto mine = p.add("mine", smartCall<mixTwo>, p.input(), other, 0.3f);            // your own function
+
+auto all = p.stack("all", p.input(), other, mine);            // three planes
+auto parts = p.split("part", all, 3);                         // and back, without a copy
+
+auto one = smartOwn<float>(1), two = smartOwn<float>(1);
+one = {1};
+two = {2};
+p.setInput(coarse, sensor);
+p.setInput(error, one);
+p.setInput(otherError, two);
+p.run(image);
+```
+Values that are NaN count as missing, and `fuse`, `blend`, `average`, `largest`, `smallest` and `first` leave them out.
+
+### Stack layers, or join them side by side
+`stack` adds a direction, like a pile of sheets. `joinX`, `joinY`, `joinZ` and `joinW` make a direction longer that is already there.
+<!-- code
+auto image = smartOwn<float>(64, 48);
+smartFor(i, 64 * 48, image) { image[i] = 1; };
+---
+CHECK(p.layer(pile).sizeX() == 64 && p.layer(pile).sizeZ() == 2 && p.layer(wide).sizeX() == 128 && p.layer(wide).sizeY() == 48 && p.layer(tall).sizeY() == 96);
+CHECK(p.layer(wide).get(63, 0) == 1 && p.layer(wide).get(64, 0) == 2 && p.layer(tall).get(0, 47) == 1 && p.layer(tall).get(0, 48) == 2);
+-->
+```C++
+smartPipeline<float> p;
+auto a = p.input();
+auto b = p.add("b", smartOps::scale, a, 2.0f);
+
+auto pile = p.stack("pile", a, b);     // 64 x 48 x 2: on top of each other
+auto wide = p.joinX("wide", a, b);     // 128 x 48: side by side
+auto tall = p.joinY("tall", a, b);     // 64 x 96: one below the other
+p.run(image);
+```
+Joined layers can have different sizes in the joined direction, for example map tiles.
+
+### Give a pipeline a stack as its input
+An input can have up to 4 directions. With `split`, each plane becomes a layer of its own, without a copy. The input is borrowed, so you can change one plane and run again.
+<!-- code
+std::vector<float> radar(64 * 48, 1.0f), gauges(64 * 48, 2.0f), forecast(64 * 48, 6.0f), newRadar(64 * 48, 4.0f);
+---
+CHECK(before == 3 && after == 4 && p.layer(from[1]).data() == inputs.data() + 64 * 48);
+-->
+```C++
+auto inputs = smartOwn<float>(64, 48, 3);     // three planes
+inputs.slice(0, 1) = radar;                   // from the CPU, or from another array
+inputs.slice(1, 1) = gauges;
+inputs.slice(2, 1) = forecast;
+
+smartPipeline<float> p;
+auto from = p.split("from", p.input(), 3);
+p.add("mean", smartOps::average, from[0], from[1], from[2]);
+float before = p.run(inputs).get(0, 0);
+
+inputs.slice(0, 1) = newRadar;                // only this plane is copied
+float after = p.run().get(0, 0);
+```
+All planes need the same size and type. If they differ, use `p.input<U>("name")` for each, and `p.resize`.
+
 ### Give a pipeline a second input
 <!-- code
 auto image = smartOwn<float>(16, 16);

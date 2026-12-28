@@ -155,6 +155,21 @@ p.layer(both).get(0, 0);                  // or by name, with the type if it is 
 ```
 The type of a layer is the type of its kernel's output. A stage without layers in its call reads the stage before. Names must be different. `run` returns the last layer, or empty memory if that has another type: then use `p.layer(...)`. `p.useDevice(1)` or `p.useDevice("soft", 1)`, before `run`, chooses the GPU, and data is copied to where it is needed. `p.wait()` waits for all GPUs. Stages wait for their inputs by themselves. Only if a function uses something that the pipeline does not know: `p.sync()` before `add` lets the next stage wait for all before it. `p.graph()` is the plan as Graphviz text.
 
+Merging without a kernel: `add` also takes a function of single values, which runs for every element. First the layers, then numbers or knobs. All layers need the same shape, or one element:
+```C++
+p.add("mean", smartOps::average, a, b, c);  // any number of layers, up to about 100
+p.add("mix", smartCall<mix>, a, b, 0.5f);    // your own: smartAnywhere float mix(float a, float b, float how). or a struct, or a smartAnywhere lambda
+p.add("best", smartOps::fuse, a, errorOfA, b, errorOfB); // weighted by 1 / error^2. fuseError: the error that is left
+auto all = p.stack("all", a, b, c);              // one more direction: 2D layers become planes. or a std::vector of layers, any number
+auto wide = p.joinX("wide", a, b);               // side by side. joinY: one below the other, joinZ: more planes, joinW. sizes can differ in that direction
+auto parts = p.split("part", all, 3);            // std::vector of layers, "part 0"... no copy. for a kernel with several outputs: write planes, then split
+auto two = p.part("two", all, 1, 2);             // like slice(1, 2). no copy. the start can be a knob
+auto small = p.resize("small", a, {320, 240});   // or p.resize("small", a, b) for the shape of b. smartNearest as the last argument for classes and masks
+```
+An input can be a stack too: `p.split("from", p.input(), 3)`. To update one plane: `inputs.slice(0, 1) = radar;`, then `p.run()`.
+
+`smartOps` has `sum, product, average, largest, smallest, first, blend` (layers, then weights)`, fuse, fuseError, difference, ratio, pick` (mask, a, b)`, scale` (a, factor, offset)`, limit` (a, low, high)`, above, below` (a, level)`, valid, convert<U>`. NaN is a missing value: average, largest, smallest, first, blend and fuse leave it out.
+
 Trying things out:
 ```C++
 auto radius = p.knob("radius", 3, 0, 20);        // start, lowest, highest. give it to add() like a number, or use it in a function

@@ -112,8 +112,8 @@ static int wrong = 0;
                 text = written(o1 + o2, name)
                 body = written(i1 + i2, name) + ('program();\n' if program else '') + written(after, name)
                 if program: text = text.replace('int program()\n{', 'int program()\n{')
-                # windows would stay open: show a few frames
-                shown = lambda s: s.replace('window.isOpen()', '(framesShown++ < 3 && window.isOpen())')
+                # windows would stay open: show a few frames, and not on the screen of whoever runs the tests
+                shown = lambda s: re.sub(r'(smartWindow window\(\d+, \d+, "[^"]*")\)', r'\1, false)', s.replace('window.isOpen()', '(framesShown++ < 3 && window.isOpen())'))
                 frame = 'static int framesShown = 0; (void)framesShown;\n'
                 if 'window.isOpen()' in text: text = re.sub(r'(int program\(\)\n(?:#line.*\n)?\{)', lambda m: m.group(1) + (' ' + frame.strip()), shown(text))
                 if 'window.isOpen()' in body: body = frame + shown(body)

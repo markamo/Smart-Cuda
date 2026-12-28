@@ -256,6 +256,7 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Heat](examples/heat.cu) | `./build/heatExample`: add heat with the mouse | |
 | [Volume](examples/volume.cu), [contours](examples/contours.cu) | `./build/volumeExample`, `./build/contoursExample` | |
 | [Rivers](examples/rivers.cu) | `./build/riversExample`: build a dam with the mouse, and the rivers find another way | `check` compares every cell with exact methods for one core |
+| [Fusion](examples/fusion.cu) | `./build/fusionExample`: one rain map from radar, gauges and forecast | `check` compares it with the true rain |
 | [Digits](examples/digits.cu) | `./build/digitsExample`: draw a digit, and a neural network reads it | 99.16 % of 10 000 test digits are right, the same as in PyTorch |
 | [Pipeline](examples/pipeline.cu) | `./build/pipelineExample`: outlines of cells in a noisy picture | |
 | [Universes](examples/universes.cu) | `./build/universesExample`: the terrain of an optimization with 17 parameters | `check` compares it with the real terrains |
@@ -414,6 +415,24 @@ window.show(p.layer(map));
 * **The plan**: `p.graph()` and the file `pipeline.dot` from `p.save()` draw the pipeline with Graphviz.
 
 The picture is made by the [rivers example](examples/rivers.cu), from real elevation data. Without a file it makes up a terrain. Hold the mouse button to build a dam: a lake grows behind it, and the river finds another way. [Lesson 11](tutorials/11_rivers.md) explains it, with a dictionary for GStreamer users.
+
+### Merge layers without a kernel
+![Radar, gauges and forecast, the error that is left, and the fused rain](docs/fusion.png)
+
+Give `add` a function of single values, and it runs for every element of any number of layers:
+```C++
+auto model = p.resize("forecast", coarse, radar);                 // the same shape as the radar
+p.add("mean", smartOps::average, radar, gauges, model);      // missing values (NaN) are left out
+p.add("rain", smartOps::fuse, radar, radarError, gauges, gaugeError, model, modelError);
+p.add("mine", smartCall<mix>, radar, gauges, 0.5f);           // your own: smartAnywhere float mix(float, float, float)
+
+auto all = p.stack("all", radar, gauges, model);                  // three planes of one array
+auto parts = p.split("part", all, 3);                             // and back, without a copy
+auto wide = p.joinX("wide", radar, model);                        // side by side. joinY: one below the other
+```
+There are 18 [operators](blackbook/3_reference.md#operators), and your own are as fast as a kernel written by hand.
+
+The picture is from the [fusion example](examples/fusion.cu), `./build/fusionExample`. It makes one rain map from a noisy radar that sees nothing behind a mountain, from 60 rain gauges, and from a coarse forecast. The true rain is known, because it is made up: the typical error is 1.50, 1.43 and 1.00 mm/h for each of them, 0.78 for their average, and 0.73 for `fuse`, which also tells how sure it is at each place.
 
 ### Turn it while it runs
 ![The average on the left and the median on the right of a divider, with two knobs](docs/tuning.png)
