@@ -176,6 +176,8 @@ auto soft = q.add("soft", blur, q.input(), 3);
 auto lines = q.add("lines", edges, q.input()); // reads the same layer: a branch
 auto sum = q.add("sum", add, soft, lines);     // reads two layers: a join
 q.useDevice("lines", smartDeviceCount() - 1);  // on another GPU, if there is one
+q.add("mean", smartOps::average, soft, lines); // a function of single values: these, or smartCall<yours>
+q.stack("both", soft, lines);           // as planes of one array. also split, part and resize
 q.run(image);
 q.wait();                               // until all GPUs are done
 

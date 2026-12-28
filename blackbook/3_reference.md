@@ -363,6 +363,52 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 | `save("folder", low, high, colors)` | every layer as a picture, `layers.txt` with values and times, the plan as `pipeline.dot`, and `settings.txt` |
 | `size()`, `name(i)` | number of stages, and their names |
 
+### Operators
+`add("name", function, layers..., numbers...)` also takes a function of **single values**. It runs for every element, with one value from each layer, and then the numbers or knobs. The type of the new layer is what the function returns, and `bool` becomes `int`. These exist, in `smartOps`:
+
+| Function | |
+|---|---|
+| `sum`, `product` | of any number of layers. Missing if one value is missing |
+| `average`, `largest`, `smallest` | of any number of layers. Missing values are left out |
+| `first` | the first layer that has a value here: `radar, gauges, forecast` |
+| `blend` | layers, then a weight for each: `a, b, 0.3f, 0.7f`. The weight of a missing value goes to the others |
+| `fuse` | value, error, value, error...: the less certain a value is, the less it counts |
+| `fuseError` | the same layers: the error that is left |
+| `difference`, `ratio` | `a - b`, `a / b` |
+| `pick` | `mask, a, b`: `a` where the mask is not 0, else `b` |
+| `scale` | `a, factor`, or `a, factor, offset` |
+| `limit` | `a, low, high`: never below or above |
+| `above`, `below` | `a, level`: 1 or 0, as a mask of `int` |
+| `valid` | 1, or 0 where the value is missing |
+| `convert<U>` | to another type |
+
+Your own function works in the same way, in three forms:
+
+| Form | |
+|---|---|
+| `smartCall<mix>` | a normal function: `smartAnywhere float mix(float a, float b, float how)` |
+| `Mix{}` | a struct with `smartAnywhere float operator()(float a, float b) const`. It can have values of its own |
+| `[=] smartAnywhere (float a, float b) { ... }` | a lambda. nvcc needs `--extended-lambda` |
+
+* `NaN` is a missing value. For whole numbers, there is no missing value.
+* All layers need the same shape, or a single element, which is then used everywhere.
+* One stage can read about 100 layers. For more, use `stack`.
+* `fuse` expects standard deviations that are independent of each other. Inputs with the same mistake, for example from the same instrument, make it too sure. An error of 0 means exact, and a value with an error of NaN is left out.
+
+### Shapes of layers
+| Call | |
+|---|---|
+| `stack("name", a, b, c...)`, `stack("name", vector)` | layers of the same shape and type as one array with one more direction: 1D as rows, 2D as planes, 3D as volumes. Any number of them. 4D layers cannot be stacked |
+| `joinX("name", a, b, c...)`, `joinX("name", vector)` | layers of the same type side by side. `joinY`: one below the other, `joinZ`: more planes, `joinW`: more volumes. In this direction, their sizes can be different |
+| `split("name", layer, parts)` | so many equal parts, as a `std::vector` of layers with the names `name 0`, `name 1`... Nothing is copied |
+| `part("name", layer, start, count)` | elements, rows, planes or volumes, like `slice`. Nothing is copied. `start` can be a knob |
+| `resize("name", layer, {320, 240}, how)` | the same area with more or fewer elements. 0: as many as before |
+| `resize("name", layer, other, how)` | the same, with the shape of another layer |
+
+* `resize` goes smoothly between the values if there are more elements, and takes the average if there are fewer. Missing values are left out. For classes and masks, which must not be mixed, use `smartNearest` for `how`. The default is `smartSmooth`.
+* A stage has one output. If your kernel has several of the same type, write them as planes: `add("all", {0, 0, 3}, kernel)`, and then `split("out", all, 3)`.
+
+### Good to know
 * Without a shape, a stage makes the same shape as the first layer that it reads.
 * Two layers cannot have the same name.
 * `compare` runs everything twice, so a function with side effects does them twice. A version that uses random numbers is different each time.
