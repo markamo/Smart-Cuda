@@ -1,0 +1,56 @@
+# Changelog
+
+## 0.2.1 (unreleased)
+
+Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Windows.
+
+### Added
+- `scopeBorrowed`, for wrapping memory that belongs to someone else. The wrapper never frees it.
+- From the author's local v0.2.0: `getLaunchConfig`, `autoSelectDevice`, `printDeviceInfo`, `printDeviceInfoFull`, the MRG32k3a random generator (with 1D to 4D launchers), `smartBlockReduceSUM` and `smartBlockReduceMUL`.
+- `smartArray(size..., cudaStatus)`, which v0.1.0 had. In v0.2.0 the status was taken as a second dimension and the array had 0 bytes.
+- `slice`, `sliceY`, `sliceZ` and `sliceW`: views of part of an array. `copySlice`: copies any box of a 1D to 4D array.
+- CMake build, tests, MIT license.
+
+### Fixed
+- Copies between arrays of different sizes wrote past the end of the smaller one.
+- Assigning one wrapper to another returned a reference to a local variable.
+- `allocSmartDeviceArray` and `seq_allocSmartDeviceArray` crashed when asked to initialize the array.
+- Copying a `scopeLocal` wrapper, for example by passing it to a kernel, freed its data twice.
+- `wrapSTL` kept a pointer into a temporary copy of the container.
+- `wrap(wrapper)` could free data owned by the other wrapper. `wrapView` did not compile.
+- `smartRandu` returned the same numbers on every call. `defaultStates` was not usable in kernels.
+- `smartRandr` with integers: negative ranges returned 0 twice as often and never the minimum, wide ranges overflowed, and large ranges had few distinct values.
+- `smartRandu` and `smartRandr` with `double` only had `float` precision.
+- Using the random functions before `initDefaultRand` crashed the GPU context. They now print a message and return an error.
+- `smartAND` computed OR.
+- `smartReduce_kl` was wrong for block sizes that are not a power of two, and read out of bounds for small arrays with `smartOR` and `smartAND`.
+- `smartReduce_kl` did not compile when used with two element types in one file.
+- `smartReduceHostOnDevice_beta` read out of bounds. It now uses `smartReduce_kl`.
+- `smartBlockReduceSUM` and `smartBlockReduceMUL` truncated floats and read uninitialized memory.
+- `vseek4`, `vadv4`, `vpeek4`, `vadv` and `viewAt_1D` used the wrong position. `w++` and `w--` truncated floats.
+- `peek`, `peek4`, `vpeek` and `vpeek4` read outside the array, and could crash. They now print a message and return `T()`.
+- `peek4` and `vpeek4` changed `ix`...`iw` and `vix`...`viw`.
+- `seek`, `adv`, `next`, `prev`, `++`, `--` and their 4D and view versions could leave the array and crash. They now print a message and keep the current position.
+- `ix`...`iw` and `vix`...`viw` held the last step after `adv4`, `vadv4`, `next` and `prev`. They now hold the position after every move.
+- With `__clean_globals = ON`, wrapping another wrapper or a `std::vector` freed memory that belonged to it.
+- `operator[]` checked the previous index instead of the requested one.
+- `smartDeviceManager` restored device 0 instead of the device in use, and hid errors.
+- `printElapsedTime` did not wait for the measured work.
+- The library can be included from several source files.
+
+### Changed
+- Sizes, lengths and positions are signed 64-bit (`smartSize`), so arrays can have more than 2^31 elements. Before, larger sizes overflowed silently. `getlen()`, `pos()` and similar methods now return `smartSize`: print them with `%lld`, not `%d`.
+- A copy of a wrapper is a view: only the original frees the data, also when `destroy` or `smartFree` is called on the copy.
+- `smartFree(wrapper)` also resets the wrapper.
+- `initDefaultRand` creates at least 4096 states. They are shared by all source files and kept until `releaseDefaultRand`. Calling `initDefaultRand` again keeps them.
+- Removed the global variables `rand_size`, `_default_rand_initialized` and `_default_rand_MRG32k_initialized`.
+- Removed the internal kernels `smartReduce_core` and `warpReduce`, which could not give correct results.
+
+### Known limitations
+- Texture, surface, constant and shared memory are not supported. Managed memory cannot be allocated with `smartArray`, but can be wrapped as `smartDevice`.
+- `smartRandu` with an integer type gives 0, because its values are between 0 and 1. Use `smartRandr`.
+- The default random states belong to the device that was current in `initDefaultRand`.
+- Each dimension of the `allocSmartDeviceArray` functions is still an `int`, but their total size can be larger. For longer 1D arrays use `smartArray` and `smartFillAsync`.
+- `__clean_globals` is separate for each source file.
+- nvcc warns about `__host__` functions called from `__host__ __device__` functions.
+- `smartAverage` is not a true average when used in a reduction.

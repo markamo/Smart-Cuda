@@ -14,8 +14,10 @@
 
 #include "cuda_runtime.h"
 #include "device_launch_parameters.h"
+#include "cuda_occupancy.h" 
 #include <stdio.h>
 #include <math.h>
+//#include <stdarg.h>
 
 //#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ < 200)
 //    #define printf(f, ...) ((void)(f, __VA_ARGS__),0)
@@ -65,7 +67,66 @@ return EXIT_FAILURE;}} while(0)
 
 //#define parfor(int e_idx = start_idx; e_idx < end_index; e_idx++ ) \
 
+ struct launchConfig
+ {
+	 int blocks;
+	 int threads;
 
+ };
+
+ 
+ launchConfig getLaunchConfig (int datasize, int num_shared = 1, int deviceID = __device_id)
+ {
+	 int temp_blocks = 65536, temp_threads = 1024;
+	 int t_idx = 0; int b_idx = 0;
+
+	 for(t_idx = 0; t_idx < 10; t_idx++)
+	 {
+		 if(pow(2,t_idx) >= num_shared)
+		 {
+			 temp_threads = pow(2,t_idx);
+			 break;
+		 }
+	 }
+
+	 for (b_idx = 0; b_idx <= 16; b_idx++)
+	 {
+		 if (pow(2,b_idx) * temp_threads >= datasize)
+		 {
+			 temp_blocks = pow(2,b_idx);
+			 break;
+		 }
+	 }
+
+	 ////another check to make sure all data points are computed
+	 ////increase the size of threads in the block
+	 if (temp_blocks * temp_threads < datasize)
+	 {
+		for(t_idx = t_idx; t_idx < 10; t_idx++)	
+		{
+			if(pow(2,t_idx) * temp_blocks >= datasize)
+			{
+				temp_threads = pow(2,t_idx);
+				break;
+			}
+		}
+	 }
+	
+	 ////final check on sufficient threads
+	 if (temp_blocks * temp_threads < datasize)
+	 {
+
+		 temp_threads = pow(2,t_idx);
+		 printf("\nInsufficient threads to compute given data! Please revise kernel algorithm!! Launching with maximum thread configuration\n");
+		 printf("\nRequired Threads \t= \t%d \nTotal threads Launched \t= \t%d  \nBlocks per grid\t=\t%d \nThreads per block\t=\t%d\n",datasize,temp_threads * temp_blocks,temp_blocks,temp_threads);
+	 }
+
+	 launchConfig lc;
+	 lc.blocks = temp_blocks;
+	 lc.threads = temp_threads;
+
+	 return lc;
+ }
 
 template <typename T> 
 __host__ __device__ void smartFill(T *dev_Array, const int size, const T init)
@@ -664,7 +725,7 @@ template <typename T>
 
 	if (setINI)
 	{
-		smartFill(dev_Array, size, init,step);
+		smartFill(dev_Array, size, init);
 		
 	}
 	
@@ -977,7 +1038,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf("Dynamic Memory Allocation on Device failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1006,7 +1067,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1037,7 +1098,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf("Dynamic Memory Allocation on Device failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1066,7 +1127,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1097,7 +1158,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf("Dynamic Memory Allocation on Device failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1126,7 +1187,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1157,7 +1218,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle error */
 			printf("Dynamic Memory Allocation on Device failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1186,7 +1247,7 @@ template <typename T, int mem_loc>
 		////allocate pageable host memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1217,7 +1278,7 @@ template <typename T>
 		////allocatekernel global memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1239,7 +1300,7 @@ template <typename T>
 		////allocatekernel global memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1262,7 +1323,7 @@ template <typename T>
 		////allocatekernel global memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1284,7 +1345,7 @@ template <typename T>
 		////allocatekernel global memory
 		dev_Array = (T*)malloc(size * sizeof(T));
 		if (NULL == dev_Array) {
-			/* Handle error… */
+			/* Handle errorï¿½ */
 			printf( "Dynamic Memory Allocation in Global Kernel failed!\n");
 			cudaStatus = cudaErrorMemoryAllocation;
 		}
@@ -1552,7 +1613,7 @@ private:
 				}
 				else
 				{
-					cudaStatus = smartCopyDevice2DevicePeer<T>(dev_arr,device_id, src_array,scr_device_id, copySize);
+					cudaStatus = smartCopyDevice2DevicePeer<T>(dev_arr,device_id, src_array,src_device_id, copySize);
 				}
 			}
 			else
@@ -1749,14 +1810,14 @@ public:
 		}
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(smartArrayWrapper<T,mem_loc> dev ) 
 	{
 		initializeArray(dev.inner_ptr(),dev.getlenX(),dev.getlenY(),dev.getlenZ(),dev.getlenW(),mem_loc);
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrapView(smartArrayWrapper<T,mem_loc> dev ) 
 	{
@@ -1784,28 +1845,28 @@ public:
 	}
 	*/
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(T* dev, int lenX, bool global_scope = true ) 
 	{
 		initializeArray(dev,lenX,1,1,1,global_scope);
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(T* dev, int lenX,int lenY, bool global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,1,1,global_scope);
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(T* dev, int lenX,int lenY,int lenZ, bool global_scope = true ) 
 	{
 		initializeArray(dev,lenX,lenY,lenZ,1,global_scope);
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(T* dev, int lenX,int lenY,int lenZ,int lenW, bool global_scope = true ) 
 	{
@@ -1832,7 +1893,7 @@ public:
 	}
 
 	/////const versions of the wrap function /////
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(const T* dev, int lenX, bool global_scope = true ) 
 	{
@@ -1840,7 +1901,7 @@ public:
 		const_cast<const T*>(dev);
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(const T* dev, int lenX,int lenY, bool global_scope = true ) 
 	{
@@ -1848,7 +1909,7 @@ public:
 		const_cast<const T*>(dev);
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(const T* dev, int lenX,int lenY,int lenZ, bool global_scope = true ) 
 	{
@@ -1856,7 +1917,7 @@ public:
 		const_cast<const T*>(dev);
 	}
 
-	template <typename T>
+	//template <typename T>
 	__device__  __host__
 	void wrap(const T* dev, int lenX,int lenY,int lenZ,int lenW, bool global_scope = true ) 
 	{
@@ -4127,6 +4188,234 @@ public:
 		return cudaStatus;
 	}
 
+#define deviceDefault 0
+#define deviceMaxMemory 1
+#define deviceMaxSharedMemory 2
+#define deviceMaxClock 3
+#define deviceMaxCC 4
+#define deviceMaxSMX 5
+#define deviceMaxSMXThreads 6
+#define deviceMaxBlockThreads 7
+#define deviceHasGraphics 8
+#define deviceNoGraphics 9
+#define deviceUnused 10
+//#define deviceManual 7
+
+
+	cudaError_t autoSelectDevice(int selectFlag = 0)
+	{
+		int device;
+		cudaError_t cudaStatus;
+		cudaDeviceProp devProp;
+
+		int devCnt;
+		cudaStatus = cudaGetDeviceCount(&devCnt);
+		if (cudaStatus != cudaSuccess) {
+			printf("Choose Device failed!  Do you have a CUDA-capable GPU installed?");  
+			return cudaStatus;
+		}
+
+		int bestDeviceID = 0;
+		////for (int i = 0; i < devCnt; i++)
+		{			
+			switch (selectFlag )
+			{
+			case deviceDefault:
+				/*for (int i = 0; i < devCnt; i++)
+				{
+
+				}
+				break; */
+				bestDeviceID = 0;
+				break; 
+			case deviceMaxMemory:
+				{
+					int maxMem = 0;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.totalGlobalMem;
+						if (m > maxMem) {maxMem = m; bestDeviceID = i;}
+					}
+					
+				}
+				break; 
+			case deviceMaxSharedMemory:
+				{
+					int maxSMem = 0;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.sharedMemPerBlock;
+						if (m > maxSMem) {maxSMem = m; bestDeviceID = i;}
+					}
+					
+				}
+				break; 
+			case deviceMaxClock:
+				{
+					int maxClock = 0;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.clockRate;
+						if (m > maxClock) {maxClock = m; bestDeviceID = i;}
+					}
+					 
+				}
+				break;
+			case deviceMaxCC:
+				{
+					int maxCmajor = 1, maxCminor = 0;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.major;
+						int n = devProp.minor;
+						if (m == maxCmajor)
+						{
+							if (n  >= maxCminor)
+							{
+								maxCmajor = m; 
+								maxCminor = n; 
+								bestDeviceID = i;
+							}
+						}
+						else if (m > maxCmajor)
+						{
+							maxCminor = 0;
+							if (n  >= maxCminor)
+							{
+								maxCmajor = m; 
+								maxCminor = n; 
+								bestDeviceID = i;
+							}
+						}
+					}
+					 
+				}
+				break;
+			case deviceMaxSMX:
+				{
+					int maxSMX = 1;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.multiProcessorCount;
+						if (m > maxSMX) {maxSMX = m; bestDeviceID = i;}
+					}
+					 
+				}
+				break;
+			case deviceMaxBlockThreads:
+				{
+					int maxBlockThreads = 1;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.maxThreadsPerBlock;
+						if (m > maxBlockThreads) {maxBlockThreads = m; bestDeviceID = i;}
+					}
+				
+				}
+				break; 
+			case deviceMaxSMXThreads:
+				{
+					int maxSMXThreads = 1;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.maxThreadsPerMultiProcessor;
+						if (m > maxSMXThreads) {maxSMXThreads = m; bestDeviceID = i;}
+					}
+					 
+				}
+				break;
+			case deviceHasGraphics:
+				{
+					int maxCmajor = 1, maxCminor = 0; int hasGraphics = 1;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.major;
+						int n = devProp.minor;
+						if(devProp.kernelExecTimeoutEnabled)
+						{
+							if (m == maxCmajor)
+							{
+								if (n  >= maxCminor)
+								{
+									maxCmajor = m; 
+									maxCminor = n; 
+									bestDeviceID = i;
+								}
+							}
+							else if (m > maxCmajor)
+							{
+								maxCminor = 0;
+								if (n  >= maxCminor)
+								{
+									maxCmajor = m; 
+									maxCminor = n; 
+									bestDeviceID = i;
+								}
+							}
+						}
+					}
+					
+				}
+				break; 
+			case deviceNoGraphics:
+				{
+					int maxCmajor = 1, maxCminor = 0; int hasGraphics = 0;
+					for (int i = 0; i < devCnt; i++)
+					{
+						cudaGetDeviceProperties(&devProp,i);
+						int m = devProp.major;
+						int n = devProp.minor;
+						if(!devProp.kernelExecTimeoutEnabled)
+						{
+							if (m == maxCmajor)
+							{
+								if (n  >= maxCminor)
+								{
+									maxCmajor = m; 
+									maxCminor = n; 
+									bestDeviceID = i;
+								}
+							}
+							else if (m > maxCmajor)
+							{
+								maxCminor = 0;
+								if (n  >= maxCminor)
+								{
+									maxCmajor = m; 
+									maxCminor = n; 
+									bestDeviceID = i;
+								}
+							}
+						}
+					}
+					
+				}
+				break; 
+			/*
+			case deviceUnused:
+				for (int i = 0; i < devCnt; i++)
+				{
+				}
+				break; */
+
+			default:
+				bestDeviceID = 0;
+				break;
+			}
+		}
+				
+		cudaStatus = initializeDevice(bestDeviceID);		
+		return cudaStatus;
+	}
+
 	void mapDevice(int dev_id = 0)
 	{
 		device_id = dev_id;
@@ -4156,26 +4445,27 @@ public:
 
 	cudaError_t initializeDevice(int dev_id=0)
 	{
-		device_id = dev_id;
-		cudaError_t cudaStatus;
-		cudaStatus = cudaSetDevice(device_id);
-		if (cudaStatus != cudaSuccess) {
-			printf("Initialization failed!  Do you have a CUDA-capable GPU installed?\n"); 
-			return cudaStatus;
-		}
-		_is_mapped_device = true;
+		mapDevice(dev_id);		
+		cudaError_t cudaStatus = setDevice();				
 		return cudaStatus;
 	}
 
 	cudaError_t resetDevice(bool clean_global_state = false)
 	{
 		cudaError_t cudaStatus;
-		int t_device_id = __device_id; //// store current device
 		
-		setDevice();
-		cudaStatus = cudaDeviceReset();
-
-		cudaStatus = cudaSetDevice(t_device_id); ////retore original device	
+		
+		if (device_id != __device_id)
+		{
+			int t_device_id = __device_id; //// store current device
+			setDevice();
+			cudaStatus = cudaDeviceReset();
+			cudaStatus = cudaSetDevice(t_device_id); ////retore original device	
+		}
+		else
+		{
+			cudaStatus = cudaDeviceReset();
+		}
 
 		if (cudaStatus != cudaSuccess) {
 			printf("Device Reset failed!\n");	
@@ -4283,7 +4573,7 @@ public:
 		return deviceProp;
 	}
 
-	cudaDeviceProp  printDeviceProperties()
+	cudaDeviceProp  printDeviceInfo()
 	{
 		cudaError_t cudaStatus;
 		cudaDeviceProp deviceProp;
@@ -4293,9 +4583,45 @@ public:
 			printf("Device selection and properties failed!\n", cudaStatus);			
 		}
 
-		printf("Device %d has compute capability %d.%d.\n",
-				device_id, deviceProp.major, deviceProp.minor);
+		printf("Name: \t%s \nID: \t%d \nCC: \t%d.%d\n",
+				deviceProp.name, device_id, deviceProp.major, deviceProp.minor);
+		
 
+		return deviceProp;
+	}
+
+	cudaDeviceProp  printDeviceInfoFull()
+	{
+		cudaError_t cudaStatus;
+		cudaDeviceProp deviceProp;
+		cudaGetDeviceProperties(&deviceProp, device_id);
+		cudaStatus = cudaGetLastError();
+		if (cudaStatus != cudaSuccess) {
+			printf("Device selection and properties failed!\n", cudaStatus);			
+		}
+
+		{
+			printf("Major revision number:         %d\n",  deviceProp.major);
+			printf("Minor revision number:         %d\n",  deviceProp.minor);
+			printf("Name:                          %s\n",  deviceProp.name);
+			printf("Total global memory:           %u\n",  deviceProp.totalGlobalMem);
+			printf("Total shared memory per block: %u\n",  deviceProp.sharedMemPerBlock);
+			printf("Total registers per block:     %d\n",  deviceProp.regsPerBlock);
+			printf("Warp size:                     %d\n",  deviceProp.warpSize);
+			printf("Maximum memory pitch:          %u\n",  deviceProp.memPitch);
+			printf("Maximum threads per block:     %d\n",  deviceProp.maxThreadsPerBlock);
+			for (int i = 0; i < 3; ++i)
+			printf("Maximum dimension %d of block:  %d\n", i, deviceProp.maxThreadsDim[i]);
+			for (int i = 0; i < 3; ++i)
+			printf("Maximum dimension %d of grid:   %d\n", i, deviceProp.maxGridSize[i]);
+			printf("Clock rate:                    %d\n",  deviceProp.clockRate);
+			printf("Total constant memory:         %u\n",  deviceProp.totalConstMem);
+			printf("Texture alignment:             %u\n",  deviceProp.textureAlignment);
+			printf("Concurrent copy and execution: %s\n",  (deviceProp.deviceOverlap ? "Yes" : "No"));
+			printf("Number of multiprocessors:     %d\n",  deviceProp.multiProcessorCount);
+			printf("Kernel execution timeout:      %s\n",  (deviceProp.kernelExecTimeoutEnabled ? "Yes" : "No"));
+		}
+		
 		return deviceProp;
 	}
 };
@@ -4469,6 +4795,8 @@ public:
 	}
 
 };
+
+
 ///// end BETA testing of code //////////////////////
 
 //////////////////////KERNEL THREAD, BLOCK AND GRID INDEX AND SIZE SUB FUNCTIONS //////////////////////
@@ -4743,3 +5071,4 @@ __device__ inline int __global_index_unique(int dim = 0)
 {		
 	return __global_unique_index(dim);
 }
+

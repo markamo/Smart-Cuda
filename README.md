@@ -14,9 +14,22 @@ Even though I am relatively new to C/C++ and CUDA programming, I realized that a
 
 ## Header-only library
 ```C++
-#include "smartCuda_lib\smartCuda.h" ////include current version of smartCuda
+#include "smartCuda_lib/smartCuda.h" ////include current version of smartCuda
 
 ```
+
+## Building the demo and tests
+Tested on Linux with CUDA 12.0 and 13.1. Requires CMake 3.18 or later.
+```
+cmake -B build
+cmake --build build
+./build/smartCudaDemo
+ctest --test-dir build
+```
+`./build/smartCudaTests large` also tests an array of more than 2^31 elements, using 2 GB of host memory.
+
+To use the library in your own CMake project, call `add_subdirectory` on this folder and link to `smartCuda`. Otherwise add `smartCudaTest/smartCudaTest` to your include path. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
 ## Minimal Learning
 **Only two things to learn: Smart Array and Smart Array Wrapper.** The Smart Array is for data allocation and Smart Array Wrapper is for management of allocated data.
 
@@ -24,10 +37,10 @@ Even though I am relatively new to C/C++ and CUDA programming, I realized that a
 //// memory and data allocation 
 //// smartArray has overloads for allocating up to 4D data
 template <typename T, int mem_loc> 
-	inline T* smartArray(int sizeX);
+	inline T* smartArray(smartSize sizeX); ////smartSize is a signed 64-bit integer
 	
 template <typename T, int mem_loc> 
-	inline T* smartArray( int sizeX, cudaError_t &cudaStatus);
+	inline T* smartArray( smartSize sizeX, cudaError_t &cudaStatus);
 
 //// smartArray wrapper wraps arrays on cpu and gpu memories for convenient access and management
 template <typename T, int mem_loc> 
@@ -144,9 +157,37 @@ wHc = wDc;
 ```
 
 ## Local and Global scopes for automatic memory deallocation
-**scopeLocal**: for Local scopes. 
-**scopeGlobal**: to persist data beyond the current scope. 
-**__clean_globals = ON/OFF**: to clean global wrapper data declared in current scope. 
+The scope says who owns the memory, and so who frees it. With `scopeLocal`, the wrapper cleans up automatically. With `scopeGlobal`, the memory outlives the current scope, so you must clean it up later: call `destroy()` or `smartFree`, or set `__clean_globals = ON` before the last wrapper goes out of scope. With `scopeBorrowed`, someone else manages the memory and the wrapper leaves it alone.
+
+| Scope | Use it when | Freed when the wrapper goes out of scope | Freed by `destroy()` or `smartFree` |
+|---|---|---|---|
+| `scopeLocal` | the memory is only needed here | yes | yes |
+| `scopeGlobal` (default) | the memory is needed after this scope | only if `__clean_globals` is `ON` | yes |
+| `scopeBorrowed` | the memory belongs to someone else | never | never |
+
+Copies of a wrapper, slices, and wrappers made with `wrap(otherWrapper)`, `wrapView` or `wrapSTL` never free the memory either. Use `scopeLocal` only once for each piece of memory, and only for memory allocated with `smartArray`, `malloc` (host), `cudaMalloc` (device) or `cudaMallocHost` (pinned).
+
+### Wrapping memory from other code
+The memory does not have to come from Smart CUDA. Wrap any existing pointer with `scopeBorrowed`, use the wrapper's features, and leave the memory as it was:
+```C++
+void addOne(int* d_data, int n) ////allocated by the caller
+{
+    smartArrayWrapper<int,smartDevice> w(d_data, n, scopeBorrowed);
+    addOneKernel<<<1, 64>>>(w);
+} ////the wrapper is gone, and d_data still belongs to the caller
+```
+
+### Memory locations
+| Location | Memory | Usable in kernels |
+|---|---|---|
+| `smartHost` | normal CPU memory | no |
+| `smartPinnedHost` | page-locked CPU memory, faster to copy | yes, if wrapped as `smartDevice` |
+| `smartDevice` | GPU memory | yes |
+| `smartInlineArray` | allocated inside a kernel | yes, only in that kernel |
+
+Memory from `cudaMallocManaged` can be wrapped as `smartDevice`. Texture, surface, constant and shared memory are not supported yet.
+
+### Example
 ```C++
 ...
 const int arraySize = 1000;
@@ -275,20 +316,39 @@ int* h_1 = smartArray<int,smartHost>(arraySize);
 ////wrap array on host
 smartArrayWrapper<int,smartHost> wView2D(h_1,arraySize,scopeLocal);  
 wView2D.setViewDim(100,10); //// view 1D array as a 2D 100 * 10 array
-int temp = wView2D.ViewAt(50,5); //// get data at 50,10 of the view (up to 4D view)
-int temp2 = wView2D.ViewAt_2D(45,2); //// alternative view method (only 2D view)
+int temp = wView2D.viewAt(50,5); //// get data at 50,10 of the view (up to 4D view)
+int temp2 = wView2D.viewAt_2D(45,2); //// alternative view method (only 2D view)
 
 smartArrayWrapper<int,smartHost> wView3D(h_1,arraySize,scopeLocal);
 wView3D.setViewDim(10,10,10); //// view 1D array as a 3D 10 * 10 * 10 array
-int temp3 = wView3D.ViewAt(5,5,5); //// get data at 5,5,5 of the view (up to 4D view)
-int temp4 = wView3D.ViewAt_3D(4,5,2); //// alternative view method (only 3D view)
+int temp3 = wView3D.viewAt(5,5,5); //// get data at 5,5,5 of the view (up to 4D view)
+int temp4 = wView3D.viewAt_3D(4,5,2); //// alternative view method (only 3D view)
 
 ////access the original array 
 //// the setViewDim and viewAt methods do not modify the layout of the array
-int temp5 = wWiew3D[150]; ////access the original h_1 array at index 150 using []
-int temp6 = wWiew2D(300); ////access the original h_1 array at index 300 using ()
+int temp5 = wView3D[150]; ////access the original h_1 array at index 150 using []
+int temp6 = wView2D(300); ////access the original h_1 array at index 300 using ()
 ...
 ```
+
+## Slices
+`slice`, `sliceY`, `sliceZ` and `sliceW` return a view of the same data, without copying. They also work inside kernels.
+```C++
+smartArrayWrapper<int,smartDevice> wA(d_a, lenX, lenY, scopeLocal);
+
+smartArrayWrapper<int,smartDevice> part = wA.slice(20, 10); ////10 elements, starting at element 20
+smartArrayWrapper<int,smartDevice> rows = wA.sliceY(2, 3); ////rows 2, 3 and 4
+rows = wHb; ////copies wHb into rows 2 to 4 of wA
+```
+`sliceY` is for 2D arrays, `sliceZ` takes planes of 3D arrays and `sliceW` takes volumes of 4D arrays. Slices never free the data, and must not be used after the original array is freed.
+
+`copySlice` copies any box, given as a start and a count for each dimension, into a separate array. The source and destination can each be on the CPU or the GPU.
+```C++
+////columns 5 to 8 of rows 2 to 4, from the GPU to the CPU
+smartArrayWrapper<int,smartHost> wBox(smartArray<int,smartHost>(4, 3), 4, 3, scopeLocal);
+wA.copySlice(wBox, 5, 4, 2, 3);
+```
+A range outside the array prints a message. The slice methods then return an empty wrapper, and `copySlice` returns an error without copying.
 
 ## Navigation (up to 4D indexing) 
 **Navigation using PEEK, SEEK, and ADV(advance)**
@@ -307,9 +367,9 @@ int peek5 = wNav.peek(5); ////get the next 5th position data without moving the 
 int peek_3 = wNav.peek(-3); ////get the previous 3rd position data without moving the data access position
 ...
 ////adv examples
-int adv1= wNav.seek(); ////move to the next data and return a reference to the data
-int adv5 = wNav.seek(5); ////move to the next 5th position data and return a reference
-int adv_3 = wNav.seek(-3); ////move to the previous 3rd position data and return a reference
+int adv1= wNav.adv(); ////move to the next data and return a reference to the data
+int adv5 = wNav.adv(5); ////move to the next 5th position data and return a reference
+int adv_3 = wNav.adv(-3); ////move to the previous 3rd position data and return a reference
 
 ...
 ////seek examples
@@ -319,6 +379,10 @@ int seek_3 = wNav.seek(3); ////move to the 3rd position data and return a refere
 ...
 
 ```
+
+Peeking outside the array prints a message and returns `T()`, which is 0 for numbers. A move that would leave the array prints a message, keeps the current position and returns the current element. `seek4_ref` and `adv4_ref` return `NULL` instead.
+
+After a move, `pos()` is the position in memory order and `ix`, `iy`, `iz`, `iw` are the position in each dimension (`vpos()` and `vix`...`viw` for views). Moving past the end of a row continues in the next row. Accessing elements with `()` or `[]` changes `pos()`, but not `ix`...`iw`.
 
 **Navigation using PEEK4, SEEK4, and ADV4(advance4)**
 ```C++
@@ -332,7 +396,7 @@ int peek4 = wNav.peek4(5,7); ////get the data at index 5,7 from the current posi
 
 ```
 
-**Navigation on Customized Views VPEEK(), PEEK4(), VSEEK(), VSEEK4(), VADV(), and VADV4()**
+**Navigation on Customized Views VPEEK(), VPEEK4(), VSEEK(), VSEEK4(), VADV(), and VADV4()**
 ```C++
 ....
 /////navigation on customized views: vpeek(), vseek() and vadv() methods
@@ -410,12 +474,12 @@ int* h_b = smartArray<int,smartHost>(arraySize);
 int* h_c = smartArray<int,smartHost>(arraySize);
 
 ....
-idx_initializeSmartArray<int>(h_a,arraySize,0,1);
-idx_initializeSmartArray<int>(h_b,arraySize,-0,1);
-initializeSmartArray<int>(h_c,arraySize,0);
-idx_initializeSmartArray<int>(hp_a,arraySize,0);
+smartSequence<int>(h_a,arraySize,0,1);
+smartSequence<int>(h_b,arraySize,0,1);
+smartFill<int>(h_c,arraySize,0);
+smartSequence<int>(hp_a,arraySize,0);
 ...
-initializeSmartArrayAsync<int>(d_c,arraySize,-100);
+smartFillAsync<int>(d_c,arraySize,-100); ////device arrays
 ```
 
 ## Smart Kernel Configuration (Beta)
@@ -431,28 +495,28 @@ addKernel<<<config.getBlockSize(), config.getThreadSize()>>>(wDc.inner_ptr(), wD
 * New Kernel function ``` appy_func_core```, perform parallel element wise operations on allocated device arrays
 ```C++ 
 template <typename T, class Op> __global__  
-void appy_func_core(T* dev_Array, const int size, Op fn);
+void appy_func_core(T* dev_Array, const smartSize size, Op fn);
 
 template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src, const int size, Op fn);
+ void appy_func_core(T* dest, T* src, const smartSize size, Op fn);
 
 template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src1, T* src2, const int size, Op fn);
+ void appy_func_core(T* dest, T* src1, T* src2, const smartSize size, Op fn);
 
 ``` 
 
 * New Kernel function ``` transform_core```, perform parallel element wise transformations on allocated device arrays. Supports up to 10 allocated device arrays
 ```C++
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, const int size, Op fn );
+ void transfrom_core(T* arr, const smartSize size, Op fn );
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, const int size, Op fn );
+ void transfrom_core(T* arr, T* arr1, T* arr2, const smartSize size, Op fn );
 
 ...
 
 template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, T* arr9, const int size, Op fn );
+ void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, T* arr9, const smartSize size, Op fn );
 
 ...
 
@@ -461,16 +525,16 @@ template <typename T, class Op> __global__
 * New Kernel function ``` transform_core_t```, perform parallel element wise transformations on allocated device arrays of different types. Supports up to 10 allocated device arrays and types
 ```C++ 
 template <typename T, class Op> __global__
- void transfrom_core_t(T* arr, const int size, Op fn );
+ void transfrom_core_t(T* arr, const smartSize size, Op fn );
 
 
 template <typename T, typename T1, typename T2, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, const int size, Op fn );
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, const smartSize size, Op fn );
 
 ...
 
 template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, typename T6, typename T7, typename T8, typename T9, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, T9* arr9, const int size, Op fn );
+ void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, T9* arr9, const smartSize size, Op fn );
 
 ...
 
@@ -495,6 +559,14 @@ void smartReduce_kl(T *answer, T *partial, const T *in, size_t N, int numBlocks,
 
 ``` 
 
+* Block reductions for sums and products of device arrays
+```C++ 
+smartBlockReduceSUM(d_data, d_result, arraySize); ////d_result is a device array with 1 element
+smartBlockReduceMUL(d_data, d_result, arraySize);
+releaseSmartReduceParams(d_data); ////frees the buffer used by smartBlockReduceSUM for this type
+releaseSmartReduceParamsM(d_data); ////same for smartBlockReduceMUL
+```
+
 * Smart Random library for random number generation in on device kernels. Use of a default random number that can be called from any part of the code. Smart Random library provides a lightweight wrapper on cuRand library.
 
 Functions:
@@ -513,44 +585,51 @@ initDefaultRand(256*256);
 ////use defaultStates in cuRand calls
 ....
 
+////MRG32k3a generator
+initDefaultRand_MRG32k();
+smartRandu(d_a, arraySize, defaultMRG32kstate);
+releaseDefaultRand_MRG32k();
+
 releaseDefaultRand(); //// called when done using defaultStates to release memory allocated;
 
 ``` 
 
+
+`smartRandu` gives values between 0 and 1. `smartRandr` gives values between `min` and `max`; for integer types `min` is included and `max` is not, so `smartRandr(d_a, 1, 7, size)` rolls a die. Call `initDefaultRand` once, at the start of the program. The states are kept for the whole session and shared by all source files, so every call continues the same random sequence. Calling it again changes nothing, except that a source file whose own kernels use `defaultStates` must call it once to get access to the shared states. If you pass your own states, provide at least 4096.
 
 * Other Smart Random library functions and kernels
 ```C++ 
 __global__ void setup_rand_kernel(curandState *state, unsigned int size, unsigned int seed);
 
 template <typename T>
-__global__ void generate_uniform_kernel(T* result, int size, curandState *state );
+__global__ void generate_uniform_kernel(T* result, smartSize size, curandState *state );
 
 template <typename T>
-__global__ void generate_uniform_range_kernel(T* result, T lower, T upper, int size, curandState *state );
+__global__ void generate_uniform_range_kernel(T* result, T lower, T upper, smartSize size, curandState *state );
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int size, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int sizeX, const int sizeY, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int sizeX, const int sizeY, const int sizeZ, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const int sizeX, const int sizeY, const int sizeZ, const int sizeW, curandState *state = defaultStates);
+__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int size, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, const int sizeY, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, const int sizeY, const int sizeZ, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates);
 
 template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, const int sizeY, const int sizeZ, const int sizeW, curandState *state = defaultStates);
+__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates);
 
 
 ``` 
@@ -560,6 +639,7 @@ __host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, con
 ***
 
 # Latest News
+* Smart CUDA v0.2.1 - fixes, Linux support, CMake build and MIT license. See [CHANGELOG.md](CHANGELOG.md)
 * [Smart CUDA v0.2.0 (Initial Release) - 18th January, 2014](https://github.com/markamo/Smart-Cuda/releases/tag/v0.2.0)
 * [Smart CUDA v0.1.2 (Initial Release) - 19th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.1.2)
 * [Smart CUDA v0.1.1 (Initial Release) -17th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.1.1)
@@ -585,6 +665,9 @@ __host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const int sizeX, con
 
 ### Authors and Contributors
 The original creator of Smart CUDA is Mark Amo-Boateng (@markamo). 
+
+### License
+MIT, see [LICENSE](LICENSE).
 
 ### Support or Contact
 Having trouble with Smart CUDA? Check out this [Wiki] (https://github.com/markamo/Smart-Cuda/wiki). Visit http://markamo.github.io/Smart-Cuda/ or https://github.com/markamo/Smart-Cuda for latest news and source codes. Feel free to contact smartcuda@outlook.com for additional support.

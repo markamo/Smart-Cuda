@@ -14,7 +14,8 @@
 #pragma once
 
 
-#include "smartCuda_v020\smartCuda_v020.hpp"
-#include "smartCuda_v020\smartRand.hpp"
-#include "smartCuda_v020\smartFunc.hpp"
+#include "smartCuda_v020/smartCuda_v020.hpp"
+#include "smartCuda_v020/smartRand.hpp"
+// #include "smartCuda_v020/smartFunc.hpp"
 
+// #include "smartCuda_v020/smartRand.hpp"
