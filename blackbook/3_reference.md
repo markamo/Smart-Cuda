@@ -260,7 +260,8 @@ smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.
 | `isOpen()` | once for each frame. False when the user closes the window or presses Escape |
 | `show(a, low, high, colors)` | 1D or 2D data |
 | `show(picture)` | your own colors, `uchar4` |
-| `show(pipeline)` | the layers of a pipeline: arrow keys for the layer, space for divider or overlay, D switches a stage off, S saves. A layer of another shape than the input is shown alone, and 3D as tiles |
+| `show(pipeline)` | the layers of a pipeline: arrow keys for the layer, A for all of them, space for divider or overlay, D switches a stage off, S saves. A layer of another shape than the input is shown alone, and 3D as tiles |
+| `showAll(pipeline)` | all layers at once, with their times |
 | `showContours(a, levels, low, high, colors)` | a map with lines |
 | `showPoints(points, radius, brightness)` | also `showPoints(points, values, radius, brightness, low, high)` |
 | `showBalls(points, radius)` | also `showBalls(points, values, radius, low, high)` |
@@ -302,19 +303,33 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 ## Pipelines
 
 ### `smartPipeline<T> p;`
+`T` is the type of the first input, `float` if you leave it out. Other layers can have any type.
+
 | Call | |
 |---|---|
-| `add("name", kernel, arguments...)` | a kernel with the input first, the output second, and then its arguments |
+| `add("name", kernel, arguments...)` | a kernel with the input first, the output second, and then its arguments. It reads the stage before |
+| `add("name", kernel, layer, layer, arguments...)` | the same, but it reads these layers. The kernel has one `smartView<const ...>` for each, then its output. Returns its layer, a `smartLayer<U>` |
 | `add("name", {128, 0}, kernel, arguments...)` | the same, with an output of another shape, up to 4 directions. 0 is the same as the layer before |
-| `add("name", function)`, `add("name", {10}, function)` | any function that takes `const smartMemory<T> &in, smartMemory<T> &out` |
-| `run(input)` | runs all stages. The result is borrowed, and valid until the next run |
-| `layer(i)`, `layer("name")` | the output of a stage. 0 is the input |
-| `enable("name", false)` | switches a stage off: it passes its input on. `enabled(i)` asks. Not for a stage with a shape of its own: `resizes(i)` |
+| `add("name", function)`, `add("name", {10}, function, layer, layer)` | any function that takes a `const smartMemory<...> &` for each layer, and then its output, `smartMemory<...> &` |
+| `input()`, `input<U>("name")` | the first input, and one more. Both return a layer |
+| `set(layer, memory)` | the data of an input. Borrowed, like the input of `run` |
+| `run(input)`, `run()` | runs all stages, with a new first input or with the same. The result is borrowed, and valid until the next run. It is empty if the last layer has another type than `T` |
+| `layer(l)`, `layer<U>("name")`, `layer(i)` | the output of a stage. 0 is the first input. Without `<U>`, the type is `T` |
+| `enable("name", false)` | switches a stage off: it passes its first input on. `enabled(i)` asks. Not for a stage with a shape of its own, or that changes the type: `canDisable(i)` |
+| `useDevice(gpu)`, `useDevice("name", gpu)` | the GPU for all stages, or for one. Else they run where the first input is |
+| `sync()` | the next stage that you add waits for all stages before it |
+| `wait()` | until all GPUs are done. Throws if a kernel failed |
+| `overview(width, height)` | all layers in one picture |
+| `graph()` | the plan as text for Graphviz |
+| `reads(i)` | the numbers of the layers that a stage reads |
 | `milliseconds(i)` | the time of a stage, 0 for all |
-| `save("folder", low, high, colors)` | every layer as a picture, and `layers.txt` with values and times |
+| `save("folder", low, high, colors)` | every layer as a picture, `layers.txt` with values and times, and the plan as `pipeline.dot` |
 | `size()`, `name(i)` | number of stages, and their names |
 
-* All layers have the same type. Without a shape, a stage makes the same shape as the layer before.
+* Without a shape, a stage makes the same shape as the first layer that it reads.
+* Two layers cannot have the same name.
+* A stage can only read layers that were added before it, so there are no circles. For feedback, copy a result and give it to an input for the next run.
+* The stages are started in the order in which you add them. Those on different GPUs run at the same time, those on one GPU one after the other.
 * A kernel runs once for each element of its **output**. Directions that you leave out are 1, not 0.
 * The shapes are fixed numbers. For input of another size, only what is 0 or not given changes.
 * Input on the GPU is borrowed: do not free or change it while you look at `layer(0)`. A temporary is taken over.

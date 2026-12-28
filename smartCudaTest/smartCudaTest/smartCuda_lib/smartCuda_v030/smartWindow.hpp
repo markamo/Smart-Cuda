@@ -93,6 +93,7 @@ class smartWindow
 	bool wasPressed[GLFW_KEY_LAST + 1] = {};
 	int chosen = -1;                       // the layer of a pipeline, -1 is the last one
 	bool overlaid = false;                 // the view of a pipeline: divider or overlay
+	bool everything = false;               // all layers of a pipeline at once?
 	float divider = 0.5f;
 	int snapshots = 0;
 	GenBuffers genBuffers = NULL;
@@ -729,19 +730,21 @@ public:
 	// looks inside a pipeline, on top of its input. keys:
 	//     left and right  another layer            space  divider or overlay
 	//     D               switches the stage off   S      saves all layers to a new folder, snapshot_1, snapshot_2...
+	//     A               all layers at once: click one to see it
 	template <typename T>
 	void show(smartPipeline<T> &p, float low = NAN, float high = NAN)
 	{
-		int last = p.size();
+		const int last = p.size();
 		if (chosen < 0 || chosen > last) chosen = last;
+		if (pressed(GLFW_KEY_A)) everything = !everything;
 		if (pressed(GLFW_KEY_RIGHT)) chosen = chosen == last ? 0 : chosen + 1;
 		if (pressed(GLFW_KEY_LEFT)) chosen = chosen == 0 ? last : chosen - 1;
 		if (pressed(GLFW_KEY_SPACE)) overlaid = !overlaid;
 		char note[64] = "";
 		if (pressed(GLFW_KEY_D) && chosen > 0)
 		{
-			if (p.resizes(chosen)) printf("%s has an output shape of its own, so it cannot be switched off\n", p.name(chosen));
-			else p.enable(p.name(chosen), !p.enabled(chosen));
+			if (p.canDisable(chosen)) p.enable(p.name(chosen), !p.enabled(chosen));
+			else printf("%s makes another shape or type than it reads, so it cannot be switched off\n", p.name(chosen));
 		}
 		if (pressed(GLFW_KEY_S))
 		{
@@ -749,20 +752,78 @@ public:
 			p.save(note, low, high);
 			printf("saved %s\n", note);
 		}
-		smartMemory<T> input = p.layer(0), layer = p.layer(chosen);
-		const bool same = input.sizeX() == layer.sizeX() && input.sizeY() == layer.sizeY() && input.sizeZ() * input.sizeW() * layer.sizeZ() * layer.sizeW() == 1;
-		char line[200], shape[90];
-		snprintf(shape, sizeof(shape), "%lld x %lld x %lld", (long long)layer.sizeX(), (long long)layer.sizeY(), (long long)(layer.sizeZ() * layer.sizeW()));
-		snprintf(line, sizeof(line), "%d/%d %s%s  %.2f ms of %.2f\n%s  %s", chosen, last, p.name(chosen), p.enabled(chosen) ? "" : " (off)",
-			chosen == 0 ? 0.0f : p.milliseconds(chosen), p.milliseconds(), !same ? shape : overlaid ? "overlay" : "input | layer", note);
-		label(line);
+		if (everything) { showAll(p); return; }
+
+		char line[200], shape[90] = "";
+		auto describe = [&](bool same, smartSize x, smartSize y, smartSize z) {
+			if (!same) snprintf(shape, sizeof(shape), "%lld x %lld x %lld", (long long)x, (long long)y, (long long)z);
+			snprintf(line, sizeof(line), "%d/%d %.60s%s  %.2f ms of %.2f\n%s  %s", chosen, last, p.name(chosen), p.enabled(chosen) ? "" : " (off)",
+				p.milliseconds(chosen), p.milliseconds(), !same ? shape : overlaid ? "overlay" : "input | layer", note);
+			label(line);
+		};
+		if (p.isPicture(chosen))
+		{
+			auto picture = p.picture(chosen);
+			describe(false, picture.sizeX(), picture.sizeY(), picture.sizeZ() * picture.sizeW());
+			if (picture.sizeZ() * picture.sizeW() > 1) show(smartTiles(picture));
+			else show(picture);
+			return;
+		}
+		if (!p.isNumber(chosen)) // for example float2
+		{
+			snprintf(line, sizeof(line), "%d/%d %.60s  %.2f ms\nthis type cannot be shown", chosen, last, p.name(chosen), p.milliseconds(chosen));
+			label(line);
+			auto nothing = smartOwn<float>(1);
+			show(nothing, 0, 1, smartGray);
+			return;
+		}
+		smartMemory<float> layer = p.numbers(chosen), input;
+		if (chosen > 0 && p.isNumber(0)) input = p.numbers(0);
+		const bool alone = chosen > 0 && input.size() == 0; // the input is a picture
+		const smartMemory<float> &base = chosen == 0 ? layer : input;
+		const bool same = !alone && base.sizeX() == layer.sizeX() && base.sizeY() == layer.sizeY() && base.sizeZ() * base.sizeW() * layer.sizeZ() * layer.sizeW() == 1 && base.device() == layer.device();
+		describe(same, layer.sizeX(), layer.sizeY(), layer.sizeZ() * layer.sizeW());
 		if (!same) // nothing to compare with
 		{
 			if (layer.sizeZ() * layer.sizeW() > 1) show(smartTiles(layer), low, high, smartGray);
 			else show(layer, low, high, smartGray);
 			return;
 		}
-		presentTwo(input, layer, smartDetail::rangeOf(input, low, high), smartDetail::rangeOf(layer, low, high), overlaid, smartGray);
+		presentTwo(base, layer, smartDetail::rangeOf(base, low, high), smartDetail::rangeOf(layer, low, high), overlaid, smartGray);
+	}
+
+	// all layers of a pipeline at once, with their names and times. a click chooses the one for show(p)
+	template <typename T>
+	void showAll(smartPipeline<T> &p)
+	{
+		int w, h;
+		glfwGetFramebufferSize(window, &w, &h);
+		if (w < 64 || h < 64) return;
+		const smartDetail::Overview places = p.placesFor(w, h);
+		std::vector<Mark> mine; // the labels of the user come back after this
+		std::swap(mine, marks);
+		char all[256];
+		snprintf(all, sizeof(all), "%s", text);
+		text[0] = 0;
+		for (int i = 0; i <= p.size(); i++)
+		{
+			char title[64], time[24] = "";
+			if (i > 0 && p.enabled(i) && !p.reads(i).empty()) snprintf(time, sizeof(time), " %.2f ms", p.milliseconds(i));
+			const int room = (places.w - 16) / LETTER - (int)strlen(time); // letters
+			snprintf(title, sizeof(title), "%.*s%s", room > 36 ? 36 : room > 0 ? room : 0, (std::string(p.name(i)) + (p.enabled(i) ? "" : " (off)")).c_str(), time);
+			label((float)places.x(i), (float)places.y(i) + 13, title);
+		}
+		smartSize i, j;
+		const bool clicked = mouse(i, j) && dataX == w && dataY == h;
+		if (clicked)
+		{
+			const int which = (int)(i / places.w + places.columns * (j / places.h));
+			if (which <= p.size() && i / places.w < places.columns) chosen = which;
+		}
+		show(p.overview(w, h));
+		std::swap(mine, marks);
+		snprintf(text, sizeof(text), "%s", all);
+		if (clicked) everything = false;
 	}
 
 	// text on top of the data, until it is changed. "" removes it

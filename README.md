@@ -254,6 +254,7 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Mandelbrot](examples/mandelbrot.cu) | `./build/mandelbrotExample`: hold the mouse button to fly in | `benchmark` compares the CPU and the GPU |
 | [Heat](examples/heat.cu) | `./build/heatExample`: add heat with the mouse | |
 | [Volume](examples/volume.cu), [contours](examples/contours.cu) | `./build/volumeExample`, `./build/contoursExample` | |
+| [Rivers](examples/rivers.cu) | `./build/riversExample`: build a dam with the mouse, and the rivers find another way | `check` compares every cell with exact methods for one core |
 | [Digits](examples/digits.cu) | `./build/digitsExample`: draw a digit, and a neural network reads it | 99.16 % of 10 000 test digits are right, the same as in PyTorch |
 | [Pipeline](examples/pipeline.cu) | `./build/pipelineExample`: outlines of cells in a noisy picture | |
 | [Universes](examples/universes.cu) | `./build/universesExample`: the terrain of an optimization with 17 parameters | `check` compares it with the real terrains |
@@ -297,6 +298,7 @@ The 2D plot is already good for the general shape. The guess is mostly better at
 | **[8. Colliding galaxies](tutorials/8_nbody.md)** | A complete n-body program: formula, kernel, check, window, speed |
 | **[9. An ocean](tutorials/9_ocean.md)** | A complete program with an FFT: wave theory, cuFFT, sharp crests, light on water |
 | **[10. A network that reads digits](tutorials/10_digits.md)** | A neural network as a pipeline: from PyTorch to four kernels |
+| **[11. From terrain to rivers](tutorials/11_rivers.md)** | A pipeline with branches and joins, like GStreamer: where does the rain go? |
 
 ![Two galaxies before, during and after they meet](docs/nbody.png)
 
@@ -364,11 +366,36 @@ p.save("snapshots");                 // every layer as a picture, and layers.txt
 * A stage can also be a function with several kernels, or a call to Thrust: `p.add("name", [](const smartMemory<float> &in, smartMemory<float> &out) { ... });`
 * Input on the GPU is borrowed, not copied: keep it alive and unchanged while you look at `layer(0)`. A temporary, or `p.run(std::move(picture))`, is taken over by the pipeline.
 * A stage can make another shape: `p.add("small", {320, 240}, smaller);`. 0 means the same as the layer before, so `{10, 0}` makes rows of 10.
-* All layers have the same type. Each stage keeps its own memory, so that every layer can be shown.
-* In `window.show(p)`: the arrow keys choose the layer, the mouse moves the divider, space switches to the overlay, D switches the stage off, and S saves a snapshot.
+* Each stage keeps its own memory, so that every layer can be shown.
+* In `window.show(p)`: A shows all layers at once, and a click opens one. The arrow keys choose the layer, the mouse moves the divider, space switches to the overlay, D switches the stage off, and S saves a snapshot.
 * Without a window: `smartSave(a, "a.png")` saves any 1D or 2D array, and `smartMeasure(a)` gives its smallest, largest and average value.
 
 Run the [example](examples/pipeline.cu) with `./build/pipelineExample`.
+
+### Branches and joins, like in GStreamer
+![The rivers of the Grand Canyon, and all layers of the pipeline that found them](docs/rivers.png)
+
+`add` returns the layer it makes. Use a layer twice, and you have a branch. Give a kernel several layers, and they join:
+```C++
+smartPipeline<float> p;
+auto land = p.input();
+auto rain = p.input<float>("rain");                            // a second input
+
+auto light = p.add("shade", shade, land);                      // two branches from the same layer
+auto filled = p.add("filled", fill, land);
+auto water = p.add("water", collect, filled, rain);            // reads two layers
+auto map = p.add("map", drawMap, land, light, filled, water);  // everything comes together, as uchar4
+
+p.set(rain, rainfall);
+p.run(elevation);
+window.show(p.layer(map));
+```
+* **Types**: each layer has the type of its kernel's output: numbers, whole numbers, colors. A wrong connection is an error with an explanation, mostly from the compiler.
+* **Order**: a stage starts when the layers it reads are done. `p.sync()` lets the next stage wait for everything before it, and `p.wait()` waits until all is done.
+* **Several GPUs**: `p.useDevice("filled", 1)` moves a stage to GPU 1. Data is copied there when it is needed, and both GPUs work at the same time. Two equal branches of 9 ms ran 1.4 times faster on two GPUs.
+* **The plan**: `p.graph()` and the file `pipeline.dot` from `p.save()` draw the pipeline with Graphviz.
+
+The picture is made by the [rivers example](examples/rivers.cu), from real elevation data. Without a file it makes up a terrain. Hold the mouse button to build a dam: a lake grows behind it, and the river finds another way. [Lesson 11](tutorials/11_rivers.md) explains it, with a dictionary for GStreamer users.
 
 ### A neural network, from the inside
 ![A drawn 3, what each layer of the network finds in it, and the answer](docs/digits.png)

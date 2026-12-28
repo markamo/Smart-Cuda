@@ -479,6 +479,171 @@ static void testPipelineShapes()
 	CHECK_ERROR((void)smartTiles(smartMemory<int>()));
 }
 
+// branches and joins
+smartCompute mixTwo(smartView<const float> a, smartView<const float> b, smartView<float> out, float how)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = a(i, j) + how * b(i, j);
+}
+smartCompute above(smartView<const float> in, smartView<int> out, float level)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) > level;
+}
+smartCompute paint(smartView<const int> where, smartView<const float> light, smartView<uchar4> out, smartView<const float> weights)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = make_uchar4((unsigned char)(255 * where(i, j)), (unsigned char)(light(i, j) * weights[0]), 0, 255);
+}
+smartCompute spin(smartView<const float> in, smartView<float> out, int rounds) // slow on purpose
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i >= out.sizeX() || j >= out.sizeY()) return;
+	float v = in(i, j);
+	for (int r = 0; r < rounds; r++) v = v * 0.5f + 1;
+	out(i, j) = v;
+}
+static void testPipelineGraph()
+{
+	auto a = smartOwn<float>(6, 4), rain = smartOwn<float>(6, 4), weights = smartOwn<float>(1);
+	std::vector<float> v(24), r(24, 100.0f);
+	for (int i = 0; i < 24; i++) v[i] = (float)i;
+	a = v; rain = r; weights = {2};
+
+	smartPipeline p; // float
+	auto water = p.input<float>("rain");
+	auto plus = p.add("plus", addTo, 1.0f);                            // reads the input, not the rain
+	auto more = p.add("more", addTo, p.input(), 10.0f);                // a branch
+	auto both = p.add("both", mixTwo, plus, more, 2.0f);               // joined: 3 v + 21
+	auto large = p.add("large", above, both, 50.0f);                   // another type
+	auto wet = p.add("wet", mixTwo, both, water, 1.0f);
+	auto picture = p.add("picture", paint, large, plus, weights);      // the output has the type of the kernel
+	auto count = p.add("count", {1}, [](const smartMemory<int> &in, const smartMemory<float> &, smartMemory<int> &out) {
+		int sum = 0;
+		for (int x : in.toVector()) sum += x;
+		out = {sum};
+	}, large, wet);
+	static_assert(std::is_same<decltype(large), smartLayer<int>>::value && std::is_same<decltype(picture), smartLayer<uchar4>>::value && std::is_same<decltype(count), smartLayer<int>>::value, "types come from the kernel");
+
+	CHECK_ERROR(p.run(a));                                             // no rain yet
+	p.set(water, rain);
+	auto last = p.run(a);
+	CHECK(last.size() == 0 && p.size() == 8);                          // the last layer is int
+	CHECK(p.layer(both).get(5, 3) == 3 * 23 + 21 && p.layer(wet).get(0) == 121 && p.layer(count).get(0) == 14);
+	CHECK(p.layer(large).get(9) == 0 && p.layer(large).get(10) == 1);
+	CHECK(p.layer(picture).get(5, 3).x == 255 && p.layer(picture).get(5, 3).y == 48 && p.layer(picture).get(0).x == 0);
+	CHECK(p.layer<int>("large").get(23) == 1 && p.layer<uchar4>(7).size() == 24);
+	CHECK_ERROR((void)p.layer("large"));                               // it is int
+	CHECK(p.reads(4) == std::vector<int>({2, 3}) && p.reads(0).empty());
+	CHECK(p.isNumber(5) && !p.isPicture(5) && p.isPicture(7) && p.numbers(5).get(23) == 1);
+	CHECK_ERROR((void)p.numbers(7));
+	for (int i = 0; i <= p.size(); i++) CHECK(p.milliseconds(i) >= 0 && p.milliseconds() >= p.milliseconds(i) * 0.999f);
+
+	// inputs stay, and can change one at a time
+	{
+		std::vector<float> dry(24, 0.0f);       // from the CPU: copied
+		p.set(water, smartBorrow<smartHost>(dry.data(), 6, 4));
+	}
+	p.run();
+	CHECK(p.layer(wet).get(0) == 21 && p.layer(0).data() == a.data());
+	p.set(water, smartOwn<float>(6, 4));        // taken over
+	p.run();
+	CHECK(p.layer(water).get(3) == 0 && p.layer(wet).get(0) == 21);
+	p.set(water, p.layer(both));                // its own layer
+	p.run();
+	CHECK(p.layer(wet).get(0) == 42 && p.layer(water).data() != p.layer(both).data());
+	auto image = smartOwn<uchar4>(6, 4);
+	CHECK_ERROR(p.set(both, a));                // not an input
+	CHECK_ERROR(p.run(smartMemory<float>()));
+	p.set(p.input(), a);
+
+	// a branch that is off passes its first input on
+	p.enable("more", false);
+	p.run();
+	CHECK(p.layer(both).get(1) == 2 + 2 * 1 && p.layer(more).data() == a.data() && p.milliseconds(3) == 0);
+	p.enable("more");
+	CHECK(p.canDisable(4) && !p.canDisable(5) && !p.canDisable(1) && !p.canDisable(0));
+	CHECK_ERROR(p.enable("large", false));      // float to int
+	CHECK_ERROR(p.enable("rain", false));
+
+	// mistakes
+	smartPipeline other;
+	auto foreign = other.add("plus", addTo, 1.0f);
+	CHECK_ERROR(p.add("x", addTo, foreign, 1.0f));
+	CHECK_ERROR(p.add("both", addTo, plus, 1.0f));                     // the name is used
+	CHECK_ERROR(p.add("x", addTo, 1.0f));                              // the stage before is int
+	CHECK_ERROR(p.layer(foreign));
+	CHECK(p.size() == 8);
+
+	// the graph, and all layers
+	p.run();
+	const std::string graph = p.graph();
+	CHECK(graph.find("n2 -> n4;") != std::string::npos && graph.find("n3 -> n4;") != std::string::npos && graph.find("6 x 4 x 1 int") != std::string::npos);
+	p.save("test_graph");
+	FILE *table = fopen("test_graph/layers.txt", "r");
+	char line[300] = "";
+	bool found = false;
+	while (table && fgets(line, sizeof(line), table)) if (strstr(line, "plus, more")) found = true;
+	if (table) fclose(table);
+	CHECK(found);
+	auto all = p.overview(300, 240);
+	CHECK(all.sizeX() == 300 && all.sizeY() == 240);
+	auto places = p.placesFor(300, 240);
+	CHECK(places.columns * places.w <= 300 && (9 + places.columns - 1) / places.columns * places.h <= 240);
+
+	// auto parameters: types from the layers
+	smartPipeline<float> q;
+	auto same = q.add("same", [](const auto &in, auto &out) { out = in; });
+	q.add("sum", [](const auto &x, const auto &y, auto &out) { smartLaunch(mixTwo, out.shape(), x, y, out, 1.0f); }, same, q.input());
+	CHECK(q.run(a).get(5) == 10);
+
+	// a pipeline that reads the layer of another one. on one GPU, no waiting is needed
+	smartPipeline<float> next;
+	next.add("plus", addTo, 5.0f);
+	CHECK(next.run(p.layer(both)).get(0) == 26 && next.layer(0).data() == p.layer(both).data());
+	next.wait();
+
+	// sync: what is before it is done when the next stage starts
+	std::vector<float> seen(1);
+	auto pinned = smartOwn<float, smartPinnedHost>(1 << 16);
+	smartPipeline<float> s;
+	s.add("slow", spin, 20000);
+	s.add("outside", [&](const smartMemory<float> &in, smartMemory<float> &out) { out = in; smartLaunch(spin, in.size(), in, smartBorrow(pinned.data(), 1 << 16), 20000); });
+	s.sync();
+	s.add("after", [&](const smartMemory<float> &in, smartMemory<float> &out) { seen[0] = pinned(65535); out = in; });
+	auto big = smartOwn<float>(1 << 16);
+	s.run(big);
+	CHECK(fabsf(seen[0] - 2) < 1e-5f);
+
+	// devices
+	CHECK_ERROR(p.useDevice(smartDeviceCount()));
+	CHECK_ERROR(p.useDevice("both", -1));
+	CHECK_ERROR(p.useDevice("nothing", 0));
+	if (smartDeviceCount() < 2) return;
+	const int here = smartCurrentDevice(), there = here == 0 ? 1 : 0;
+	const std::vector<float> expected = p.layer(wet).toVector();
+	p.useDevice("more", there);
+	p.useDevice("large", there);
+	for (int round = 0; round < 3; round++)
+	{
+		p.run();
+		CHECK(p.layer(more).device() == there && p.layer(large).device() == there && p.layer(both).device() == here && p.layer(picture).device() == here);
+		CHECK(p.layer(wet).toVector() == expected && p.layer(count).get(0) == 14 && smartCurrentDevice() == here);
+	}
+	a.slice(0, 1) = {5, 5, 5, 5, 5, 5}; // the copies on the other GPU are made again
+	p.run();
+	CHECK(p.layer(more).get(0) == 15 && p.layer(both).get(0) == 36);
+	CHECK(p.milliseconds() > 0 && p.milliseconds(3) > 0 && p.graph().find("on GPU") != std::string::npos);
+	p.wait();
+	(void)p.overview(300, 240);
+	smartPipeline<float> moved; // all of it
+	moved.useDevice(there);
+	moved.add("plus", addTo, 1.0f);
+	CHECK(moved.run(a).device() == there && moved.layer(1).get(0) == 6 && moved.layer(0).device() == here);
+	CHECK(moved.run(smartBorrow(v)).get(3) == 4 && moved.layer(0).device() == there);
+	CHECK(next.run(moved.layer(1)).device() == there && next.layer(1).get(3) == 9);
+}
+
 // one array for the CPU and the GPU
 static void testUnified()
 {
@@ -583,7 +748,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testUnified(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testPipelineGraph(); testUnified(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

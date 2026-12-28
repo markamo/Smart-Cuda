@@ -1,6 +1,6 @@
 # Tutorials
 
-Each one is a short text and a complete program. Do them in order, or start with 4 if you want to see something first. Lessons 8 to 10 build a complete program from the beginning to the end.
+Each one is a short text and a complete program. Do them in order, or start with 4 if you want to see something first. Lessons 8 to 11 are about complete programs.
 
 | | You learn |
 |---|---|
@@ -14,6 +14,7 @@ Each one is a short text and a complete program. Do them in order, or start with
 | [8. Colliding galaxies](8_nbody.md) | A complete n-body program, step by step: formula, kernel, check, window, speed |
 | [9. An ocean](9_ocean.md) | A complete program with an FFT: wave theory, cuFFT, sharp crests, light on water |
 | [10. A network that reads digits](10_digits.md) | A neural network as a pipeline: from PyTorch to four kernels |
+| [11. From terrain to rivers](11_rivers.md) | A pipeline with branches and joins, and a dictionary for GStreamer users |
 
 You have a program for v0.2? Read [how to switch](../blackbook/7_from_v0.2.md).
 
@@ -26,6 +27,6 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j8
 ./build/tutorialMemory
 ```
-Lessons 4 to 10 need a window library: `sudo apt install libglfw3-dev`, or add `-DSMARTCUDA_WINDOW=ON` to the first line.
+Lessons 4 to 11 need a window library: `sudo apt install libglfw3-dev`, or add `-DSMARTCUDA_WINDOW=ON` to the first line.
 
 No NVIDIA GPU? Every program is also built for the CPU, with `Cpu` at the end of its name: `./build/tutorialMemoryCpu`.

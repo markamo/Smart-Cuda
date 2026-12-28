@@ -5,7 +5,7 @@ Everything about Smart CUDA in one place, to look things up. Also as one file: *
 | | |
 |---|---|
 | [1. Cheat sheet](1_cheat_sheet.md) | The whole library on a few pages |
-| [2. Recipes](2_recipes.md) | "I want to...": almost 50 short solutions to copy |
+| [2. Recipes](2_recipes.md) | "I want to...": about 50 short solutions to copy |
 | [3. Reference](3_reference.md) | Every name, with its limits |
 | [4. The same program three times](4_three_ways.md) | Plain CUDA, Thrust and Smart CUDA side by side: a dictionary, and six live programs |
 | [5. How it works inside](5_inside.md) | What happens behind your back |

@@ -4,6 +4,11 @@
 
 A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. Needs C++17.
 
+- Pipelines with branches and joins: `add` returns a layer that other stages can read. Layers can have different types, and there can be several inputs: `p.input<int>("name")` and `p.set`.
+- `p.sync()`, `p.wait()` and `p.useDevice("stage", gpu)`: stages on several GPUs at the same time. `p.graph()` draws the plan with Graphviz, and `p.overview(w, h)` all layers in one picture.
+- `window.showAll(p)`, or the key A in `window.show(p)`: all layers at once.
+- Two layers of a pipeline cannot have the same name any more.
+- `examples/rivers.cu`: from terrain to rivers, lakes and catchments, on real elevation data. Tutorial 11 explains it.
 - `smartOwn`, `smartKeep` and `smartBorrow`: memory that knows who frees it.
 - `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
 - `smartUnified`: memory that the CPU and the GPUs use directly.
@@ -41,7 +46,7 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `smartOnDevice`: uses a GPU until the end of the scope.
 - Mistakes that used to crash or leak are reported: accidental copies and CPU memory passed to a kernel do not compile; wrong sizes, wrong kinds of pointer and double cleaning throw a `smartError`; kept memory that was never cleaned is listed when the program ends.
 
-## 0.2.1 (unreleased)
+## 0.2.1 (28 December 2026)
 
 Builds on Linux with GCC, tested with CUDA 12.0 and 13.1. Not yet tested on Windows.
 

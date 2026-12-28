@@ -156,9 +156,11 @@ smartStats s = smartMeasure(a);         // s.low, s.high, s.mean, s.count, and s
 <!-- code
 smartCompute blur(smartView<const float> in, smartView<float> out, int radius) { smartSize i = smartX(); if (i < in.size()) out[i] = in[i] + radius; }
 smartCompute edges(smartView<const float> in, smartView<float> out) { smartSize i = smartX(); if (i < in.size()) out[i] = in[i] * 2; }
+smartCompute add(smartView<const float> a, smartView<const float> b, smartView<float> out) { smartSize i = smartX(); if (i < a.size()) out[i] = a[i] + b[i]; }
 auto image = smartOwn<float>(32, 32);
 ---
 CHECK(result.get(0) == 6 && middle.get(0) == 3 && smartDeviceCount() > 0);
+CHECK(q.layer(sum).get(5) == 3);
 -->
 ```C++
 smartPipeline<float> p;
@@ -168,6 +170,14 @@ p.add("edges", edges);
 auto result = p.run(image);             // borrowed, valid until the next run
 auto middle = p.layer("blur");          // what happened in between
 p.save("snapshots");                    // all layers as pictures, with their values and times
+
+smartPipeline<float> q;                 // with branches
+auto soft = q.add("soft", blur, q.input(), 3);
+auto lines = q.add("lines", edges, q.input()); // reads the same layer: a branch
+auto sum = q.add("sum", add, soft, lines);     // reads two layers: a join
+q.useDevice("lines", smartDeviceCount() - 1);  // on another GPU, if there is one
+q.run(image);
+q.wait();                               // until all GPUs are done
 
 for (int g = 0; g < smartDeviceCount(); g++)
 {

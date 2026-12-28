@@ -981,3 +981,96 @@ p.add("averages", {1, 0}, averageOfRow);     // one for each row
 auto result = p.run(image);
 ```
 A small neural network made like this is in [lesson 10](../tutorials/10_digits.md).
+
+### Let a pipeline split and join again
+`add` returns the layer that it makes. Two stages that read the same layer are two branches. A kernel that reads several layers joins them: first the layers, then the output, then the extra arguments. The output can have another type.
+<!-- code
+auto image = smartOwn<float>(16, 16);
+smartFor(i, 256, image) { image[i] = (float)i; };
+---
+CHECK(p.layer(marked).get(3) == 1 && p.layer(marked).get(200) == 0 && p.layer<int>("marked").size() == 256);
+-->
+```C++
+smartCompute times(smartView<const float> in, smartView<float> out, float factor)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * factor;
+}
+smartCompute less(smartView<const float> a, smartView<const float> b, smartView<int> out, float distance)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = b(i, j) - a(i, j) < distance;
+}
+
+smartPipeline<float> p;
+auto twice = p.add("twice", times, p.input(), 2.0f);
+auto triple = p.add("triple", times, p.input(), 3.0f);
+auto marked = p.add("marked", less, twice, triple, 100.0f); // a layer of int
+p.run(image);
+int first = p.layer(marked).get(0, 0);                      // or p.layer<int>("marked")
+```
+`run` returns the last layer if it has the type of the pipeline, and empty memory if not.
+
+### Give a pipeline a second input
+<!-- code
+auto image = smartOwn<float>(16, 16);
+auto weights = smartOwn<float>(16, 16);
+smartFor(i, 256, image, weights) { image[i] = 2; weights[i] = 5; };
+---
+CHECK(before == 10 && after == 14);
+-->
+```C++
+smartCompute multiply(smartView<const float> a, smartView<const float> b, smartView<float> out)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = a(i, j) * b(i, j);
+}
+
+smartPipeline<float> p;
+auto weight = p.input<float>("weight");       // any type
+p.add("weighted", multiply, p.input(), weight);
+p.set(weight, weights);                       // borrowed, like the input of run()
+float before = p.run(image).get(0);
+
+smartFor(i, 256, weights) { weights[i] = 7; };
+float after = p.run().get(0);                 // with the same inputs, and their new values
+```
+
+### Run branches on several GPUs, and wait for all
+<!-- code
+auto image = smartOwn<float>(64, 64);
+smartFor(i, 64 * 64, image) { image[i] = 1; };
+---
+CHECK(p.layer("both").get(0) == p.layer("left").get(0) * 2 && lines == 1);
+-->
+```C++
+smartCompute longWork(smartView<const float> in, smartView<float> out, int rounds)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i >= out.sizeX() || j >= out.sizeY()) return;
+	float v = in(i, j);
+	for (int k = 0; k < rounds; k++) v = v * 0.5f + 1;
+	out(i, j) = v;
+}
+smartCompute sumOfTwo(smartView<const float> a, smartView<const float> b, smartView<float> out)
+{
+	const smartSize i = smartX(), j = smartY();
+	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = a(i, j) + b(i, j);
+}
+
+int lines = 0;
+smartPipeline<float> p;
+auto left = p.add("left", longWork, p.input(), 100);
+auto right = p.add("right", longWork, p.input(), 100);
+p.useDevice("right", smartDeviceCount() - 1); // the last GPU. data is copied when it is needed
+p.add("both", sumOfTwo, left, right);         // waits for both by itself
+p.sync();                                     // the next stage starts when all before it are done
+p.add("report", [&](const smartMemory<float> &in, smartMemory<float> &out) { out = in; lines++; });
+p.run(image);                                 // may return before the GPUs are done
+p.wait();                                     // now they are
+```
+* Only worth it if a branch takes much longer than copying its data. Measure it.
+* `sync()` is only needed if a function uses something that the pipeline does not know, such as a file, or an array of your own that another stage writes.
+* `p.useDevice(1)` moves the whole pipeline.
+
+A complete program with branches is in [lesson 11](../tutorials/11_rivers.md).
