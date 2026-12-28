@@ -1067,6 +1067,56 @@ p.run(matrix);
 ```
 For element by element, use `smartOps::product`. For large matrices, [cuBLAS](3_reference.md#matrices) is faster.
 
+### Follow values that change, from noisy measurements (Kalman filter)
+Each step has two parts. **Predict**: the last estimate is still the best guess, but less certain, because the value may have changed. **Correct**: `fuse` combines it with the new measurement, and the more certain one counts more. The result is the start of the next step.
+<!-- code
+const int n = 20000;
+std::mt19937 random(1);
+std::normal_distribution<float> normal;
+std::vector<float> truth(n, 5.0f), seen(n);
+auto measure = [&](int step) // the true values change by about 0.1, and the measurements are wrong by about 1. every fifth is missing
+{
+	for (int i = 0; i < n; i++) { truth[i] += 0.1f * normal(random); seen[i] = (i + step) % 5 == 0 ? NAN : truth[i] + normal(random); }
+	return seen;
+};
+---
+const std::vector<float> x = state.toVector(), e = error.toVector();
+double wrong = 0, told = 0;
+for (int i = 0; i < n; i++) { wrong += (x[i] - truth[i]) * (x[i] - truth[i]) / n; told += e[i] * e[i] / n; }
+CHECK(fabs(sqrt(wrong) - 0.327) < 0.015 && fabs(sqrt(told) - 0.327) < 0.005);
+-->
+```C++
+smartAnywhere float lessCertain(float error, float change) { return sqrtf(error * error + change * change); }
+
+auto state = smartOwn<float>(n), error = smartOwn<float>(n);  // n values, each with its own filter
+auto measured = smartOwn<float>(n), noise = smartOwn<float>(1);
+smartFor(i, n, error) { error[i] = 100; };                    // nothing is known at the start
+noise = {1.0f};                                               // the typical error of a measurement
+
+smartPipeline<float> p;                                       // the first input is the last estimate
+auto lastError = p.input<float>("last error");
+auto z = p.input<float>("measured"), zError = p.input<float>("noise");
+auto expected = p.add("expected error", smartCall<lessCertain>, lastError, 0.1f); // the typical change in one step
+auto newError = p.add("new error", smartOps::fuseError, p.input(), expected, z, zError);
+auto best = p.add("best", smartOps::fuse, p.input(), expected, z, zError);
+p.setInput(lastError, error);
+p.setInput(z, measured);
+p.setInput(zError, noise);
+
+for (int step = 0; step < 100; step++)
+{
+	measured = measure(step);     // NaN: no measurement here
+	p.run(state);
+	state = p.layer(best);        // where the next step starts
+	error = p.layer(newError);
+}
+```
+Here, one measurement is wrong by 1.0, and the filter by 0.33. `error` says so too, for each value.
+
+* The two numbers matter: how much the values change in one step, and how wrong a measurement is. If the first is too small, the filter reacts too slowly. If it is too large, the result stays noisy.
+* If you know how the values change, for example from a model, calculate that first, and use it in place of `p.input()` in both `fuse` stages.
+* This is for values that do not depend on each other. Position and speed together need a filter with matrices.
+
 ### Stack layers, or join them side by side
 `stack` adds a direction, like a pile of sheets. `joinX`, `joinY`, `joinZ` and `joinW` make a direction longer that is already there.
 <!-- code
