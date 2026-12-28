@@ -872,6 +872,31 @@ New here? The [tutorials](tutorials/README.md) go from the first copy to a compl
 | [Particles](examples/particles.cu) | `./build/particlesExample`: 31 944 balls, G tips the box | the grid finds the same collisions as comparing all pairs |
 | [Flow, CFD](examples/cfd.cu) | `./build/cfdExample`: draw obstacles with the mouse | `check` compares two cases with published results |
 
+### Seeing an optimization with 17 parameters
+![The guessed terrain of two parameters, the same ground in other universes, and all pairs of parameters](docs/universes.png)
+
+Every trial of an optimizer says something about the terrain of the error. With 17 parameters that terrain cannot be drawn, but its slices can. The [universes example](examples/universes.cu) guesses the whole terrain from the trials, with all parameters (kriging), and shows:
+
+* **the terrain** of two parameters, with the others at the best trial. The pin is the best trial.
+* **parallel universes**: the same ground, with a third parameter from low to high. If only the height changes, that parameter does not interact with the ground. If the shape changes, it does.
+* **all 136 pairs**: small terrains above the diagonal, and how strongly each pair interacts below it. Click one to go there.
+
+`./build/universesExample` runs it live on the Rosenbrock, Griewank and Ackley functions, and T switches to the real terrain. `./build/universesExample trials.csv` shows your own trials: the parameters first and the error last on each line.
+
+`./build/universesExample check` compares it with the real terrains, and with the usual 2D plot: the average of the trials near each place. 1 is perfect. After 5040 trials:
+
+| | Best universe: 2D plot | guess | Other universes: 2D plot | guess | Interacting pairs: 2D plot | guess |
+|---|---|---|---|---|---|---|
+| Rosenbrock | 0.93 | 0.96 | 0.80 | 0.81 | 9 of 16 | 14 of 16 |
+| Griewank | 0.95 | 1.00 | 0.95 | 0.99 | | |
+| Ackley | 0.95 | 0.99 | 0.92 | 0.94 | | |
+
+The 2D plot is already good for the general shape. The guess is mostly better at finding which parameters interact. Know its limits:
+
+* It shows the large shapes. The small ripples of Ackley and Griewank are lost: 5000 trials are few in 17 dimensions.
+* It does not replace the optimizer. "Ranks unseen trials" in the corner falls to about 0 late in the search, when all new trials are close to the best one and to each other.
+* It needs trials that change several parameters at once. An optimizer that changes one at a time says little about interactions, and the example warns about that. Adding random trials helps.
+
 ### A larger example: colliding galaxies
 ![Two galaxies before, during and after they meet](docs/nbody.png)
 
