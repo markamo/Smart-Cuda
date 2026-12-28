@@ -5,7 +5,7 @@
 #include "smartCuda_lib/smartCuda_window.h"
 
 // a made-up camera: soft bright cells drifting around, with a lot of noise
-smartCompute camera(smartView<float> picture, int frame)
+smartCompute camera(smartView<float, smartWrite> picture, int frame)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= picture.sizeX() || j >= picture.sizeY()) return;
@@ -24,7 +24,7 @@ smartCompute camera(smartView<float> picture, int frame)
 }
 
 // the average of the pixels around each pixel
-smartCompute blur(smartView<const float> in, smartView<float> out, int radius)
+smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= in.sizeX() || j >= in.sizeY()) return;
@@ -37,7 +37,7 @@ smartCompute blur(smartView<const float> in, smartView<float> out, int radius)
 }
 
 // the middle one of the pixels around each pixel. outlines stay sharper than with the average
-smartCompute median(smartView<const float> in, smartView<float> out, int radius)
+smartCompute median(smartView<float> in, smartView<float, smartWrite> out, int radius)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= in.sizeX() || j >= in.sizeY()) return;
@@ -59,7 +59,7 @@ smartCompute median(smartView<const float> in, smartView<float> out, int radius)
 }
 
 // how quickly the picture changes at each pixel
-smartCompute edges(smartView<const float> in, smartView<float> out)
+smartCompute edges(smartView<float> in, smartView<float, smartWrite> out)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= in.sizeX() || j >= in.sizeY()) return;
@@ -69,7 +69,7 @@ smartCompute edges(smartView<const float> in, smartView<float> out)
 	out(i, j) = sqrtf(dx * dx + dy * dy);
 }
 
-smartCompute threshold(smartView<const float> in, smartView<float> out, float level)
+smartCompute threshold(smartView<float> in, smartView<float, smartWrite> out, float level)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < in.sizeX() && j < in.sizeY()) out(i, j) = in(i, j) > level ? 1 : 0;
@@ -85,7 +85,7 @@ try
 	auto radius = p.knob("radius", 3, 0, 12); // the arrow keys turn it
 	auto level = p.knob("level", 0.22f, 0, 1);
 	p.add("blur", blur, radius);
-	p.alternative("blur", "median", median, radius); // V switches between them
+	p.addVersion("blur", "median", median, radius); // V switches between them
 	p.add("smoother", blur, 2);
 	p.add("edges", edges);
 	p.add("outline", threshold, level);

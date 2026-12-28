@@ -227,7 +227,7 @@ int main(int argc, char **argv)
 
 		window.show(y, -2, 2);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }
 ```
@@ -366,7 +366,7 @@ int main(int argc, char **argv)
 // With a file name, such as a.ppm, it saves picture 100 instead of opening a window
 #include "smartCuda_lib/smartCuda_window.h"
 
-smartCompute spread(smartView<const float> now, smartView<float> next)
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= now.sizeX() - 1 || j >= now.sizeY() - 1) return;
@@ -392,7 +392,7 @@ int main(int argc, char **argv)
 
 		window.show(now, 0, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }
 ```
@@ -576,7 +576,7 @@ int main(int argc, char **argv)
 		window.label(text);
 		window.show(each, -1, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }
 ```
@@ -773,7 +773,7 @@ int main(int argc, char **argv)
 		smartFor(i, n, out, shown) { shown[i] = i < out.size() ? out[i] : 0; }; // the rest stays dark
 		window.show(shown, 0, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }
 ```
@@ -933,7 +933,7 @@ smartAnywhere float ring(float i, float j, float x, float y, float time)
 	return cosf(0.2f * sqrtf((i - x) * (i - x) + (j - y) * (j - y)) - 5 * time);
 }
 
-smartCompute collect(smartView<const int> tile, smartView<const float> value, smartView<float> sum, smartView<int> count)
+smartCompute collect(smartView<int> tile, smartView<float> value, smartView<float, smartWrite> sum, smartView<int, smartWrite> count)
 {
 	smartSize i = smartX();
 	if (i >= tile.size()) return;
@@ -962,7 +962,7 @@ int main(int argc, char **argv)
 		smartFor(i, n, tile, value, sum, count) { value[i] = sum[tile[i]] / count[tile[i]]; };
 		window.show(value, -1, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }
 ```
@@ -1207,7 +1207,7 @@ int main(int argc, char **argv)
 
 		window.showPoints(bodies, 0.006f); // in 3D: drag to turn, scroll to zoom
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }
 ```

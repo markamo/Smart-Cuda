@@ -1,6 +1,6 @@
 #include "smartCuda_lib/smartCuda_030.h"
 
-smartCompute blur(smartView<const float> in, smartView<float> out)
+smartCompute blur(smartView<float> in, smartView<float, smartWrite> out)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= in.sizeX() - 1 || j >= in.sizeY() - 1) return;

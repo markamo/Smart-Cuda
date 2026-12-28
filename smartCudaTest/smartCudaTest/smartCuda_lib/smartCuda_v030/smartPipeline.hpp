@@ -1,8 +1,8 @@
 /*
  *  SMART CUDA 0.3.0: your own functions, connected
  *
- *      smartCompute blur(smartView<const float> in, smartView<float> out, int radius);
- *      smartCompute mix(smartView<const float> a, smartView<const float> b, smartView<float> out, float how);
+ *      smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius);
+ *      smartCompute mix(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out, float how);
  *
  *      smartPipeline<float> p;                 // a chain: each stage reads the one before
  *      p.add("blur", blur, 3);                 // a kernel, and its extra arguments
@@ -16,10 +16,10 @@
  *
  *      auto radius = p.knob("radius", 3, 0, 20);      // a number that you can turn while it runs
  *      p.add("blur", blur, radius);
- *      p.alternative("blur", "median", median, radius); // another kernel for the same stage
+ *      p.addVersion("blur", "median", median, radius); // another kernel for the same stage
  *      auto before = p.settings();                    // knobs, versions, and what is switched off
  *      radius = 8;
- *      p.choose("blur", "median");
+ *      p.chooseVersion("blur", "median");
  *      p.compare(before, "edges").largest;            // runs both on the same input
  *
  *      p.layer("blur");                        // the output of any stage
@@ -89,7 +89,7 @@ public:
 	}
 };
 
-// what can be changed in a pipeline between two runs: from p.settings(), and back with p.use()
+// what can be changed in a pipeline between two runs: from p.settings(), and back with p.useSettings()
 struct smartSettings
 {
 	struct Knob { std::string name; double value; };
@@ -134,7 +134,7 @@ namespace smartDetail
 	}
 
 	template <typename T>
-	smartCompute toFloatKernel(smartView<const T> in, smartView<float> out)
+	smartCompute toFloatKernel(smartView<T> in, smartView<float, smartWrite> out)
 	{
 		const smartSize i = smartX();
 		if (i < out.size()) out[i] = (float)in[i];
@@ -147,7 +147,7 @@ namespace smartDetail
 		return x > y ? (x > z ? x : z) : (y > z ? y : z);
 	}
 	template <typename T>
-	smartCompute differenceKernel(smartView<const T> before, smartView<const T> now, smartView<float> difference, smartView<float> different)
+	smartCompute differenceKernel(smartView<T> before, smartView<T> now, smartView<float, smartWrite> difference, smartView<float, smartWrite> different)
 	{
 		const smartSize i = smartX();
 		if (i >= now.size()) return;
@@ -328,7 +328,8 @@ namespace smartDetail
 
 	// what do the parameters of a kernel or a function hold?
 	template <typename P> struct ViewOf { typedef void type; };
-	template <typename T> struct ViewOf<smartView<T>> { typedef T type; };
+	template <typename T> struct ViewOf<smartView<T>> { typedef const T type; };
+	template <typename T> struct ViewOf<smartView<T, smartWrite>> { typedef T type; };
 	template <typename P> struct ElementOf { typedef void type; };
 	template <typename T> struct ElementOf<smartMemory<T, smartDevice>> { typedef T type; };
 
@@ -353,7 +354,7 @@ namespace smartDetail
 
 	// a small version of a picture or of numbers, in one part of a larger picture
 	template <typename T>
-	smartCompute thumbnailKernel(smartView<const T> data, smartView<uchar4> picture, smartSize x0, smartSize y0, smartSize w, smartSize h, Range range, smartColors colors)
+	smartCompute thumbnailKernel(smartView<T> data, smartView<uchar4, smartWrite> picture, smartSize x0, smartSize y0, smartSize w, smartSize h, Range range, smartColors colors)
 	{
 		const smartSize i = smartX(), j = smartY();
 		if (i >= w || j >= h) return;
@@ -508,7 +509,7 @@ class smartPipeline
 	}
 	template <typename Parameters, size_t... i> static auto viewTypes(std::index_sequence<i...>)
 	{
-		static_assert((!std::is_void<typename smartDetail::ViewOf<typename std::tuple_element<i, Parameters>::type>::type>::value && ...), "Smart CUDA: a stage reads its layers as smartView<const T>");
+		static_assert((!std::is_void<typename smartDetail::ViewOf<typename std::tuple_element<i, Parameters>::type>::type>::value && ...), "Smart CUDA: a stage reads its layers as smartView<T>");
 		return std::tuple<typename std::remove_const<typename smartDetail::ViewOf<typename std::tuple_element<i, Parameters>::type>::type>::type...>();
 	}
 	template <typename Parameters, size_t... i> static auto memoryTypes(std::index_sequence<i...>)
@@ -534,7 +535,7 @@ class smartPipeline
 		{
 			typedef std::tuple<P...> Parameters;
 			typedef typename smartDetail::ViewOf<typename std::tuple_element<inputs, Parameters>::type>::type Out;
-			static_assert(!std::is_void<Out>::value && !std::is_const<Out>::value, "Smart CUDA: after its inputs, the kernel of a stage needs its output, as smartView<T>");
+			static_assert(!std::is_void<Out>::value && !std::is_const<Out>::value, "Smart CUDA: after its inputs, the kernel of a stage needs its output, as smartView<T, smartWrite>");
 			auto types = viewTypes<Parameters>(std::make_index_sequence<inputs>());
 			typedef decltype(firstTypes<std::tuple<A...>>(std::make_index_sequence<given>())) Layers;
 			static_assert(sameTypes((decltype(types) *)NULL, (Layers *)NULL), "Smart CUDA: a layer has another element type than the kernel reads");
@@ -582,7 +583,7 @@ public:
 
 	// the first input, which run() gets
 	smartLayer<T> input() const { return {0, this}; }
-	// another one, of any type. give it its data with set(), before the first run
+	// another one, of any type. give it its data with setInput(), before the first run
 	template <typename U = T> smartLayer<U> input(const char *name)
 	{
 		addNode<U>(name);
@@ -632,23 +633,23 @@ public:
 	}
 	const std::vector<std::shared_ptr<smartDetail::Knob>> &knobs() const { return allKnobs; }
 
-	// another kernel or function for a stage that exists. choose() switches between them. the first version has the name of the stage.
-	//     p.alternative("blur", "median", median, radius);
+	// another kernel or function for a stage that exists. chooseVersion() switches between them. the first version has the name of the stage.
+	//     p.addVersion("blur", "median", median, radius);
 	// it reads the same layer as the stage. if it needs several, or others, name them as in add()
 	template <typename Function, typename... A>
-	void alternative(const char *stage, const char *version, Function function, const A &...arguments)
+	void addVersion(const char *stage, const char *version, Function function, const A &...arguments)
 	{
 		struct Into { int &i; ~Into() { i = -1; } } done{into};
 		into = findStage(stage);
 		if constexpr (std::is_pointer<Function>::value) addKernel(version, NULL, function, arguments...);
 		else addFunction(version, NULL, std::move(function), arguments...);
 	}
-	void choose(const char *stage, const char *version)
+	void chooseVersion(const char *stage, const char *version)
 	{
 		const int i = findStage(stage);
-		choose(stage, findVersion(i, version));
+		chooseVersion(stage, findVersion(i, version));
 	}
-	void choose(const char *stage, int version)
+	void chooseVersion(const char *stage, int version)
 	{
 		const int i = findStage(stage);
 		Node &node = nodes[i];
@@ -671,7 +672,7 @@ public:
 		return s;
 	}
 	// back to these. what is not in them stays as it is. if something is wrong with them, nothing changes
-	void use(const smartSettings &s)
+	void useSettings(const smartSettings &s)
 	{
 		const smartSettings old = settings();
 		try { apply(s); }
@@ -720,7 +721,7 @@ public:
 			else if (words.size() == 4 && words[0] == "stage" && (words[2] == "on" || words[2] == "off")) { s.stages.push_back({words[1], words[3], words[2] == "on"}); continue; }
 			smartFail("line %d of %s is not a setting: %s", number, path, line.c_str());
 		}
-		use(s);
+		useSettings(s);
 	}
 
 	// how different is a layer with other settings? runs the pipeline twice, with these settings and then with the current ones,
@@ -732,14 +733,14 @@ public:
 		smartChange change;
 		try
 		{
-			use(before);
+			useSettings(before);
 			run();
 			change.before = nodes[source(i)].layer->copy();
 			change.millisecondsBefore = i > 0 ? milliseconds(i) : 0;
 			change.allMillisecondsBefore = milliseconds();
 		}
-		catch (...) { use(now); throw; }
-		use(now);
+		catch (...) { useSettings(now); throw; }
+		useSettings(now);
 		run();
 		change.millisecondsNow = i > 0 ? milliseconds(i) : 0;
 		change.allMillisecondsNow = milliseconds();
@@ -790,13 +791,13 @@ public:
 	// gives an input its data, for the next runs.
 	// GPU memory is borrowed, not copied: keep it alive and unchanged for as long as you look at that layer
 	template <typename U, typename V, int location>
-	void set(const smartLayer<U> &to, const smartMemory<V, location> &data)
+	void setInput(const smartLayer<U> &to, const smartMemory<V, location> &data)
 	{
 		static_assert(std::is_same<typename std::remove_const<V>::type, U>::value, "Smart CUDA: this input has another element type");
 		place(inputAt(to), data);
 	}
 	// a temporary is taken over by the pipeline
-	template <typename U> void set(const smartLayer<U> &to, smartMemory<U> &&data)
+	template <typename U> void setInput(const smartLayer<U> &to, smartMemory<U> &&data)
 	{
 		smartDetail::LayerOf<U> &layer = inputAt(to);
 		smartOnDevice on(data.device());
@@ -806,13 +807,13 @@ public:
 
 	// runs all stages. returns the output of the last one, borrowed: it is valid until the next run.
 	// if that has another type than the pipeline, this is empty: use layer()
-	template <typename U, int location> smartMemory<T> run(const smartMemory<U, location> &data) { set(input(), data); return run(); }
-	smartMemory<T> run(smartMemory<T> &&data) { set(input(), std::move(data)); return run(); }
+	template <typename U, int location> smartMemory<T> run(const smartMemory<U, location> &data) { setInput(input(), data); return run(); }
+	smartMemory<T> run(smartMemory<T> &&data) { setInput(input(), std::move(data)); return run(); }
 	// again, with the same inputs
 	smartMemory<T> run()
 	{
 		if (nodes[0].layer->empty()) smartFail("there is no input to run");
-		for (const Node &node : nodes) if (!node.step && node.layer->empty()) smartFail("the input %s has no data. use set() before the run", node.name);
+		for (const Node &node : nodes) if (!node.step && node.layer->empty()) smartFail("the input %s has no data. use setInput() before the run", node.name);
 		ran = false;
 		runs++;
 		const int home = device >= 0 ? device : nodes[0].layer->device();
@@ -875,7 +876,7 @@ private:
 		for (const auto &k : s.knobs) turn(k.name.c_str(), k.value);
 		for (const auto &stage : s.stages)
 		{
-			choose(stage.name.c_str(), stage.version.c_str());
+			chooseVersion(stage.name.c_str(), stage.version.c_str());
 			enable(stage.name.c_str(), stage.on);
 		}
 	}

@@ -25,14 +25,14 @@ static void compare(const char *title, int repeats, std::vector<Version> version
 }
 
 __global__ void nothing(int *) {}
-__global__ void smartNothing(smartView<int>) {}
+__global__ void smartNothing(smartView<int, smartWrite>) {}
 
 __global__ void saxpy(const float *x, float *y, int n)
 {
 	int i = threadIdx.x + blockIdx.x * blockDim.x;
 	if (i < n) y[i] = 0.5f * x[i] + 0.25f * y[i];
 }
-__global__ void smartSaxpy(smartView<const float> x, smartView<float> y)
+__global__ void smartSaxpy(smartView<float> x, smartView<float, smartWrite> y)
 {
 	smartSize i = smartX();
 	if (i < y.size()) y[i] = 0.5f * x[i] + 0.25f * y[i];
@@ -46,7 +46,7 @@ __global__ void heat(const float *a, float *b, int w, int h)
 	int k = i + j * w;
 	b[k] = a[k] + 0.2f * (a[k - 1] + a[k + 1] + a[k - w] + a[k + w] - 4 * a[k]);
 }
-__global__ void smartHeatStep(smartView<const float> a, smartView<float> b)
+__global__ void smartHeatStep(smartView<float> a, smartView<float, smartWrite> b)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= a.sizeX() - 1 || j >= a.sizeY() - 1) return;

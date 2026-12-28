@@ -9,17 +9,17 @@ static int failures = 0;
 #define CHECK_ERROR(x) do { bool _thrown = false; try { x; } catch (const smartError &) { _thrown = true; } \
 	if (!_thrown) { failures++; printf("FAILED %s:%d: no error from %s\n", __FILE__, __LINE__, #x); } } while (0)
 
-__global__ void add(smartView<const float> a, smartView<const float> b, smartView<float> c)
+__global__ void add(smartView<float> a, smartView<float> b, smartView<float, smartWrite> c)
 {
 	smartSize i = smartX();
 	if (i < c.size()) c[i] = a[i] + b[i];
 }
-__global__ void markCell(smartView<int> a) { a(1, 2) = 7; }
+__global__ void markCell(smartView<int, smartWrite> a) { a(1, 2) = 7; }
 
 static_assert(!std::is_copy_constructible<smartMemory<float>>::value, "an accidental copy must not compile");
 static_assert(std::is_move_constructible<smartMemory<float>>::value, "memory can be returned from functions");
-static_assert(!std::is_convertible<smartMemory<float, smartHost>, smartView<float>>::value, "CPU memory must not reach a kernel");
-static_assert(!std::is_convertible<smartMemory<const float>, smartView<float>>::value, "read-only memory must stay read-only");
+static_assert(!std::is_convertible<smartMemory<float, smartHost>, smartView<float, smartWrite>>::value, "CPU memory must not reach a kernel");
+static_assert(!std::is_convertible<smartMemory<const float>, smartView<float, smartWrite>>::value, "read-only memory must stay read-only");
 static_assert(std::is_same<decltype(smartMemory<float>().peek()), smartMemory<const float>>::value, "peek is read-only");
 static_assert(std::is_same<decltype(smartMemory<const float>().copy()), smartMemory<float>>::value, "a copy can be changed");
 
@@ -211,15 +211,15 @@ static void testKernels()
 	CHECK(grid.get(1, 2) == 7 && grid.get(9) == 7);
 }
 
-__global__ void count1(smartView<int> a, int by) { if (smartX() < a.size()) atomicAdd(&a[smartX()], by); }
-__global__ void count2(smartView<int> a) { if (smartX() < a.sizeX() && smartY() < a.sizeY()) atomicAdd(&a(smartX(), smartY()), 1); }
-__global__ void count3(smartView<int> a)
+__global__ void count1(smartView<int, smartWrite> a, int by) { if (smartX() < a.size()) atomicAdd(&a[smartX()], by); }
+__global__ void count2(smartView<int, smartWrite> a) { if (smartX() < a.sizeX() && smartY() < a.sizeY()) atomicAdd(&a(smartX(), smartY()), 1); }
+__global__ void count3(smartView<int, smartWrite> a)
 {
 	if (smartX() < a.sizeX() && smartY() < a.sizeY() && smartZ() < a.sizeZ()) atomicAdd(&a(smartX(), smartY(), smartZ()), 1);
 }
 // a function for both, small vectors and the other atomics
 smartAnywhere float lengthOf(float3 v) { return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); }
-smartCompute limits(smartView<const float> a, smartView<float> low, smartView<float> high, smartView<unsigned int> first)
+smartCompute limits(smartView<float> a, smartView<float, smartWrite> low, smartView<float, smartWrite> high, smartView<unsigned int, smartWrite> first)
 {
 	smartSize i = smartX();
 	if (i >= a.size()) return;
@@ -229,8 +229,8 @@ smartCompute limits(smartView<const float> a, smartView<float> low, smartView<fl
 	atomicSub(&first[2], 1u);
 	atomicAdd(&high[1], 0.5f);
 }
-template <typename A, typename B> smartCompute convert(smartView<const A> a, smartView<B> b) { if (smartX() < a.size()) b[smartX()] = (B)a[smartX()]; }
-template <typename T> __global__ void twice(smartView<T> a) { if (smartX() < a.size()) a[smartX()] *= 2; }
+template <typename A, typename B> smartCompute convert(smartView<A> a, smartView<B, smartWrite> b) { if (smartX() < a.size()) b[smartX()] = (B)a[smartX()]; }
+template <typename T> __global__ void twice(smartView<T, smartWrite> a) { if (smartX() < a.size()) a[smartX()] *= 2; }
 
 static bool allEqual(const std::vector<int> &v, int value) { for (int x : v) if (x != value) return false; return !v.empty(); }
 
@@ -322,12 +322,12 @@ static void testMeasure()
 	CHECK(s.low == 2 && s.high == 4 && s.mean == 3 && s.bad == 2 && s.count == 2);
 }
 
-__global__ void addTo(smartView<const float> in, smartView<float> out, float value)
+__global__ void addTo(smartView<float> in, smartView<float, smartWrite> out, float value)
 {
 	const smartSize i = smartX(), j = smartY(), k = smartZ();
 	if (i < in.sizeX() && j < in.sizeY() && k < in.sizeZ()) out(i, j, k) = in(i, j, k) + value;
 }
-__global__ void multiply(smartView<const float> in, smartView<float> out, smartView<const float> by)
+__global__ void multiply(smartView<float> in, smartView<float, smartWrite> out, smartView<float> by)
 {
 	if (smartX() < in.size()) out[smartX()] = in[smartX()] * by[smartX()];
 }
@@ -413,12 +413,12 @@ static void testPipeline()
 }
 
 // stages with an output shape of their own
-smartCompute half(smartView<const float> in, smartView<float> out)
+smartCompute half(smartView<float> in, smartView<float, smartWrite> out)
 {
 	const smartSize i = smartX(), j = smartY(), k = smartZ();
 	if (i < out.sizeX() && j < out.sizeY() && k < out.sizeZ()) out(i, j, k) = in(2 * i, 2 * j) + 100 * k;
 }
-smartCompute addRow(smartView<const float> in, smartView<float> out)
+smartCompute addRow(smartView<float> in, smartView<float, smartWrite> out)
 {
 	const smartSize i = smartX(), j = smartY(), k = smartZ();
 	if (i >= out.sizeX() || j >= out.sizeY() || k >= out.sizeZ()) return;
@@ -480,22 +480,22 @@ static void testPipelineShapes()
 }
 
 // branches and joins
-smartCompute mixTwo(smartView<const float> a, smartView<const float> b, smartView<float> out, float how)
+smartCompute mixTwo(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out, float how)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = a(i, j) + how * b(i, j);
 }
-smartCompute above(smartView<const float> in, smartView<int> out, float level)
+smartCompute above(smartView<float> in, smartView<int, smartWrite> out, float level)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) > level;
 }
-smartCompute paint(smartView<const int> where, smartView<const float> light, smartView<uchar4> out, smartView<const float> weights)
+smartCompute paint(smartView<int> where, smartView<float> light, smartView<uchar4, smartWrite> out, smartView<float> weights)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = make_uchar4((unsigned char)(255 * where(i, j)), (unsigned char)(light(i, j) * weights[0]), 0, 255);
 }
-smartCompute spin(smartView<const float> in, smartView<float> out, int rounds) // slow on purpose
+smartCompute spin(smartView<float> in, smartView<float, smartWrite> out, int rounds) // slow on purpose
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return;
@@ -526,7 +526,7 @@ static void testPipelineGraph()
 	static_assert(std::is_same<decltype(large), smartLayer<int>>::value && std::is_same<decltype(picture), smartLayer<uchar4>>::value && std::is_same<decltype(count), smartLayer<int>>::value, "types come from the kernel");
 
 	CHECK_ERROR(p.run(a));                                             // no rain yet
-	p.set(water, rain);
+	p.setInput(water, rain);
 	auto last = p.run(a);
 	CHECK(last.size() == 0 && p.size() == 8);                          // the last layer is int
 	CHECK(p.layer(both).get(5, 3) == 3 * 23 + 21 && p.layer(wet).get(0) == 121 && p.layer(count).get(0) == 14);
@@ -542,20 +542,20 @@ static void testPipelineGraph()
 	// inputs stay, and can change one at a time
 	{
 		std::vector<float> dry(24, 0.0f);       // from the CPU: copied
-		p.set(water, smartBorrow<smartHost>(dry.data(), 6, 4));
+		p.setInput(water, smartBorrow<smartHost>(dry.data(), 6, 4));
 	}
 	p.run();
 	CHECK(p.layer(wet).get(0) == 21 && p.layer(0).data() == a.data());
-	p.set(water, smartOwn<float>(6, 4));        // taken over
+	p.setInput(water, smartOwn<float>(6, 4));        // taken over
 	p.run();
 	CHECK(p.layer(water).get(3) == 0 && p.layer(wet).get(0) == 21);
-	p.set(water, p.layer(both));                // its own layer
+	p.setInput(water, p.layer(both));                // its own layer
 	p.run();
 	CHECK(p.layer(wet).get(0) == 42 && p.layer(water).data() != p.layer(both).data());
 	auto image = smartOwn<uchar4>(6, 4);
-	CHECK_ERROR(p.set(both, a));                // not an input
+	CHECK_ERROR(p.setInput(both, a));                // not an input
 	CHECK_ERROR(p.run(smartMemory<float>()));
-	p.set(p.input(), a);
+	p.setInput(p.input(), a);
 
 	// a branch that is off passes its first input on
 	p.enable("more", false);
@@ -674,23 +674,23 @@ static void testPipelineTuning()
 	CHECK(plus == 2);
 
 	// versions
-	p.alternative("added", "twice", [](const smartMemory<float> &in, smartMemory<float> &out) { smartLaunch(mixTwo, in.shape(), in, in, out, 1.0f); });
-	p.alternative("sum", "other", mixTwo, p.input(), p.input(), 3.0f); // reads other layers
+	p.addVersion("added", "twice", [](const smartMemory<float> &in, smartMemory<float> &out) { smartLaunch(mixTwo, in.shape(), in, in, out, 1.0f); });
+	p.addVersion("sum", "other", mixTwo, p.input(), p.input(), 3.0f); // reads other layers
 	CHECK(p.versions(1) == 2 && p.version(1) == 0 && p.versions(2) == 1 && p.versions(0) == 0 && std::string(p.versionName(1)) == "added");
 	CHECK(p.run().get(3) == 5 + 2 * 3 + 200);                  // nothing is chosen yet
 	const smartSettings first = p.settings();
-	p.choose("added", "twice");
+	p.chooseVersion("added", "twice");
 	CHECK(p.run().get(3) == 6 + 6 + 200 && std::string(p.versionName(1)) == "twice");
-	p.choose("sum", 1);
+	p.chooseVersion("sum", 1);
 	p.run();
 	CHECK(p.layer(sum).get(3) == 3 + 9 && p.reads(3) == std::vector<int>({0, 0}));
-	CHECK_ERROR(p.choose("sum", 2));
-	CHECK_ERROR(p.choose("sum", "nothing"));
-	CHECK_ERROR(p.alternative("sum", "other", mixTwo, p.input(), p.input(), 3.0f)); // the name is used
-	CHECK_ERROR(p.alternative("sum", "x", addTo, 3.0f));               // reads one layer instead of two
-	CHECK_ERROR(p.alternative("sum", "x", mixTwo, sum, p.input(), 1.0f)); // itself
-	CHECK_ERROR(p.alternative("large", "x", addTo, 1.0f));             // another type
-	CHECK_ERROR(p.alternative("nothing", "x", addTo, 1.0f));
+	CHECK_ERROR(p.chooseVersion("sum", 2));
+	CHECK_ERROR(p.chooseVersion("sum", "nothing"));
+	CHECK_ERROR(p.addVersion("sum", "other", mixTwo, p.input(), p.input(), 3.0f)); // the name is used
+	CHECK_ERROR(p.addVersion("sum", "x", addTo, 3.0f));               // reads one layer instead of two
+	CHECK_ERROR(p.addVersion("sum", "x", mixTwo, sum, p.input(), 1.0f)); // itself
+	CHECK_ERROR(p.addVersion("large", "x", addTo, 1.0f));             // another type
+	CHECK_ERROR(p.addVersion("nothing", "x", addTo, 1.0f));
 	const auto after = p.add("after", addTo, 0.0f);                    // add() still adds
 	CHECK(p.size() == 5 && p.versions(5) == 1 && p.reads(5) == std::vector<int>({4}));
 
@@ -719,13 +719,13 @@ static void testPipelineTuning()
 	p.enable("added", false);
 	p.saveSettings("test_settings.txt");
 	const float saved = p.run().get(7);
-	p.use(first);
+	p.useSettings(first);
 	CHECK(p.enabled(1) && p.version(3) == 0 && p.run().get(7) != saved);
 	p.loadSettings("test_settings.txt");
 	CHECK(!p.enabled(1) && p.version(1) == 1 && p.version(3) == 1 && p.run().get(7) == saved);
 	smartSettings wrong = first;
 	wrong.stages.push_back({"nothing", "x", true});
-	CHECK_ERROR(p.use(wrong));
+	CHECK_ERROR(p.useSettings(wrong));
 	CHECK(!p.enabled(1) && p.version(3) == 1);                         // nothing changed
 	CHECK_ERROR(p.compare(wrong, sum));
 	CHECK(p.run().get(7) == saved);
@@ -740,13 +740,13 @@ static void testPipelineTuning()
 	remove("test_settings.txt");
 	CHECK_ERROR(p.loadSettings("test_settings.txt"));
 	p.save("test_graph");                                              // also writes the settings
-	p.use(first);
+	p.useSettings(first);
 	p.loadSettings("test_graph/settings.txt");
 	CHECK(p.version(3) == 1);
 	(void)last; (void)after;
 
 	if (smartDeviceCount() < 2) return;
-	p.use(first);
+	p.useSettings(first);
 	p.useDevice("added", smartCurrentDevice() == 0 ? 1 : 0);
 	p.run();
 	p.enable("added", false); // now its layer is on this GPU, and was on the other one
@@ -830,6 +830,29 @@ template <int location> void testLiveOrSnapshot()
 	CHECK_ERROR((void)a.peek(1, 2));
 	CHECK_ERROR((void)a.copy(-1, 1));
 }
+// a view is read-only, unless it has smartWrite. a view to write is also one to read
+static_assert(std::is_const<std::remove_reference<decltype(std::declval<smartView<float>>()[0])>::type>::value, "read-only");
+static_assert(std::is_const<std::remove_reference<decltype(std::declval<smartView<const float>>()(0, 0))>::type>::value, "read-only");
+static_assert(!std::is_const<std::remove_reference<decltype(std::declval<smartView<float, smartWrite>>()(0, 0))>::type>::value, "can be written");
+static_assert(std::is_convertible<smartView<float, smartWrite>, smartView<float>>::value && !std::is_convertible<smartView<float>, smartView<float, smartWrite>>::value, "write to read only");
+static_assert(std::is_convertible<const smartMemory<float> &, smartView<float, smartWrite>>::value && std::is_convertible<const smartMemory<float> &, smartView<float>>::value, "memory gives both");
+static_assert(std::is_convertible<const smartMemory<const float> &, smartView<float>>::value && !std::is_convertible<const smartMemory<const float> &, smartView<float, smartWrite>>::value, "peek gives one to read");
+static_assert(sizeof(smartView<float, smartWrite>) == sizeof(smartView<float>) && std::is_trivially_copyable<smartView<float, smartWrite>>::value, "small and simple");
+template <typename T> smartAnywhere T twiceOf(const smartView<T> &v, smartSize i) { return v[i] * 2; }
+smartCompute readBoth(smartView<const float> in, smartView<float, smartWrite> out)
+{
+	smartSize i = smartX();
+	if (i < in.size()) out[i] = twiceOf(in, i) + twiceOf(out, i);
+}
+void testViews()
+{
+	auto a = smartOwn<float>(4), b = smartOwn<float>(4);
+	a = {1, 2, 3, 4};
+	b = {10, 20, 30, 40};
+	smartLaunch(readBoth, 4, a.peek(), b);
+	CHECK(b.get(0) == 22 && b.get(3) == 88 && a.get(3) == 4);
+	CHECK(a.view().data() == a.data() && a.peek().view().data() == a.data());
+}
 void testPeekInKernels()
 {
 	auto a = smartOwn<float>(8, 4), out = smartOwn<float>(8, 4);
@@ -857,7 +880,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testPipelineGraph(); testPipelineTuning(); testUnified(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testViews(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testPipelineGraph(); testPipelineTuning(); testUnified(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

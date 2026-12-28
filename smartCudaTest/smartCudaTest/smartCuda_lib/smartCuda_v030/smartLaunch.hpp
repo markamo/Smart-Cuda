@@ -1,7 +1,7 @@
 /*
  *  SMART CUDA 0.3.0: starting kernels without choosing blocks and threads
  *
- *      smartCompute add(smartView<const float> a, smartView<float> b)
+ *      smartCompute add(smartView<float> a, smartView<float, smartWrite> b)
  *      {
  *          smartSize i = smartX();
  *          if (i < b.size()) b[i] += a[i];
@@ -37,7 +37,7 @@ namespace smartDetail
 		if constexpr (sizeof...(P) == sizeof...(A))
 		{
 			static_assert((std::is_convertible<const A &, P>::value && ...),
-				"Smart CUDA: an argument does not match the kernel. check the element type, and that CPU memory is copied to the GPU first");
+				"Smart CUDA: an argument does not match the kernel. check the element type, that CPU memory is copied to the GPU first, and that read-only memory is not given to a smartView with smartWrite");
 			if (shape.x < 0 || shape.y < 0 || shape.z < 0) throw smartError("sizes cannot be negative");
 			if (shape.x == 0 || shape.y == 0 || shape.z == 0) return;
 

@@ -17,7 +17,7 @@ smartAnywhere float averageAround(const float *in, smartSize w, smartSize h, sma
 	return sum / count;
 }
 
-smartCompute blur(smartView<const float> in, smartView<float> out)
+smartCompute blur(smartView<float> in, smartView<float, smartWrite> out)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < in.sizeX() && j < in.sizeY()) out(i, j) = averageAround(in.data(), in.sizeX(), in.sizeY(), i, j);

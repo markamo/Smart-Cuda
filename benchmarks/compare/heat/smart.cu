@@ -1,6 +1,6 @@
 #include "smartCuda_lib/smartCuda_030.h"
 
-smartCompute spread(smartView<const float> now, smartView<float> next)
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= now.sizeX() - 1 || j >= now.sizeY() - 1) return;

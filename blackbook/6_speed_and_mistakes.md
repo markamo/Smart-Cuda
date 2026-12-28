@@ -63,7 +63,7 @@ smartLaunch(right, a.size(), a);
 CHECK(a.get(99) == 1);
 -->
 ```C++
-smartCompute right(smartView<float> a)
+smartCompute right(smartView<float, smartWrite> a)
 {
 	const smartSize i = smartX();
 	if (i >= a.size()) return; // this line
@@ -74,7 +74,7 @@ In `smartFor`, it is not needed for `i` and `j` themselves, but it is for `i + 1
 
 ### Thinking that a kernel is done
 <!-- code
-smartCompute one(smartView<float> a) { if (smartX() < a.size()) a[smartX()] = 1; }
+smartCompute one(smartView<float, smartWrite> a) { if (smartX() < a.size()) a[smartX()] = 1; }
 ---
 CHECK(first == 1);
 -->

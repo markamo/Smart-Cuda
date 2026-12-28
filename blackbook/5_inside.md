@@ -50,7 +50,7 @@ smartFor(i, n, a, b) { b[i] = a[i] * f; };
 ```
 becomes, a little simplified:
 ```
-loopOver(place, n, a, b) = [=] __device__ (smartSize i, smartView<float> a, smartView<float> b) { b[i] = a[i] * f; };
+loopOver(place, n, a, b) = [=] __device__ (smartSize i, smartView<float, smartWrite> a, smartView<float, smartWrite> b) { b[i] = a[i] * f; };
 ```
 * `[=]` copies `f` into the loop. The arrays become parameters with the same names, which hide the ones outside. That is why they have to be listed.
 * The `=` of the loop gets the body, copies CPU arrays to the GPU, launches a kernel that calls the body, and copies the results back.

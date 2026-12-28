@@ -32,6 +32,6 @@ int main(int argc, char **argv)
 		window.label(text);
 		window.show(each, -1, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }

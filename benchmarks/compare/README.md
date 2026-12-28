@@ -180,7 +180,7 @@ std::vector<float> run(std::vector<float> plate, int w, int h, int steps)
 ```C++
 #include "smartCuda_lib/smartCuda_030.h"
 
-smartCompute spread(smartView<const float> now, smartView<float> next)
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= now.sizeX() - 1 || j >= now.sizeY() - 1) return;
@@ -461,7 +461,7 @@ std::vector<float> run(const std::vector<int> &group, const std::vector<float> &
 ```C++
 #include "smartCuda_lib/smartCuda_030.h"
 
-smartCompute collect(smartView<const int> group, smartView<const float> value, smartView<float> sum, smartView<int> count)
+smartCompute collect(smartView<int> group, smartView<float> value, smartView<float, smartWrite> sum, smartView<int, smartWrite> count)
 {
 	smartSize i = smartX();
 	if (i >= group.size()) return;

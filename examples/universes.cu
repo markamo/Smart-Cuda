@@ -55,7 +55,7 @@ smartAnywhere float randomOf(unsigned int a, unsigned int b, unsigned int c) // 
 }
 
 // writes the trials of one round to columns from first
-smartCompute makeTrials(smartView<const float> people, smartView<float> trials, smartView<float> errors, int first, int round, int best, Test test)
+smartCompute makeTrials(smartView<float> people, smartView<float, smartWrite> trials, smartView<float, smartWrite> errors, int first, int round, int best, Test test)
 {
 	const int n = (int)smartX(), d = (int)people.sizeX(), count = (int)people.sizeY();
 	if (n >= count) return;
@@ -82,7 +82,7 @@ smartAnywhere float likeness(float distance2, int d)
 }
 
 // how far is each trial from the chosen ones? the farthest is the next. its number is in the low half
-smartCompute findFarthest(smartView<const float> trials, smartView<float> distances, smartView<unsigned long long> farthest, int count, int step)
+smartCompute findFarthest(smartView<float> trials, smartView<float, smartWrite> distances, smartView<unsigned long long, smartWrite> farthest, int count, int step)
 {
 	const int n = (int)smartX(), d = (int)trials.sizeX();
 	if (n >= count) return;
@@ -94,14 +94,14 @@ smartCompute findFarthest(smartView<const float> trials, smartView<float> distan
 	memcpy(&bits, &distances[n], sizeof(bits));
 	atomicMax(&farthest[step + 1], (unsigned long long)bits << 32 | (unsigned int)n);
 }
-smartCompute eliminate(smartView<double> a, smartView<double> b, int p)
+smartCompute eliminate(smartView<double, smartWrite> a, smartView<double, smartWrite> b, int p)
 {
 	const int j = (int)smartX(), i = (int)smartY() + p + 1, n = (int)b.size();
 	if (i >= n || j > n || (j <= p)) return;
 	const double part = a(p, i) / a(p, p);
 	if (j == n) b[i] -= part * b[p]; else a(j, i) -= part * a(j, p);
 }
-smartCompute substitute(smartView<const double> a, smartView<double> b, int p)
+smartCompute substitute(smartView<double> a, smartView<double, smartWrite> b, int p)
 {
 	const int i = (int)smartX();
 	if (i < p) b[i] -= a(p, i) * b[p] / a(p, p);
@@ -123,7 +123,7 @@ struct Fit { float mean, scale; Test real; }; // real: use the test function its
 struct Slice { int x, y, other; float value; }; // two parameters are the ground, and if other >= 0, that one has this value
 
 // a map for each slice, all through the same place
-smartCompute drawSlices(smartView<const float> chosen, smartView<const double> weights, smartView<const float> here, smartView<const Slice> slices, smartView<float> maps, Fit fit)
+smartCompute drawSlices(smartView<float> chosen, smartView<double> weights, smartView<float> here, smartView<Slice> slices, smartView<float, smartWrite> maps, Fit fit)
 {
 	smartSize i = smartX(), j = smartY(), s = smartZ();
 	if (i >= maps.sizeX() || j >= maps.sizeY() || s >= slices.size()) return;
@@ -319,7 +319,7 @@ smartAnywhere uchar4 paintHeight(float t, float light) // 0 is the lowest. with 
 }
 
 // maps next to each other, or in the upper half of a table with the interactions in the lower half
-smartCompute drawMaps(smartView<const float> maps, smartView<const float> strength, smartView<const float> marks, smartView<uchar4> picture, Area area, int across, bool table, int selected)
+smartCompute drawMaps(smartView<float> maps, smartView<float> strength, smartView<float> marks, smartView<uchar4, smartWrite> picture, Area area, int across, bool table, int selected)
 {
 	const int i = (int)smartX(), j = (int)smartY(), n = (int)maps.sizeX(), cell = area.w / across;
 	if (i >= cell * across || j >= (table ? cell * across : cell)) return;
@@ -344,7 +344,7 @@ smartCompute drawMaps(smartView<const float> maps, smartView<const float> streng
 	picture(area.x + i, area.y + j) = c;
 }
 
-smartAnywhere float landAt(const smartView<const float> &land, float x, float z) // x and z from -1 to 1
+smartAnywhere float landAt(const smartView<float> &land, float x, float z) // x and z from -1 to 1
 {
 	const int n = (int)land.sizeX();
 	float u = (x + 1) * 0.5f * (n - 1), v = (z + 1) * 0.5f * (n - 1);
@@ -354,7 +354,7 @@ smartAnywhere float landAt(const smartView<const float> &land, float x, float z)
 	u -= i; v -= j;
 	return (1 - v) * ((1 - u) * land(i, j) + u * land(i + 1, j)) + v * ((1 - u) * land(i, j + 1) + u * land(i + 1, j + 1));
 }
-smartCompute drawLand(smartView<const float> land, smartView<uchar4> picture, Area area, smartDetail::Eye eye, float pinX, float pinZ)
+smartCompute drawLand(smartView<float> land, smartView<uchar4, smartWrite> picture, Area area, smartDetail::Eye eye, float pinX, float pinZ)
 {
 	using namespace smartDetail;
 	const int i = (int)smartX(), j = (int)smartY();

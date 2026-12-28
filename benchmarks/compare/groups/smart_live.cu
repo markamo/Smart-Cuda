@@ -8,7 +8,7 @@ smartAnywhere float ring(float i, float j, float x, float y, float time)
 	return cosf(0.2f * sqrtf((i - x) * (i - x) + (j - y) * (j - y)) - 5 * time);
 }
 
-smartCompute collect(smartView<const int> tile, smartView<const float> value, smartView<float> sum, smartView<int> count)
+smartCompute collect(smartView<int> tile, smartView<float> value, smartView<float, smartWrite> sum, smartView<int, smartWrite> count)
 {
 	smartSize i = smartX();
 	if (i >= tile.size()) return;
@@ -37,6 +37,6 @@ int main(int argc, char **argv)
 		smartFor(i, n, tile, value, sum, count) { value[i] = sum[tile[i]] / count[tile[i]]; };
 		window.show(value, -1, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }

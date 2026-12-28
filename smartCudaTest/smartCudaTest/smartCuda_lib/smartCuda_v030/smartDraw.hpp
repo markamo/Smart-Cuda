@@ -90,7 +90,7 @@ namespace smartDetail
 	struct PointStyle { float radius, brightness; Range range; bool colored; };
 
 	template <typename P>
-	smartCompute addPoint(smartView<const P> points, smartView<const float> values, smartView<unsigned int> light, int w, int h, Eye eye, PointStyle style)
+	smartCompute addPoint(smartView<P> points, smartView<float> values, smartView<unsigned int, smartWrite> light, int w, int h, Eye eye, PointStyle style)
 	{
 		smartSize n = smartX();
 		if (n >= points.size()) return;
@@ -121,7 +121,7 @@ namespace smartDetail
 		return (unsigned char)(under + (255 - under) * (1 - expf(-(float)light / (16 * 160))) + 0.5f);
 	}
 	template <typename Pixel> // a template, so that several files can include it
-	smartCompute lightToPixels(smartView<unsigned int> light, smartView<Pixel> pixels)
+	smartCompute lightToPixels(smartView<unsigned int, smartWrite> light, smartView<Pixel, smartWrite> pixels)
 	{
 		smartSize i = smartX();
 		if (i >= pixels.size()) return;
@@ -136,7 +136,7 @@ namespace smartDetail
 	const unsigned long long nothing = ~0ull;
 
 	template <typename P>
-	smartCompute addBall(smartView<const P> points, smartView<const float> values, smartView<unsigned long long> nearest, int w, int h, Eye eye, PointStyle style)
+	smartCompute addBall(smartView<P> points, smartView<float> values, smartView<unsigned long long, smartWrite> nearest, int w, int h, Eye eye, PointStyle style)
 	{
 		smartSize n = smartX();
 		if (n >= points.size()) return;
@@ -165,7 +165,7 @@ namespace smartDetail
 			}
 	}
 	template <typename Pixel>
-	smartCompute ballsToPixels(smartView<unsigned long long> nearest, smartView<Pixel> pixels)
+	smartCompute ballsToPixels(smartView<unsigned long long, smartWrite> nearest, smartView<Pixel, smartWrite> pixels)
 	{
 		smartSize i = smartX();
 		if (i >= pixels.size()) return;
@@ -173,14 +173,14 @@ namespace smartDetail
 		pixels[i] = v == nothing ? background() : make_uchar4((unsigned char)(v >> 16 & 255), (unsigned char)(v >> 8 & 255), (unsigned char)(v & 255), 255);
 	}
 	template <typename Number>
-	smartCompute emptyPixels(smartView<Number> nearest) { if (smartX() < nearest.size()) nearest[smartX()] = nothing; }
+	smartCompute emptyPixels(smartView<Number, smartWrite> nearest) { if (smartX() < nearest.size()) nearest[smartX()] = nothing; }
 
 	////////////////////////////////////////////////////////////////////////////
 	// volumes: follows a ray through the elements for each pixel. positions are in elements
 
 	struct VolumeStyle { smartVolumeStyle style; float level; Range range; };
 
-	template <typename T> smartAnywhere float clampedAt(const smartView<const T> &d, smartSize x, smartSize y, smartSize z)
+	template <typename T> smartAnywhere float clampedAt(const smartView<T> &d, smartSize x, smartSize y, smartSize z)
 	{
 		x = x < 0 ? 0 : x >= d.sizeX() ? d.sizeX() - 1 : x;
 		y = y < 0 ? 0 : y >= d.sizeY() ? d.sizeY() - 1 : y;
@@ -188,7 +188,7 @@ namespace smartDetail
 		return (float)d(x, y, z);
 	}
 	// between the elements. the center of element 0 is at 0.5
-	template <typename T> smartAnywhere float smoothAt(const smartView<const T> &d, Vector p)
+	template <typename T> smartAnywhere float smoothAt(const smartView<T> &d, Vector p)
 	{
 		float fx = floorf(p.x - 0.5f), fy = floorf(p.y - 0.5f), fz = floorf(p.z - 0.5f), sum = 0;
 		float u = p.x - 0.5f - fx, v = p.y - 0.5f - fy, w = p.z - 0.5f - fz;
@@ -217,7 +217,7 @@ namespace smartDetail
 	}
 
 	template <typename T>
-	smartAnywhere uchar4 lookThrough(const smartView<const T> &data, Vector from, Vector along, VolumeStyle how)
+	smartAnywhere uchar4 lookThrough(const smartView<T> &data, Vector from, Vector along, VolumeStyle how)
 	{
 		const float size[3] = {(float)data.sizeX(), (float)data.sizeY(), (float)data.sizeZ()};
 		const float f[3] = {from.x, from.y, from.z}, d[3] = {along.x, along.y, along.z};
@@ -298,7 +298,7 @@ namespace smartDetail
 		return make_uchar4((unsigned char)(red + b.x * clear), (unsigned char)(green + b.y * clear), (unsigned char)(blue + b.z * clear), 255);
 	}
 	template <typename T>
-	smartCompute volumeKernel(smartView<const T> data, smartView<uchar4> pixels, int w, int h, Eye eye, VolumeStyle how)
+	smartCompute volumeKernel(smartView<T> data, smartView<uchar4, smartWrite> pixels, int w, int h, Eye eye, VolumeStyle how)
 	{
 		smartSize i = smartX(), j = smartY();
 		if (i >= w || j >= h) return;
@@ -311,12 +311,12 @@ namespace smartDetail
 	////////////////////////////////////////////////////////////////////////////
 	// contours
 
-	template <typename T> smartAnywhere float smooth2D(const smartView<const T> &d, float x, float y)
+	template <typename T> smartAnywhere float smooth2D(const smartView<T> &d, float x, float y)
 	{
 		return smoothAt(d, Vector{x, y, 0.5f});
 	}
 	template <typename T>
-	smartCompute contourKernel(smartView<const T> data, smartView<uchar4> pixels, int w, int h, Range range, int levels, smartColors colors)
+	smartCompute contourKernel(smartView<T> data, smartView<uchar4, smartWrite> pixels, int w, int h, Range range, int levels, smartColors colors)
 	{
 		smartSize i = smartX(), j = smartY();
 		if (i >= w || j >= h) return;

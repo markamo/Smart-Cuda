@@ -43,7 +43,7 @@ namespace smartDetail
 {
 #ifdef SMART_CUDA
 	template <typename T>
-	__global__ void statsKernel(smartView<const T> data, smartView<smartStats> results)
+	__global__ void statsKernel(smartView<T> data, smartView<smartStats, smartWrite> results)
 	{
 		__shared__ smartStats parts[256];
 		smartStats mine;
@@ -124,7 +124,7 @@ namespace smartDetail
 	}
 
 	template <typename T>
-	smartCompute colorKernel(smartView<const T> data, smartView<uchar4> pixels, Range range, smartColors colors)
+	smartCompute colorKernel(smartView<T> data, smartView<uchar4, smartWrite> pixels, Range range, smartColors colors)
 	{
 		smartSize i = smartX();
 		if (i < data.size()) pixels[i] = colorOf(scaled((float)data[i], range), colors);
@@ -251,7 +251,7 @@ namespace smartDetail
 namespace smartDetail
 {
 	template <typename T>
-	smartCompute tilesKernel(smartView<const T> data, smartView<T> tiles, smartSize columns, T empty)
+	smartCompute tilesKernel(smartView<T> data, smartView<T, smartWrite> tiles, smartSize columns, T empty)
 	{
 		const smartSize i = smartX(), j = smartY();
 		if (i >= tiles.sizeX() || j >= tiles.sizeY()) return;

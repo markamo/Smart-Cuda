@@ -50,7 +50,7 @@ namespace smartDetail
 	template <typename T> struct Higher { smartAnywhere T operator()(const T &a, const T &b) const { return a != a ? b : b != b ? a : a < b ? b : a; } };
 	template <typename T> struct NanLast { bool operator()(const T &a, const T &b) const { return a < b || (b != b && a == a); } };
 
-	template <typename T> smartCompute sameNan(smartView<T> a, T nan)
+	template <typename T> smartCompute sameNan(smartView<T, smartWrite> a, T nan)
 	{
 		smartSize i = smartX();
 		if (i < a.size() && a[i] != a[i]) a[i] = nan;

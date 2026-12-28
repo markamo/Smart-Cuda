@@ -15,7 +15,7 @@
 
 #define SMART_CPU 1
 
-#define smartCompute void    // starts a kernel: smartCompute add(smartView<float> a) { ... }
+#define smartCompute void    // starts a kernel: smartCompute add(smartView<float, smartWrite> a) { ... }
 #define smartAnywhere        // starts a function that kernels and normal code can call
 
 // so that kernels written with these words compile too

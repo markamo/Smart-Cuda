@@ -39,7 +39,7 @@ int main()
 	{
 		smartWindow window(320, 200, "test", false);
 		CHECK(window.isOpen());
-		CHECK_ERROR(window.save("/nothing/shown/yet.ppm"));
+		CHECK_ERROR(window.savePicture("/nothing/shown/yet.ppm"));
 		int before = smartCurrentDevice();
 		for (int device = 0; device < smartDeviceCount(); device++)
 		{

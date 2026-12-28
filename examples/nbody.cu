@@ -27,7 +27,7 @@ smartAnywhere float4 pull(const float4 *bodies, smartSize n, smartSize i)
 	return make_float4(ax, ay, az, energy * me.w);
 }
 
-smartCompute findPulls(smartView<const float4> bodies, smartView<float4> pulls)
+smartCompute findPulls(smartView<float4> bodies, smartView<float4, smartWrite> pulls)
 {
 	smartSize i = smartX();
 	if (i < bodies.size()) pulls[i] = pull(bodies.data(), bodies.size(), i);

@@ -1,11 +1,13 @@
 # Changelog
 
-## 0.3.0 (in development)
+## 0.3.0 (December 2026)
+
+Tested on Linux with GCC, CUDA 12.0 and 13.1. Not yet tested on Windows.
 
 A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. Needs C++17.
 
-- Pipelines with branches and joins: `add` returns a layer that other stages can read. Layers can have different types, and there can be several inputs: `p.input<int>("name")` and `p.set`.
-- `p.knob`: numbers that you can turn while a pipeline runs. `p.alternative` and `p.choose`: several versions of a stage. `p.settings`, `p.use`, `p.saveSettings` and `p.loadSettings` keep them, and `p.compare` runs two of them on the same input. All with keys in `window.show(p)`.
+- Pipelines with branches and joins: `add` returns a layer that other stages can read. Layers can have different types, and there can be several inputs: `p.input<int>("name")` and `p.setInput`.
+- `p.knob`: numbers that you can turn while a pipeline runs. `p.addVersion` and `p.chooseVersion`: several versions of a stage. `p.settings`, `p.useSettings`, `p.saveSettings` and `p.loadSettings` keep them, and `p.compare` runs two of them on the same input. All with keys in `window.show(p)`.
 - `p.sync()`, `p.wait()` and `p.useDevice("stage", gpu)`: stages on several GPUs at the same time. `p.graph()` draws the plan with Graphviz, and `p.overview(w, h)` all layers in one picture.
 - `window.showAll(p)`, or the key A in `window.show(p)`: all layers at once.
 - Two layers of a pipeline cannot have the same name any more.
@@ -15,7 +17,7 @@ A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. 
 - `smartOwn`, `smartKeep` and `smartBorrow`: memory that knows who frees it.
 - `=` copies data between CPU, pinned and GPU memory and between GPUs. It never changes who owns the memory.
 - `smartUnified`: memory that the CPU and the GPUs use directly.
-- `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing.
+- `slice`: a borrowed part of an array. `smartView`: what kernels receive, with 1D to 4D indexing. `smartView<T>` is read-only, `smartView<T, smartWrite>` can be written.
 - `smartLaunch`: starts a kernel without choosing blocks and threads, on the GPU that holds its arrays. `smartX()`, `smartY()` and `smartZ()` are the position in a kernel.
 - The same program can be compiled for the CPU with any C++17 compiler, without CUDA. Kernels run on all cores with OpenMP. All hardware calls are in one file for each target.
 - Pipeline stages can make another shape: `p.add("small", {320, 240}, smaller)`. `smartTiles(a)` lays the planes of 3D data side by side.

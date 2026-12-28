@@ -59,7 +59,7 @@ It also adds up the energy. That costs almost nothing here, and step 6 needs it.
 
 ## Step 4: all bodies at the same time
 ```C++
-smartCompute findPulls(smartView<const float4> bodies, smartView<float4> pulls)
+smartCompute findPulls(smartView<float4> bodies, smartView<float4, smartWrite> pulls)
 {
 	smartSize i = smartX();
 	if (i < bodies.size()) pulls[i] = pull(bodies.data(), bodies.size(), i);

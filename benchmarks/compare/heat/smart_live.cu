@@ -2,7 +2,7 @@
 // With a file name, such as a.ppm, it saves picture 100 instead of opening a window
 #include "smartCuda_lib/smartCuda_window.h"
 
-smartCompute spread(smartView<const float> now, smartView<float> next)
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < 1 || j < 1 || i >= now.sizeX() - 1 || j >= now.sizeY() - 1) return;
@@ -28,6 +28,6 @@ int main(int argc, char **argv)
 
 		window.show(now, 0, 1);
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }

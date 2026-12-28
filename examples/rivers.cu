@@ -27,7 +27,7 @@ smartAnywhere bool atEdge(smartSize i, smartSize j, smartSize w, smartSize h) { 
 // ---- the stages
 
 // light from the upper left
-smartCompute shade(smartView<const float> land, smartView<float> out, Cell cell)
+smartCompute shade(smartView<float> land, smartView<float, smartWrite> out, Cell cell)
 {
 	const smartSize i = smartX(), j = smartY(), w = out.sizeX(), h = out.sizeY();
 	if (i >= w || j >= h) return;
@@ -40,7 +40,7 @@ smartCompute shade(smartView<const float> land, smartView<float> out, Cell cell)
 // water in a hollow rises until it finds a way out: every cell gets the height of the lowest way to the edge.
 // each step up to the next cell adds a little, so that water on a lake also knows where to go
 const float LITTLE = 1 / 1024.0f;
-smartCompute fillOnce(smartView<const float> land, smartView<const float> water, smartView<float> next, smartView<int> changed)
+smartCompute fillOnce(smartView<float> land, smartView<float> water, smartView<float, smartWrite> next, smartView<int, smartWrite> changed)
 {
 	const smartSize i = smartX(), j = smartY(), w = land.sizeX(), h = land.sizeY();
 	if (i >= w || j >= h) return;
@@ -69,7 +69,7 @@ static void fill(const Numbers &land, Numbers &filled)
 	while (changed.get(0) != 0);
 }
 
-smartCompute depth(smartView<const float> filled, smartView<const float> land, smartView<float> out)
+smartCompute depth(smartView<float> filled, smartView<float> land, smartView<float, smartWrite> out)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = filled(i, j) - land(i, j);
@@ -89,7 +89,7 @@ smartAnywhere int steepest(const float *land, smartSize i, smartSize j, smartSiz
 	}
 	return best;
 }
-smartCompute findDirection(smartView<const float> filled, smartView<int> out, Cell cell)
+smartCompute findDirection(smartView<float> filled, smartView<int, smartWrite> out, Cell cell)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i < out.sizeX() && j < out.sizeY()) out(i, j) = steepest(filled.data(), i, j, out.sizeX(), out.sizeY(), cell);
@@ -109,7 +109,7 @@ static Places nextCells(const Places &direction)
 
 // the rain of all cells above. going down cell by cell would take as many rounds as the longest river has cells.
 // here every cell sends its sum 1 cell down, then 2, 4, 8... so 20 rounds are enough for a million cells
-smartCompute sendDown(smartView<const float> sum, smartView<const int> next, smartView<float> newSum, smartView<int> newNext, smartView<int> moving)
+smartCompute sendDown(smartView<float> sum, smartView<int> next, smartView<float, smartWrite> newSum, smartView<int, smartWrite> newNext, smartView<int, smartWrite> moving)
 {
 	const smartSize c = smartX();
 	if (c >= sum.size() || next[c] < 0) return;
@@ -136,7 +136,7 @@ static void collect(const Places &direction, const Numbers &rain, Numbers &water
 }
 
 // where does the water of each cell leave the map? in the same way: 1 cell further, then 2, 4, 8...
-smartCompute lookFurther(smartView<const int> end, smartView<int> newEnd, smartView<int> changed)
+smartCompute lookFurther(smartView<int> end, smartView<int, smartWrite> newEnd, smartView<int, smartWrite> changed)
 {
 	const smartSize c = smartX();
 	if (c >= end.size()) return;
@@ -158,7 +158,7 @@ static void findEnds(const Places &direction, Places &end)
 }
 
 // 0: no river. 1: the largest
-smartCompute findRivers(smartView<const float> water, smartView<float> out, float smallest)
+smartCompute findRivers(smartView<float> water, smartView<float, smartWrite> out, float smallest)
 {
 	const smartSize i = smartX(), j = smartY();
 	if (i >= out.sizeX() || j >= out.sizeY()) return;
@@ -171,8 +171,8 @@ struct Settings { int catchments; float low, high; };
 smartAnywhere float3 blend(float3 a, float3 b, float t) { return make_float3(a.x + t * (b.x - a.x), a.y + t * (b.y - a.y), a.z + t * (b.z - a.z)); }
 
 // everything comes together
-smartCompute drawMap(smartView<const float> land, smartView<const float> light, smartView<const float> lakes, smartView<const float> rivers, smartView<const int> ends,
-	smartView<uchar4> out, smartView<const Settings> settings)
+smartCompute drawMap(smartView<float> land, smartView<float> light, smartView<float> lakes, smartView<float> rivers, smartView<int> ends,
+	smartView<uchar4, smartWrite> out, smartView<Settings> settings)
 {
 	const smartSize i = smartX(), j = smartY(), w = out.sizeX(), h = out.sizeY();
 	if (i >= w || j >= h) return;
@@ -225,7 +225,7 @@ struct Rivers
 	}
 	void run(const Numbers &land, const Numbers &rainfall)
 	{
-		p.set(rain, rainfall);
+		p.setInput(rain, rainfall);
 		p.run(land);
 	}
 };

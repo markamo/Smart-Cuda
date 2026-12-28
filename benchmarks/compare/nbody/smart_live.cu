@@ -47,6 +47,6 @@ int main(int argc, char **argv)
 
 		window.showPoints(bodies, 0.006f); // in 3D: drag to turn, scroll to zoom
 	}
-	if (argc > 1) window.save(argv[1]);
+	if (argc > 1) window.savePicture(argv[1]);
 	return 0;
 }

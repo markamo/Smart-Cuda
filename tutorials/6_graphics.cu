@@ -13,7 +13,7 @@ smartAnywhere float3 unit(float3 a) { return a * (1 / sqrtf(dot(a, a))); }
 const float nothing = -1; // the distance of a pixel that shows the sky
 
 // ---- stage 1: the data. the height of the land, for x and z from -1 to 1
-smartCompute makeLand(smartView<float> land, float time)
+smartCompute makeLand(smartView<float, smartWrite> land, float time)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i >= land.sizeX() || j >= land.sizeY()) return;
@@ -28,7 +28,7 @@ smartCompute makeLand(smartView<float> land, float time)
 	land(i, j) = height;
 }
 
-smartAnywhere float heightAt(const smartView<const float> &land, float x, float z)
+smartAnywhere float heightAt(const smartView<float> &land, float x, float z)
 {
 	float u = (x + 1) * 0.5f * (land.sizeX() - 1), v = (z + 1) * 0.5f * (land.sizeY() - 1);
 	smartSize i = (smartSize)u, j = (smartSize)v;
@@ -69,7 +69,7 @@ smartAnywhere void cut(float from, float along, float &start, float &end) // the
 	start = fmaxf(start, fminf(a, b));
 	end = fminf(end, fmaxf(a, b));
 }
-smartAnywhere float walk(const smartView<const float> &land, float3 from, float3 along, float longest)
+smartAnywhere float walk(const smartView<float> &land, float3 from, float3 along, float longest)
 {
 	const float step = 0.008f;
 	float start = 0, end = longest;
@@ -93,18 +93,18 @@ smartAnywhere float walk(const smartView<const float> &land, float3 from, float3
 	return nothing;
 }
 // is this place on the side of the block, and not on top?
-smartAnywhere bool onSide(const smartView<const float> &land, float3 p)
+smartAnywhere bool onSide(const smartView<float> &land, float3 p)
 {
 	return fmaxf(fabsf(p.x), fabsf(p.z)) > 0.9999f && p.y < heightAt(land, p.x, p.z) - 0.002f;
 }
-smartCompute findDistance(smartView<const float> land, smartView<float> distance, Eye eye)
+smartCompute findDistance(smartView<float> land, smartView<float, smartWrite> distance, Eye eye)
 {
 	smartSize i = smartX(), j = smartY(), w = distance.sizeX(), h = distance.sizeY();
 	if (i < w && j < h) distance(i, j) = walk(land, eye.position, eye.ray(i, j, w, h), 8);
 }
 
 // ---- stage 4: light. how much does it face the sun, and is something in between?
-smartCompute findLight(smartView<const float> land, smartView<const float> distance, smartView<float> light, Eye eye, float3 sun)
+smartCompute findLight(smartView<float> land, smartView<float> distance, smartView<float, smartWrite> light, Eye eye, float3 sun)
 {
 	smartSize i = smartX(), j = smartY(), w = distance.sizeX(), h = distance.sizeY();
 	if (i >= w || j >= h) return;
@@ -121,7 +121,7 @@ smartCompute findLight(smartView<const float> land, smartView<const float> dista
 
 // ---- stage 5: color. water, grass, rock and snow, and mist far away
 smartAnywhere float3 mix(float3 a, float3 b, float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return a * (1 - t) + b * t; }
-smartCompute color(smartView<const float> land, smartView<const float> distance, smartView<const float> light, smartView<uchar4> picture, Eye eye)
+smartCompute color(smartView<float> land, smartView<float> distance, smartView<float> light, smartView<uchar4, smartWrite> picture, Eye eye)
 {
 	smartSize i = smartX(), j = smartY(), w = distance.sizeX(), h = distance.sizeY();
 	if (i >= w || j >= h) return;

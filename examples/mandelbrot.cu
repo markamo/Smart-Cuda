@@ -25,13 +25,13 @@ smartAnywhere float escapeAt(smartSize i, smartSize j, smartSize w, smartSize h,
 	return escape(p.x + (i + 0.5 - w * 0.5) * p.size / w, p.y + (j + 0.5 - h * 0.5) * p.size / w, p.rounds);
 }
 
-smartCompute mandelbrot(smartView<float> rounds, Place place)
+smartCompute mandelbrot(smartView<float, smartWrite> rounds, Place place)
 {
 	smartSize i = smartX(), j = smartY();
 	if (i < rounds.sizeX() && j < rounds.sizeY()) rounds(i, j) = escapeAt(i, j, rounds.sizeX(), rounds.sizeY(), place);
 }
 
-smartCompute paint(smartView<const float> rounds, smartView<uchar4> picture)
+smartCompute paint(smartView<float> rounds, smartView<uchar4, smartWrite> picture)
 {
 	smartSize i = smartX();
 	if (i >= rounds.size()) return;
