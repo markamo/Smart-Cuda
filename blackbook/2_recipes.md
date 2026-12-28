@@ -1,0 +1,951 @@
+# 2. Recipes
+
+"I want to..." Copy a recipe and change it. In all of them, `v` is a `std::vector` on the CPU, and `a`, `b` and `out` are arrays on the GPU.
+
+## Data
+
+### Move data to the GPU and back
+<!-- code
+const int n = 1000;
+std::vector<float> v(n, 3.0f);
+---
+CHECK(v[999] == 3);
+-->
+```C++
+smartMemory<float> a;
+a = v;             // gets the size of v
+v = a.toVector();  // or, into a vector that has the right size: smartBorrow(v) = a;
+```
+
+### Fill an array
+<!-- code
+const int n = 1000;
+---
+CHECK(a.get(5) == 7 && b.get(5) == 5);
+-->
+```C++
+auto a = smartOwn<float>(n), b = smartOwn<float>(n); // new memory is 0
+smartFor(i, n, a) { a[i] = 7; };
+smartFor(i, n, b) { b[i] = (float)i; };              // 0, 1, 2...
+```
+
+### Work on a part of an array
+A slice is borrowed: it uses the same memory, and must not live longer than the array.
+<!-- code
+auto image = smartOwn<float>(64, 48);
+---
+CHECK(image.get(0, 9) == 0 && image.get(0, 10) == 1 && image.get(63, 19) == 1 && image.get(0, 20) == 0 && image.get(5, 40) == 1);
+-->
+```C++
+auto rows = image.slice(10, 10);              // 10 rows, starting with row 10
+smartFor(i, rows.size(), rows) { rows[i] = 1; };
+image.slice(40, 5) = image.slice(12, 5);      // copies 5 rows
+```
+For columns, or a rectangle, start a loop of that size and add the offset: see [cut out, turn and resize](#cut-out-turn-and-resize-a-picture).
+
+### Let someone look, but not change
+`peek` is live and read-only. A function that takes `smartMemory<const T>` cannot change the data: the compiler refuses it.
+<!-- code
+auto now = smartOwn<float>(64, 48);
+---
+CHECK(brightest == 0 && first.get(0) == 5 && before.get(0) == 0);
+-->
+```C++
+double highestOf(const smartMemory<const float> &a) // can only read
+{
+	return smartMeasure(a).high;
+}
+
+double brightest = highestOf(now.peek());
+auto first = now.peek(0, 1);              // the first row, live
+auto before = now.copy(0, 1);             // the first row, as it is now
+smartFor(i, now.size(), now) { now[i] = 5; };
+```
+
+### Store several values for each element
+Any plain `struct` works. Values that are used together should stay together.
+<!-- code
+const int n = 100;
+---
+NEAR(points.get(3).x, 0.1, 1e-6);
+-->
+```C++
+struct Point { float x, y, speed; int kind; };
+
+auto points = smartOwn<Point>(n);
+const float dt = 0.1f;
+smartFor(i, n, points) { points[i].speed = 1; };
+smartFor(i, n, points) { points[i].x += points[i].speed * dt; };
+```
+
+### Return memory from a function, or keep it in a class
+Memory is moved, not copied. The one who holds it frees it.
+<!-- code
+---
+CHECK(simulation.now.get(3) == 1 && ones.owns());
+-->
+```C++
+smartMemory<float> makeOnes(smartSize n)
+{
+	auto a = smartOwn<float>(n);
+	smartFor(i, n, a) { a[i] = 1; };
+	return a;
+}
+struct Simulation
+{
+	smartMemory<float> now, next;
+	explicit Simulation(smartSize n) : now(makeOnes(n)), next(smartOwn<float>(n)) {}
+};
+
+auto ones = makeOnes(100);
+Simulation simulation(100);
+```
+
+### Use memory from other code
+<!-- code
+auto theirs = smartOwn<float>(1000);
+float *pointer = theirs.data();
+---
+CHECK(theirs.get(999) == 2);
+-->
+```C++
+auto a = smartBorrow(pointer, 1000);       // never frees it
+smartFor(i, 1000, a) { a[i] = 2; };
+```
+
+### Give memory to Thrust or another library
+`a.data()` is a normal pointer. Everything that runs on the GPU works in the usual order.
+<!-- code: gpu
+auto a = smartOwn<int>(1000);
+smartFor(i, 1000, a) { a[i] = (int)i; };
+---
+CHECK(odd == 500);
+-->
+```C++
+struct Odd { __device__ int operator()(int v) const { return v % 2; } };
+
+int odd = thrust::transform_reduce(thrust::device, a.data(), a.data() + a.size(), Odd{}, 0, thrust::plus<int>());
+```
+
+### Compute an FFT with cuFFT
+<!-- code: cufft
+const int w = 32, h = 16;
+auto waves = smartOwn<float2>(w, h);
+smartFor(i, w * h, waves) { waves[i] = make_float2((float)(i % 7), 0); };
+const float first = waves.get(3).x;
+---
+NEAR(waves.get(3).x, first, 1e-4);
+-->
+```C++
+cufftHandle plan;
+cufftPlan2d(&plan, h, w, CUFFT_C2C);                                  // the slow direction comes first
+cufftExecC2C(plan, waves.data(), waves.data(), CUFFT_FORWARD);
+cufftExecC2C(plan, waves.data(), waves.data(), CUFFT_INVERSE);
+smartFor(i, waves.size(), waves) { waves[i].x /= w * h; waves[i].y /= w * h; }; // cuFFT does not divide
+cufftDestroy(plan);
+```
+Link with `-lcufft`. A complete program is the [ocean](../examples/ocean.cu).
+
+### Work with more data than fits on the GPU
+<!-- code
+std::vector<float> huge(1050, 1.0f);
+const smartSize part = 100;
+---
+CHECK(huge[0] == 3 && huge[1049] == 3);
+-->
+```C++
+auto all = smartBorrow(huge);                               // the vector, without copying
+auto a = smartOwn<float>(part);
+for (smartSize start = 0; start < all.size(); start += part)
+{
+	const smartSize count = std::min(part, all.size() - start);
+	auto here = a.slice(0, count);
+	here = all.slice(start, count);
+	smartFor(i, count, here) { here[i] = here[i] * 2 + 1; };
+	all.slice(start, count) = here;
+}
+```
+
+### Copy faster
+`smartPinnedHost` is CPU memory that the GPU can read directly. Making it is slow, so make it once and use it many times.
+<!-- code
+const int n = 1000;
+auto a = smartOwn<float>(n);
+---
+CHECK(a.get(10) == 10);
+-->
+```C++
+auto staging = smartOwn<float, smartPinnedHost>(n);
+for (int i = 0; i < n; i++) staging(i) = (float)i; // used like normal memory
+a = staging;
+```
+
+### Use one array on the CPU and the GPU
+<!-- code
+---
+CHECK(result == 6);
+-->
+```C++
+auto a = smartOwn<float, smartUnified>(100);
+a(5) = 3;                                     // the CPU
+smartFor(i, a.size(), a) { a[i] *= 2; };      // the GPU
+float result = a(5);                          // after smartLaunch, call smartWait() first
+```
+Good for a first version. If both use the whole array again and again, `=` is faster.
+
+## Calculating
+
+### Calculate something for each element
+<!-- code
+const int n = 1000;
+std::vector<float> x(n, 4.0f), y(n);
+---
+CHECK(y[0] == 2 && y[999] == 2);
+-->
+```C++
+smartFor(i, n, x, y) { y[i] = sqrtf(x[i]); };
+```
+With vectors, this copies the data both ways. For several loops, keep it in `smartOwn` memory.
+
+### Use the neighbours of an element
+Here, a blur. Positions outside the picture use the nearest one inside.
+<!-- code
+const int w = 50, h = 40;
+auto image = smartOwn<float>(w, h);
+smartFor(i, w * h, image) { image[i] = 3; };
+auto out = smartOwn<float>(w, h);
+---
+NEAR(out.get(0, 0), 3, 1e-5);
+NEAR(out.get(49, 39), 3, 1e-5);
+-->
+```C++
+smartCompute blur(smartView<const float> in, smartView<float> out, int radius)
+{
+	const smartSize i = smartX(), j = smartY(), w = in.sizeX(), h = in.sizeY();
+	if (i >= w || j >= h) return;
+	float sum = 0;
+	for (int y = -radius; y <= radius; y++)
+		for (int x = -radius; x <= radius; x++)
+		{
+			const smartSize p = i + x, q = j + y;
+			sum += in(p < 0 ? 0 : p >= w ? w - 1 : p, q < 0 ? 0 : q >= h ? h - 1 : q);
+		}
+	out(i, j) = sum / ((2 * radius + 1) * (2 * radius + 1));
+}
+
+smartLaunch(blur, image.shape(), image, out, 2);
+```
+
+### Use a table of weights
+A small array is passed like any other. This finds edges.
+<!-- code
+const int w = 50, h = 40;
+auto image = smartOwn<float>(w, h), out = smartOwn<float>(w, h);
+smartFor2D(i, j, w, h, image) { image(i, j) = (float)(3 * i); };
+---
+NEAR(out.get(10, 10), 24, 1e-4);
+-->
+```C++
+auto weights = smartOwn<float>(3, 3);
+weights = {-1, 0, 1,
+           -2, 0, 2,
+           -1, 0, 1};
+smartFor2D(i, j, w, h, image, weights, out)
+{
+	if (i < 1 || j < 1 || i >= w - 1 || j >= h - 1) return; // skips the edge
+	float sum = 0;
+	for (int y = 0; y < 3; y++)
+		for (int x = 0; x < 3; x++) sum += weights(x, y) * image(i + x - 1, j + y - 1);
+	out(i, j) = sum;
+};
+```
+
+### Add up, average, find the largest
+<!-- code
+const int n = 1000;
+auto a = smartOwn<float>(n), b = smartOwn<float>(n);
+smartFor(i, n, a, b) { a[i] = (float)(i % 10); b[i] = 2; };
+---
+CHECK(sum == 4500 && mean == 4.5 && highest == 9 && product == 9000);
+-->
+```C++
+double sum = smartSum(a), mean = sum / a.size();
+float highest = smartHighest(a);
+
+auto each = smartOwn<double>(n);                  // the sum of a * b
+smartFor(i, n, a, b, each) { each[i] = (double)a[i] * b[i]; };
+double product = smartSum(each);
+```
+
+### Find where the largest element is
+<!-- code: gpu
+auto a = smartOwn<float>(1000);
+smartFor(i, 1000, a) { a[i] = -(float)((i - 700) * (i - 700)); };
+---
+CHECK(where == 700);
+-->
+```C++
+const float *first = a.data();
+smartSize where = thrust::max_element(thrust::device, first, first + a.size()) - first;
+```
+
+### Add up each row
+Every thread takes one row.
+<!-- code
+const int w = 30, h = 20;
+auto a = smartOwn<float>(w, h);
+smartFor2D(i, j, w, h, a) { a(i, j) = (float)j; };
+---
+CHECK(rows.get(7) == 210);
+-->
+```C++
+auto rows = smartOwn<double>(h);
+smartFor(j, h, a, rows)
+{
+	double sum = 0;
+	for (smartSize i = 0; i < a.sizeX(); i++) sum += a(i, j);
+	rows[j] = sum;
+};
+```
+This needs many rows to be fast, as each row is one thread.
+
+### Count how often each value occurs
+<!-- code
+const int n = 10000, bins = 16;
+auto a = smartOwn<float>(n);
+smartFor(i, n, a) { a[i] = (i % 100) / 100.0f; };
+---
+CHECK(smartSum(counts) == n && counts.get(0) == 700);
+-->
+```C++
+smartCompute count(smartView<const float> a, smartView<int> counts, float low, float high)
+{
+	const smartSize i = smartX();
+	if (i >= a.size()) return;
+	const int bin = (int)((a[i] - low) / (high - low) * counts.size());
+	if (bin >= 0 && bin < counts.size()) atomicAdd(&counts[bin], 1);
+}
+
+auto counts = smartOwn<int>(bins); // starts with 0
+smartLaunch(count, a.size(), a, counts, 0.0f, 1.0f);
+```
+`atomicAdd` lets many threads add to the same place. The same idea gives the [mean of each group](../benchmarks/compare/README.md#mean-of-each-group).
+
+### Keep some of the elements
+<!-- code
+auto a = smartOwn<float>(1000);
+smartFor(i, 1000, a) { a[i] = (float)(i % 100); };
+---
+CHECK(big.size() == 100 && where.size() == 100 && where.get(0) == 90 && where.get(10) == 190);
+-->
+```C++
+struct Above
+{
+	float level;
+	smartAnywhere bool operator()(float v) const { return v >= level; }
+};
+struct AboveAt // looks at another array, and so finds positions
+{
+	smartView<const float> a;
+	float level;
+	smartAnywhere bool operator()(int i) const { return a[i] >= level; }
+};
+
+auto big = smartFilter(a, Above{90});             // the values
+
+auto position = smartOwn<int>(a.size());
+smartFor(i, a.size(), position) { position[i] = (int)i; };
+auto where = smartFilter(position, AboveAt{a, 90}); // where they are
+```
+
+### Sort, also one array by another
+<!-- code: gpu
+const int n = 1000;
+auto a = smartOwn<float>(n), score = smartOwn<float>(n);
+smartFor(i, n, a, score) { a[i] = score[i] = (float)((i * 7) % n); };
+---
+CHECK(a.get(5) == 5 && best.get(0) == 0 && best.get(7) == 1);
+-->
+```C++
+smartSort(a);                                    // the values themselves
+
+auto best = smartOwn<int>(n);                    // the order: which element comes first?
+smartFor(i, n, best) { best[i] = (int)i; };
+thrust::sort_by_key(thrust::device, score.data(), score.data() + n, best.data());
+```
+
+### Compute a running total
+<!-- code
+auto a = smartOwn<int>(100);
+smartFor(i, 100, a) { a[i] = 1; };
+---
+CHECK(total.get(0) == 1 && total.get(99) == 100);
+-->
+```C++
+auto total = smartOwn<int>(a.size());
+smartScan(a, total);       // a[0], a[0] + a[1], ...
+```
+
+### Multiply matrices
+Here, `a(column, row)`. This is short, but not the fastest: for large matrices, give the pointers to cuBLAS.
+<!-- code
+const int n = 20;
+auto a = smartOwn<float>(n, n), b = smartOwn<float>(n, n), c = smartOwn<float>(n, n);
+smartFor2D(i, j, n, n, a, b) { a(i, j) = (float)(i + 2 * j); b(i, j) = i == j ? 2.0f : 0.0f; };
+---
+CHECK(c.get(3, 4) == 22);
+-->
+```C++
+smartFor2D(i, j, n, n, a, b, c)
+{
+	float sum = 0;
+	for (smartSize k = 0; k < a.sizeX(); k++) sum += a(k, j) * b(i, k);
+	c(i, j) = sum;
+};
+```
+
+### Find the nearest point
+Every point is compared with all others. Up to some 100 000 points, this is often fast enough.
+<!-- code
+const int n = 500;
+auto points = smartOwn<float3>(n);
+smartFor(i, n, points) { points[i] = make_float3((float)(i / 2 * 10 + i % 2), 0, 0); };
+---
+CHECK(nearest.get(10) == 11 && nearest.get(11) == 10);
+-->
+```C++
+auto nearest = smartOwn<int>(n);
+smartFor(i, n, points, nearest)
+{
+	const float3 me = points[i];
+	float shortest = INFINITY;
+	for (int k = 0; k < points.size(); k++)
+	{
+		const float dx = points[k].x - me.x, dy = points[k].y - me.y, dz = points[k].z - me.z;
+		const float d = dx * dx + dy * dy + dz * dz;
+		if (k != i && d < shortest) { shortest = d; nearest[i] = k; }
+	}
+};
+```
+For more, sort the points into the cells of a grid, as in the [particles](../examples/particles.cu).
+
+### Use random numbers
+A normal generator makes one number after the other. Here, every element makes its own from its position, so the result is the same on every computer. This one estimates pi.
+<!-- code
+---
+NEAR(pi, 3.14159, 0.01);
+-->
+```C++
+smartAnywhere float randomAt(unsigned int i, unsigned int seed) // from 0 to 1
+{
+	unsigned int v = i * 374761393u + seed * 668265263u;
+	v = (v ^ (v >> 15)) * 2246822519u;
+	v = (v ^ (v >> 13)) * 3266489917u;
+	v ^= v >> 16;
+	return ((v >> 8) + 0.5f) / 16777216.0f;
+}
+
+const int n = 1000000;
+auto inside = smartOwn<int>(n);
+smartFor(i, n, inside)
+{
+	const float x = randomAt((unsigned int)i, 1), y = randomAt((unsigned int)i, 2);
+	inside[i] = x * x + y * y < 1;
+};
+double pi = 4.0 * smartSum(inside) / n;
+```
+It is good for pictures and simple simulations, not for secrets. For research, use cuRAND.
+
+### Cut out, turn and resize a picture
+<!-- code
+const int w = 40, h = 30;
+auto image = smartOwn<float>(w, h);
+smartFor2D(i, j, w, h, image) { image(i, j) = (float)(i + 100 * j); };
+---
+CHECK(part.get(0, 0) == 507 && turned.get(4, 9) == 409);
+NEAR(small.get(1, 1), 252.5, 1e-3);
+-->
+```C++
+const int x0 = 7, y0 = 5;
+auto part = smartOwn<float>(16, 12);                    // cut out
+smartFor2D(i, j, 16, 12, image, part) { part(i, j) = image(x0 + i, y0 + j); };
+
+auto turned = smartOwn<float>(h, w);                    // rows become columns
+smartFor2D(i, j, h, w, image, turned) { turned(i, j) = image(j, i); };
+
+auto small = smartOwn<float>(w / 2, h / 2);             // half the size
+smartFor2D(i, j, w / 2, h / 2, image, small)
+{
+	small(i, j) = (image(2 * i, 2 * j) + image(2 * i + 1, 2 * j) + image(2 * i, 2 * j + 1) + image(2 * i + 1, 2 * j + 1)) / 4;
+};
+```
+
+## Simulating
+
+### Compute many steps
+<!-- code
+const int w = 40, h = 30;
+auto now = smartOwn<float>(w, h);
+smartFor2D(i, j, w, h, now) { now(i, j) = i == 20 && j == 15 ? 100.0f : 0.0f; };
+---
+NEAR(smartSum(now), 100, 0.01);
+-->
+```C++
+auto next = smartOwn<float>(w, h);
+next = now;                                    // the edge, which the loop leaves alone
+for (int step = 0; step < 20; step++)
+{
+	smartFor2D(i, j, w, h, now, next)
+	{
+		if (i < 1 || j < 1 || i >= w - 1 || j >= h - 1) return;
+		next(i, j) = now(i, j) + 0.2f * (now(i - 1, j) + now(i + 1, j) + now(i, j - 1) + now(i, j + 1) - 4 * now(i, j));
+	};
+	swap(now, next);
+}
+```
+
+### Simulate in 3D
+Heat in a block. Each place looks at its six neighbours.
+<!-- code
+const int n = 20;
+auto now = smartOwn<float>(n, n, n);
+smartFor3D(i, j, k, n, n, n, now) { now(i, j, k) = i == 10 && j == 10 && k == 10 ? 1000.0f : 0.0f; };
+---
+NEAR(smartSum(now), 1000, 0.1);
+CHECK(now.get(10, 10, 12) > 0 && now.get(10, 10, 12) == now.get(12, 10, 10));
+-->
+```C++
+auto next = smartOwn<float>(n, n, n);
+next = now;
+for (int step = 0; step < 8; step++)
+{
+	smartFor3D(i, j, k, n, n, n, now, next)
+	{
+		if (i < 1 || j < 1 || k < 1 || i >= n - 1 || j >= n - 1 || k >= n - 1) return;
+		const float around = now(i - 1, j, k) + now(i + 1, j, k) + now(i, j - 1, k) + now(i, j + 1, k) + now(i, j, k - 1) + now(i, j, k + 1);
+		next(i, j, k) = now(i, j, k) + 0.1f * (around - 6 * now(i, j, k));
+	};
+	swap(now, next);
+}
+```
+To see it: `window.showVolume(now)`, or one plane with `auto plane = now.slice(10, 1); window.show(plane);`.
+
+### Stop when nothing changes any more
+Reading a result back takes time, so do not check after every step.
+<!-- code
+const int n = 20;
+auto now = smartOwn<float>(n), next = smartOwn<float>(n), change = smartOwn<float>(n);
+smartFor(i, n, now, next) { now[i] = next[i] = i == n - 1 ? 1.0f : 0.0f; };
+---
+CHECK(steps < 100000);
+NEAR(now.get(10), 10 / 19.0, 1e-3);
+-->
+```C++
+int steps = 0;
+for (; steps < 100000; steps++)
+{
+	smartFor(i, n, now, next, change)
+	{
+		if (i < 1 || i >= n - 1) return;
+		next[i] = (now[i - 1] + now[i + 1]) / 2;
+		change[i] = fabsf(next[i] - now[i]);
+	};
+	swap(now, next);
+	if (steps % 50 == 49 && smartHighest(change) < 1e-6f) break;
+}
+```
+
+### Try thousands of parameters at the same time
+One thread for each run of the model. Good for calibration and sensitivity: the model must only fit in one function. Here, it is `dx/dt = -k x`, with the classic Runge-Kutta method.
+<!-- code
+---
+NEAR(final.get(500), exp(-500 * 0.002 * 2), 1e-5);
+-->
+```C++
+smartAnywhere float slope(float x, float k) { return -k * x; } // your model
+smartAnywhere float simulate(float k, float dt, int steps)
+{
+	float x = 1;
+	for (int s = 0; s < steps; s++)
+	{
+		const float a = slope(x, k), b = slope(x + dt / 2 * a, k), c = slope(x + dt / 2 * b, k), d = slope(x + dt * c, k);
+		x += dt / 6 * (a + 2 * b + 2 * c + d);
+	}
+	return x;
+}
+
+const int runs = 1000;
+auto final = smartOwn<float>(runs);
+smartFor(i, runs, final) { final[i] = simulate(i * 0.002f, 0.01f, 200); };
+```
+
+### Try all combinations of four parameters
+Each direction of a 4D array is one parameter. This finds the best of 160 000 combinations.
+<!-- code
+---
+CHECK(where == 4 + 20 * (7 + 20 * (15 + 20 * 11)));
+CHECK(best == 0);
+-->
+```C++
+const int n = 20;
+auto error = smartOwn<float>(n, n, n, n);
+smartFor4D(a, b, c, d, n, n, n, n, error)
+{
+	const float p = a / 10.0f, q = b / 10.0f, r = c / 10.0f, s = d / 10.0f;    // the parameters
+	error(a, b, c, d) = fabsf(p - 0.4f) + fabsf(q - 0.7f) + fabsf(r - 1.5f) + fabsf(s - 1.1f); // your model
+};
+float best = smartLowest(error);
+
+smartSize where = 0;                          // position in memory order
+std::vector<float> all = error.toVector();
+while (all[where] != best) where++;
+printf("best at %lld %lld %lld %lld\n", where % n, where / n % n, where / n / n % n, where / n / n / n);
+```
+Every direction multiplies the work. With more than four parameters, use random combinations: see [thousands of parameters](#try-thousands-of-parameters-at-the-same-time).
+
+### Work on volumes over time
+The fourth direction is the time. `slice` gives one moment, as a volume.
+<!-- code
+const int n = 12, times = 5;
+auto film = smartOwn<float>(n, n, n, times);
+smartFor4D(i, j, k, t, n, n, n, times, film) { film(i, j, k, t) = (float)(t * t); };
+---
+CHECK(change.get(3, 3, 3, 0) == 0 && change.get(3, 3, 3, 4) == 7 && moment.sizeZ() == n && moment.get(0) == 9);
+-->
+```C++
+auto change = smartOwn<float>(n, n, n, times);
+smartFor4D(i, j, k, t, n, n, n, times, film, change)
+{
+	change(i, j, k, t) = t > 0 ? film(i, j, k, t) - film(i, j, k, t - 1) : 0;
+};
+auto moment = film.slice(3, 1);                 // borrowed. a normal 3D array
+smartSave(smartDrawVolume(moment, 320, 240), "moment.png");
+```
+
+### Run a loop in which steps need earlier steps
+Test it first: `smartOrderCheck` throws if the order matters. Then choose what fits.
+<!-- code
+const int n = 1000, w = 30, h = 20;
+auto a = smartOwn<int>(n), b = smartOwn<int>(w, h);
+---
+CHECK(a.get(999) == 249 && b.get(29, 19) == 48);
+-->
+```C++
+// needs results from 4 steps before: 4 at the same time
+smartForOn(smartGroups(4), i, n, a) { if (i >= 4) a[i] = a[i - 4] + 1; };
+
+// needs its left and upper neighbours: one diagonal after the other
+smartForOn2D(smartWave(), i, j, w, h, b)
+{
+	const int left = i > 0 ? b(i - 1, j) : -1, above = j > 0 ? b(i, j - 1) : -1;
+	b(i, j) = (left > above ? left : above) + 1;
+};
+```
+Each group and each diagonal is a kernel of its own, so they must be large to be worth it.
+
+## Devices
+
+### Use two GPUs
+Each one gets half. The kernels run at the same time, because starting one does not wait.
+<!-- code: gpus2
+const int n = 1000;
+std::vector<float> v(n, 1.0f);
+---
+CHECK(v[0] == 2 && v[n - 1] == 2);
+-->
+```C++
+auto all = smartBorrow(v);
+std::vector<smartMemory<float>> parts;
+for (int g = 0; g < 2; g++)
+{
+	smartOnDevice gpu(g);
+	parts.push_back(smartOwn<float>(n / 2));
+	parts[g] = all.slice(g * n / 2, n / 2);
+	auto &part = parts[g];
+	smartFor(i, n / 2, part) { part[i] += 1; };         // runs where part is
+}
+for (int g = 0; g < 2; g++) all.slice(g * n / 2, n / 2) = parts[g];
+```
+If the parts need values from each other, copy the edge between them with `slice` and `=`.
+
+### Use shared memory, or choose the blocks yourself
+A normal kernel works with Smart CUDA memory. This one adds up blocks of 256.
+<!-- code: gpu
+auto a = smartOwn<int>(2560);
+smartFor(i, 2560, a) { a[i] = 1; };
+---
+CHECK(sums.get(0) == 256 && sums.get(9) == 256);
+-->
+```C++
+__global__ void blockSum(smartView<const int> a, smartView<int> sums)
+{
+	__shared__ int part[256];
+	const int t = threadIdx.x;
+	part[t] = a[blockIdx.x * 256 + t];
+	for (int half = 128; half > 0; half /= 2)
+	{
+		__syncthreads();
+		if (t < half) part[t] += part[t + half];
+	}
+	if (t == 0) sums[blockIdx.x] = part[0];
+}
+
+auto sums = smartOwn<int>(10);
+blockSum<<<10, 256>>>(a, sums);
+smartWait();
+```
+
+### Write one program for the GPU and the CPU
+Compile the same file with `nvcc` or with `g++ -x c++`. Put what only exists on the GPU into `#ifdef`:
+<!-- code
+auto a = smartOwn<float>(100);
+---
+CHECK(a.get(9) == 81);
+-->
+```C++
+smartFor(i, a.size(), a) { a[i] = (float)(i * i); }; // on the GPU, or on all cores
+#ifdef SMART_CUDA
+printf("on the GPU\n");                              // <<<>>>, Thrust, threadIdx, shared memory
+#else
+printf("on the CPU\n");
+#endif
+```
+
+## Seeing
+
+### Save a picture
+<!-- code
+auto a = smartOwn<float>(64, 48);
+smartFor2D(i, j, 64, 48, a) { a(i, j) = (float)i; };
+-->
+```C++
+smartSave(a, "a.png");                     // from the smallest to the largest value
+smartSave(a, "b.png", 0, 100, smartGray);  // with your own range, black to white
+```
+
+### Watch a simulation live
+<!-- code: window
+smartCompute spread(smartView<const float> now, smartView<float> next) { smartSize i = smartX(); if (i < now.size()) next[i] = now[i]; }
+auto now = smartOwn<float>(64, 64), next = smartOwn<float>(64, 64);
+-->
+```C++
+smartWindow window(800, 800, "heat");
+bool paused = false;
+while (window.isOpen())
+{
+	if (window.pressed(GLFW_KEY_SPACE)) paused = !paused;
+	for (int step = 0; step < 10 && !paused; step++)
+	{
+		smartLaunch(spread, now.shape(), now, next);
+		swap(now, next);
+	}
+	window.show(now, 0, 1);
+}
+```
+
+### Change the data with the mouse
+<!-- code: window
+auto now = smartOwn<float>(64, 64);
+smartWindow window(320, 320, "paint", false);
+-->
+```C++
+while (window.isOpen())
+{
+	smartSize x, y;
+	if (window.mouse(x, y))    // while the left button is held: the element under it
+		smartFor2D(i, j, now.sizeX(), now.sizeY(), now)
+		{
+			if ((i - x) * (i - x) + (j - y) * (j - y) < 25) now(i, j) = 1;
+		};
+	window.show(now, 0, 1);
+}
+```
+
+### Change a parameter while it runs
+<!-- code: window
+auto a = smartOwn<float>(64, 64);
+smartWindow window(320, 320, "keys", false);
+-->
+```C++
+float speed = 1;
+while (window.isOpen())
+{
+	if (window.pressed(GLFW_KEY_UP)) speed *= 1.1f;
+	if (window.pressed(GLFW_KEY_DOWN)) speed /= 1.1f;
+	speed *= powf(1.1f, window.scroll());   // or with the mouse wheel
+	char text[50];
+	snprintf(text, sizeof(text), "speed %.2f", speed);
+	window.label(text);
+	window.show(a, 0, 1);
+}
+```
+
+### Compare before and after
+<!-- code: window
+auto before = smartOwn<float>(64, 64), after = smartOwn<float>(64, 64);
+smartFor(i, 64 * 64, before, after) { before[i] = (float)i; after[i] = (float)(i / 2); };
+smartWindow window(320, 320, "compare", false);
+-->
+```C++
+while (window.isOpen())
+{
+	window.compare(before, after);    // drag the divider with the mouse
+	// or window.overlay(before, after): the second one in color, on top of the first
+}
+```
+
+### Show points, balls and volumes
+Drag to turn, scroll to zoom.
+<!-- code: window
+const int n = 100;
+auto points = smartOwn<float3>(n);
+auto speeds = smartOwn<float>(n);
+auto density = smartOwn<float>(16, 16, 16);
+smartFor(i, 16 * 16 * 16, density) { density[i] = (float)i; };
+smartWindow window(320, 320, "3D", false);
+-->
+```C++
+window.camera.radius = 2;                          // the scene goes from -2 to 2
+while (window.isOpen())
+{
+	window.showBalls(points, speeds, 0.03f);       // the second array gives the colors
+	// or window.showPoints(points, speeds, 0.01f);
+	// or window.showVolume(density, smartSurface, 0.5f);
+}
+```
+Without a window: `smartSave(smartDrawBalls(points, 800, 600), "balls.png");`
+
+### Draw a picture with your own colors
+<!-- code
+auto height = smartOwn<float>(64, 48);
+---
+CHECK(picture.get(0, 0).z == 255);
+-->
+```C++
+auto picture = smartOwn<uchar4>(height.sizeX(), height.sizeY());
+smartFor2D(i, j, height.sizeX(), height.sizeY(), height, picture)
+{
+	const float h = height(i, j);
+	picture(i, j) = h > 0 ? make_uchar4(60, 160, 60, 255) : make_uchar4(20, 60, 255, 255); // red, green, blue
+};
+smartSave(picture, "map.png");       // or window.show(picture)
+```
+
+### Make a film
+<!-- code
+auto a = smartOwn<float>(64, 48);
+-->
+```C++
+for (int frame = 0; frame < 3; frame++)
+{
+	smartFor2D(i, j, 64, 48, a) { a(i, j) = sinf(i * 0.2f + frame); };
+	char name[50];
+	snprintf(name, sizeof(name), "frame_%04d.png", frame);
+	smartSave(a, name, -1, 1);
+}
+```
+```
+ffmpeg -framerate 30 -i frame_%04d.png -pix_fmt yuv420p film.mp4
+```
+
+## Checking and measuring
+
+### Compare the GPU with a normal loop
+Do this for every new kernel. The CPU version can be slow and simple.
+<!-- code
+const int n = 100000;
+std::vector<float> v(n, 0.5f), expected(n), result(n);
+---
+CHECK(bench.passed());
+-->
+```C++
+smartBenchmark bench("sine", 11);
+bench.add("normal loop", [&] { for (int i = 0; i < n; i++) expected[i] = sinf(v[i]); });
+bench.add("smartFor", [&] { smartFor(i, n, v, result) { result[i] = sinf(v[i]); }; });
+bench.run();
+bench.check(smartBorrow(expected), smartBorrow(result), 1e-6);
+bench.print();
+```
+
+### Find out where a wrong number comes from
+<!-- code
+auto a = smartOwn<float>(100);
+smartFor(i, 100, a) { a[i] = i == 42 ? NAN : 1.0f; };
+---
+CHECK(s.bad == 1);
+-->
+```C++
+smartStats s = smartMeasure(a);
+if (s.bad > 0) printf("%lld elements are not a number\n", s.bad);
+smartSave(a.slice(0, 50), "part.png"); // often, a picture shows it at once
+```
+Check after each step, and look at the first step that has one. Without `-DNDEBUG`, a wrong index in a kernel is reported too.
+
+### Find out if a loop can run in parallel
+<!-- code: throws=depend on each other
+std::vector<int> a(100);
+-->
+```C++
+smartForOn(smartOrderCheck, i, 100, a) { a[i] = i == 0 ? 1 : a[i - 1] + 1; }; // throws: it cannot
+```
+
+### See the time of each part
+<!-- code
+auto a = smartOwn<float>(1000);
+---
+CHECK(ms > 0);
+-->
+```C++
+smartTimer timer;
+{
+	smartLabel label("first part");          // a name in NVIDIA Nsight
+	smartFor(i, a.size(), a) { a[i] = 1; };
+}
+double ms = timer.gpuMilliseconds();         // measured by the GPU
+timer.restart();
+```
+
+### Find errors
+<!-- code
+---
+CHECK(strstr(message.c_str(), "outside") != NULL);
+-->
+```C++
+std::string message;
+try
+{
+	auto a = smartOwn<float>(100);
+	auto b = a.slice(90, 20);     // too long
+	smartWait();                  // reports kernels that failed
+}
+catch (const smartError &e) { message = e.what(); }
+```
+
+## Several steps in a row
+
+### Build a pipeline and look inside
+<!-- code
+auto image = smartOwn<float>(32, 32);
+smartFor(i, 32 * 32, image) { image[i] = (float)(32 * 32 - i); };
+---
+CHECK(result.get(0) == 2 && p.layer("scale").get(0) == 2048 && p.size() == 2);
+-->
+```C++
+smartCompute scale(smartView<const float> in, smartView<float> out, float factor)
+{
+	const smartSize i = smartX(), j = smartY(); // a stage runs for the shape of its input
+	if (i < in.sizeX() && j < in.sizeY()) out(i, j) = in(i, j) * factor;
+}
+
+smartPipeline<float> p;
+p.add("scale", scale, 2.0f);
+p.add("sort", [](const smartMemory<float> &in, smartMemory<float> &out) { out = in; smartSort(out); });
+auto result = p.run(image);
+
+printf("sorting took %g ms\n", p.milliseconds(2));
+p.enable("sort", false);            // what if this step were missing?
+p.run(image);
+p.enable("sort");
+result = p.run(image);
+```
+With a window: `window.show(p)`. Then the arrow keys change the layer, and D switches a step off.

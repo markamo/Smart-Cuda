@@ -1,0 +1,16 @@
+# runs the three versions of one program, and compares their pictures. used by ctest, in the build folder
+foreach(way plain thrust smart)
+  execute_process(COMMAND ./${PROBLEM}_${way} ${PROBLEM}_${way}.ppm RESULT_VARIABLE result)
+  if(result EQUAL 77)
+    message(STATUS "no display")
+    return()
+  elseif(NOT result EQUAL 0)
+    message(FATAL_ERROR "${PROBLEM}_${way} failed: ${result}")
+  endif()
+  if(way STREQUAL "thrust" OR (way STREQUAL "smart" AND NOT PROBLEM STREQUAL "nbody")) # its picture is in 3D
+    execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files ${PROBLEM}_plain.ppm ${PROBLEM}_${way}.ppm RESULT_VARIABLE different)
+    if(different)
+      message(FATAL_ERROR "${PROBLEM}_${way} draws another picture than ${PROBLEM}_plain")
+    endif()
+  endif()
+endforeach()

@@ -18,6 +18,8 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8 --target co
 
 Lines without empty lines and comments. Times are the median of 21 rounds on a TITAN RTX with CUDA 12.0, with all copies and allocations. Other programs were running on the computer. CUDA 13.1 gave the same picture, except for gravity with Thrust.
 
+**With a live window:** the same six problems as complete programs are in `plain_live.cu`, `thrust_live.cu` and `smart_live.cu` of each folder, and explained in the [blackbook](../../blackbook/4_three_ways.md).
+
 ## When to use which
 | | Good for | Less good for |
 |---|---|---|
