@@ -1,737 +1,142 @@
 ![Smart CUDA](http://markamo.github.io/Smart-Cuda/logo.png)
-# Welcome to Smart CUDA Library Project Page
+# Smart CUDA
 
-***
+**Use the GPU without having to remember how.** Memory knows who frees it, `=` moves data between the CPU and the GPU, and a window shows your data while it is being computed. You still write normal CUDA kernels.
 
-Smart CUDA library is a lightweight C/C++ wrapper of the CUDA runtime API for productive natural-like CUDA programming. Smart CUDA follows the natural CUDA programming style; however, it provides low level abstraction to allow for a more convenient programming. In this way, Smart CUDA enhances developer productivity while attaining very high performance. Smart CUDA integrates seamlessly with C/C++ arrays and pointers, STL vector, and Thrust arrays. Smart CUDA only wraps the data on the device and host, therefore data on the host and device can have several wrappers and different views. This makes it very flexible, and allows easy integration with other platform and libraries.
+![An ocean made of 262 144 waves, computed and drawn with Smart CUDA](docs/ocean.png)
 
-# Why Smart CUDA library? 
-Even though I am relatively new to C/C++ and CUDA programming, I realized that a lightweight wrapper could boost gpu programming productivity. Thus, I developed several wrappers that preserved the natural programming style as I went through the CUDA Programming Guide. Smart CUDA is the compilation of the basic wrappers I have currently developed. Smart CUDA library is meant to complement the efforts of other libraries such as [Thrust](http://thrust.github.io/) and [VexCL](http://ddemidov.github.io/vexcl) and help boost gpu programming productivity.
+* **One set of headers**, C++17, nothing to install but CUDA. MIT license.
+* **Works with what you have:** plain CUDA, Thrust, cuFFT, `std::vector` and pointers of other code.
+* **Runs without a GPU too:** the same file can be compiled for the CPU.
+* **Checked:** tests on Linux with CUDA 12.0 and 13.1, and examples that compare their results with published numbers.
 
-***
+## Contents
+1. [From zero to a live simulation](#from-zero-to-a-live-simulation): start here
+2. [The whole library in ten minutes](#the-whole-library-in-ten-minutes)
+3. [Examples](#examples) and [tutorials](#tutorials)
+4. [Seeing your data](#seeing-your-data)
+5. [Pipelines](#pipelines)
+6. [Is it fast, and is it right?](#is-it-fast-and-is-it-right)
+7. [Compared with CUDA and Thrust](#compared-with-cuda-and-thrust)
+8. [Use it in your project](#use-it-in-your-project)
+9. [When something goes wrong](#when-something-goes-wrong)
+10. [Versions, plans and license](#versions-plans-and-license)
 
-# FEATURES
+## From zero to a live simulation
 
-## Header-only library
+### 1. Get it and try it
+You need Linux, CMake 3.18 or later, and CUDA 12 or later. For the live windows also `sudo apt install libglfw3-dev`. Without an NVIDIA GPU you only need a C++17 compiler.
+```
+git clone -b v0.3 https://github.com/markamo/Smart-Cuda.git
+cd Smart-Cuda
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j8
+./build/oceanExample
+```
+No GPU? Every program also has a CPU version, such as `./build/heatExampleCpu`. No screen? `./build/oceanExample .` saves pictures instead.
+
+### 2. Your first program
+A hot spot on a metal plate, and how the heat spreads. Save it as `plate.cu`:
 ```C++
-#include "smartCuda_lib/smartCuda.h" ////include current version of smartCuda
+#include "smartCuda_lib/smartCuda_algorithms.h"
 
-```
-
-## Building the demo and tests
-Tested on Linux with CUDA 12.0 and 13.1. Requires CMake 3.18 or later.
-```
-cmake -B build
-cmake --build build
-./build/smartCudaDemo
-ctest --test-dir build
-```
-`./build/smartCudaTests large` also tests an array of more than 2^31 elements, using 2 GB of host memory.
-
-To use the library in your own CMake project, call `add_subdirectory` on this folder and link to `smartCuda`. Otherwise add `smartCudaTest/smartCudaTest` to your include path. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
-
-## Minimal Learning
-**Only two things to learn: Smart Array and Smart Array Wrapper.** The Smart Array is for data allocation and Smart Array Wrapper is for management of allocated data.
-
-```C++
-//// memory and data allocation 
-//// smartArray has overloads for allocating up to 4D data
-template <typename T, int mem_loc> 
-	inline T* smartArray(smartSize sizeX); ////smartSize is a signed 64-bit integer
-	
-template <typename T, int mem_loc> 
-	inline T* smartArray( smartSize sizeX, cudaError_t &cudaStatus);
-
-//// smartArray wrapper wraps arrays on cpu and gpu memories for convenient access and management
-template <typename T, int mem_loc> 
-	class smartArrayWrapper{};
-```
-***
-# Smart Array
-## Easy Memory Allocation
-```C++
-cudaError_t cudaStatus = cudaSuccess;
-const int arraySize = 100000;
-int* h_a = smartArray<int,smartHost>(arraySize); ////pageable host memory
-int* hp_a = smartArray<int,smartPinnedHost>(arraySize); ////pinned host memory
-int* d_a = smartArray<int,smartDevice>(arraySize); ////device memory 
-```
-
-## Multidimensional array allocation (up to 4D)
-```C++
-const int lenX = 10;
-const int lenY = 20;
-const int lenZ = 5;
-const int lenW = 3;
-
-////allocation on CPU
-int* h_1D = smartArray<int,smartHost>(lenX);
-int* h_2D = smartArray<int,smartHost>(lenX, lenY);
-int* h_3D = smartArray<int,smartHost>(lenX, lenY, lenZ);
-int* h_4D = smartArray<int,smartHost>(lenX, lenY, lenZ, lenW);
-
-////allocation on GPU
-int* d_1D = smartArray<int,smartDevice>(lenX);
-int* d_2D = smartArray<int,smartDevice>(lenX, lenY);
-int* d_3D = smartArray<int,smartDevice>(lenX, lenY, lenZ);
-int* d_4D = smartArray<int,smartDevice>(lenX, lenY, lenZ, lenW);
-
-////use of inline array to allocate memory in kernels
-int* arr = smartArray<int,smartInlineArray>(arr_size); //create an inline array of size arr_size;
-...
-__global__ void testKernel(int arr_size)
+// each place becomes the average of its four neighbours
+smartCompute spread(smartView<const float> now, smartView<float> next)
 {
-    int* arr = smartArray<int,smartInlineArray>(arr_size); //create an inline array of size arr_size;
-    ...
-   smartInlineArrayFree(arr);
-
-}
-...
-```
-***
-
-# Smart Array Wrapper
-## Convenient wrapper for data management
-```C++
-...
-////wrap array on host
-smartArrayWrapper<int,smartHost> wHa(h_a,arraySize,scopeLocal);  
-smartArrayWrapper<int,smartHost> wHb(h_b,arraySize,scopeLocal);
-smartArrayWrapper<int,smartHost> wHc(h_c,arraySize,scopeLocal);
-
-////wrap array on device
-smartArrayWrapper<int,smartDevice> wDa(d_a,arraySize,scopeLocal);
-smartArrayWrapper<int,smartDevice> wDb(d_b,arraySize,scopeLocal);
-smartArrayWrapper<int,smartDevice> wDc(d_c,arraySize,scopeLocal);
-
-/////alternative wrap method
-smartArrayWrapper<int,smartHost> wHa1;
-wHa1.wrap(h_a,arraySize,scopeGlobal);
-...
-
-////access the underlying array using the object.inner_ptr()
-
-......
-__global__ void addKernel(int *c, const int *a, const int *b)
-{
-	int i = threadIdx.x + blockIdx.x * blockDim.x;
-    c[i] = a[i] + b[i];
-	i += blockDim.x * gridDim.x;
-}
-
-....
-////access the underlying array using the object.inner_ptr()
-addKernel<<<16, 16>>>(wDc.inner_ptr(), wDa.inner_ptr(), wDb.inner_ptr());
-
-```
-
-
-## Seamless data transfers between CPU and GPU
-```C++
-...
-////wrap array on host
-smartArrayWrapper<int,smartHost> wHa(h_a,arraySize,scopeLocal);  
-smartArrayWrapper<int,smartHost> wHb(h_b,arraySize,scopeLocal);
-smartArrayWrapper<int,smartHost> wHc(h_c,arraySize,scopeLocal);
-
-////wrap array on device
-smartArrayWrapper<int,smartDevice> wDa(d_a,arraySize,scopeLocal);
-smartArrayWrapper<int,smartDevice> wDb(d_b,arraySize,scopeLocal);
-smartArrayWrapper<int,smartDevice> wDc(d_c,arraySize,scopeLocal);
-
-////transfer data from host to device 
-wDa = wHa; ////quick data transfer
-
-////copy method has extended support and overloads for other data types
-wDb.copy(wHb); 
-...
-wDa.copy(wHa.inner_ptr(),wHa.getlen(),wHa.getType());
-wDb.copy(wHb.inner_ptr(),wHb.getlen(),wHb.getType());
-....
-////do some work on the GPU
-
-
-////transfer data back to CPU
-wHc = wDc; 
-
-```
-
-## Local and Global scopes for automatic memory deallocation
-The scope says who owns the memory, and so who frees it. With `scopeLocal`, the wrapper cleans up automatically. With `scopeGlobal`, the memory outlives the current scope, so you must clean it up later: call `destroy()` or `smartFree`, or set `__clean_globals = ON` before the last wrapper goes out of scope. With `scopeBorrowed`, someone else manages the memory and the wrapper leaves it alone.
-
-| Scope | Use it when | Freed when the wrapper goes out of scope | Freed by `destroy()` or `smartFree` |
-|---|---|---|---|
-| `scopeLocal` | the memory is only needed here | yes | yes |
-| `scopeGlobal` (default) | the memory is needed after this scope | only if `__clean_globals` is `ON` | yes |
-| `scopeBorrowed` | the memory belongs to someone else | never | never |
-
-Copies of a wrapper, slices, and wrappers made with `wrap(otherWrapper)`, `wrapView` or `wrapSTL` never free the memory either. Use `scopeLocal` only once for each piece of memory, and only for memory allocated with `smartArray`, `malloc` (host), `cudaMalloc` (device) or `cudaMallocHost` (pinned).
-
-### Wrapping memory from other code
-The memory does not have to come from Smart CUDA. Wrap any existing pointer with `scopeBorrowed`, use the wrapper's features, and leave the memory as it was:
-```C++
-void addOne(int* d_data, int n) ////allocated by the caller
-{
-    smartArrayWrapper<int,smartDevice> w(d_data, n, scopeBorrowed);
-    addOneKernel<<<1, 64>>>(w);
-} ////the wrapper is gone, and d_data still belongs to the caller
-```
-
-### Memory locations
-| Location | Memory | Usable in kernels |
-|---|---|---|
-| `smartHost` | normal CPU memory | no |
-| `smartPinnedHost` | page-locked CPU memory, faster to copy | yes, if wrapped as `smartDevice` |
-| `smartDevice` | GPU memory | yes |
-| `smartInlineArray` | allocated inside a kernel | yes, only in that kernel |
-
-Memory from `cudaMallocManaged` can be wrapped as `smartDevice`. Texture, surface, constant and shared memory are not supported yet.
-
-### Example
-```C++
-...
-const int arraySize = 1000;
-int* h_1 = smartArray<int,smartHost>(arraySize);
-int* h_2 = smartArray<int,smartHost>(arraySize);
-{
-    ////wrap host and device data
-    ////use scopeLocal for managing data that is for local scopes
-    ////memory is automatically freed when the wrapper goes out of scope    
-    smartArrayWrapper<int,smartHost> wLocal(h_1,arraySize,scopeLocal); 
-
-    ...
-    ////use scopeGlobal for managing data that is for global scopes
-    smartArrayWrapper<int,smartHost> wGlobal(h_2,arraySize,scopeGlobal);
-    ....
-    /////do some work
-    ....
-}//// data for h_1 automatically deleted because it is local scope. 
-//// data for h_2 is preserved because it is global to the scope created. 
-
-//// h_1 must be reinitialized before used again
-h_1 = smartArray<int,smartHost>(arraySize);
-
-smartArrayWrapper<int,smartHost> w2(h_1,arraySize,scopeGlobal); 
-////do some work
-...
-////manual deletion of allocated memory
-w2.destroy();
-
-....
-////use __clean_globals = ON/OFF to clean global scope wrappers when they get out of their current scope
-...
-Error:
-    cudaFree(dev_c);
-    cudaFree(dev_a);
-    cudaFree(dev_b);
-    
-    return cudaStatus;
-
-///// can be replaced by 
-...
-Error:
-    __clean_globals = ON; //// delete global wrappers and their underlying data
-   //__clean_globals = OFF; //// preserve the data that the global wrappers are pointing to
-
-    return cudaStatus;
-```
-
-
-## Aliases for Thread Indexing  
-
-```C++
-//// alias for __global__ 
-#define __KERNEL__ __global__ 
-
-////indexing along one dimension x,y,z = 0,1,2. default index is along the x dimension (0)
- // alias for threadIdx.x;
-__device__ inline int __local_index(int dim = 0);
-
- // alias for blockIdx.x * blockDim.x + threadIdx.x;
-__device__ inline int __global_index(int dim = 0);
-
- // alias for blockIdx.x;
-__device__ inline int __block_index(int dim = 0);
-__device__ inline int __group_index(int dim = 0);
-
- // alias for gridDim.x * blockDim.x;
-__device__ inline int __stride(int dim = 0);
-
-////alias functions for size of threads and blocks along the x, y, z and total size in all dimensions (i.e. 0,1,2,-1). The default is the total size along all dimensions (-1).
-
- // alias for gridDim.x;
-__device__ inline int __num_blocks(int dim = -1 );
-__device__ inline int __num_groups(int dim = -1);
-
- // alias for gridDim.x;
-__device__ inline int __block_size(int dim = -1);
-__device__ inline int __group_size(int dim = -1);
-__device__ inline int __local_size(int dim = -1);
-
- // alias for gridDim.x * blockDim.x;
-__device__ inline int __launch_size(int dim = -1);
-__device__ inline int __global_size(int dim = -1);
-
-``` 
-
-
-## Indexing and Data Access (up to 4D) 
-```C++
-...
-const int lenX = 100;
-const int lenY = 100;
-
-smartArrayWrapper<int,smartDevice> wA(d_a,lenX, lenY,scopeLocal);
-smartArrayWrapper<int,smartDevice> wB(d_b,lenX, lenY,scopeLocal);
-smartArrayWrapper<int,smartDevice> wC(d_c,lenX, lenY,scopeLocal);
-
-int i = threadIdx.x + blockIdx.x * blockDim.x;
-int j = threadIdx.y + blockIdx.y * blockDim.y;
-
-////the following gives the same results
-//// traditional CUDA style
-////d_c[i + j * lenX] = d_a[i + j * lenX] * d_b[i + j * lenX]; 
-//// traditional CUDA style possible with smart array wrapper
-////wC[i + j * lenX] = wA[i + j * lenX] * wB[i + j * lenX]; 
-////wC(i + j * lenX) = wA(i + j * lenX) * wB(i + j * lenX); 
-////convenient indexing
-wC(i,j) = wA(i,j) * wB(i,j); 
-
-////supports upto 4 dimensions 
-smartArrayWrapper<int,smartDevice> w4(d_a,lenX, lenY, lenZ, lenW, scopeLocal);
-int results = w4(5,5,5,5);
-
-////access the nth data element 
-int results = w4[117];
-
-```
-
-
-## Customized Views of Pre-Allocated Data (up to 4D) 
-```C++
-...
-const int arraySize = 1000;
-int* h_1 = smartArray<int,smartHost>(arraySize);
-...
-////wrap array on host
-smartArrayWrapper<int,smartHost> wView2D(h_1,arraySize,scopeLocal);  
-wView2D.setViewDim(100,10); //// view 1D array as a 2D 100 * 10 array
-int temp = wView2D.viewAt(50,5); //// get data at 50,10 of the view (up to 4D view)
-int temp2 = wView2D.viewAt_2D(45,2); //// alternative view method (only 2D view)
-
-smartArrayWrapper<int,smartHost> wView3D(h_1,arraySize,scopeLocal);
-wView3D.setViewDim(10,10,10); //// view 1D array as a 3D 10 * 10 * 10 array
-int temp3 = wView3D.viewAt(5,5,5); //// get data at 5,5,5 of the view (up to 4D view)
-int temp4 = wView3D.viewAt_3D(4,5,2); //// alternative view method (only 3D view)
-
-////access the original array 
-//// the setViewDim and viewAt methods do not modify the layout of the array
-int temp5 = wView3D[150]; ////access the original h_1 array at index 150 using []
-int temp6 = wView2D(300); ////access the original h_1 array at index 300 using ()
-...
-```
-
-## Slices
-`slice`, `sliceY`, `sliceZ` and `sliceW` return a view of the same data, without copying. They also work inside kernels.
-```C++
-smartArrayWrapper<int,smartDevice> wA(d_a, lenX, lenY, scopeLocal);
-
-smartArrayWrapper<int,smartDevice> part = wA.slice(20, 10); ////10 elements, starting at element 20
-smartArrayWrapper<int,smartDevice> rows = wA.sliceY(2, 3); ////rows 2, 3 and 4
-rows = wHb; ////copies wHb into rows 2 to 4 of wA
-```
-`sliceY` is for 2D arrays, `sliceZ` takes planes of 3D arrays and `sliceW` takes volumes of 4D arrays. Slices never free the data, and must not be used after the original array is freed.
-
-`copySlice` copies any box, given as a start and a count for each dimension, into a separate array. The source and destination can each be on the CPU or the GPU.
-```C++
-////columns 5 to 8 of rows 2 to 4, from the GPU to the CPU
-smartArrayWrapper<int,smartHost> wBox(smartArray<int,smartHost>(4, 3), 4, 3, scopeLocal);
-wA.copySlice(wBox, 5, 4, 2, 3);
-```
-A range outside the array prints a message. The slice methods then return an empty wrapper, and `copySlice` returns an error without copying.
-
-## Navigation (up to 4D indexing) 
-**Navigation using PEEK, SEEK, and ADV(advance)**
-```C++
-...
-const int arraySize = 1000;
-int* d_1 = smartArray<int,smartDevice>(arraySize);
-...
-////wrap array on device
-smartArrayWrapper<int,smartDevice> wNav(d_1,arraySize,scopeLocal);  
-...
-////navigate through the data 
-////peek examples
-int peek1 = wNav.peek(); ////get the next data without moving the data access position
-int peek5 = wNav.peek(5); ////get the next 5th position data without moving the data access position
-int peek_3 = wNav.peek(-3); ////get the previous 3rd position data without moving the data access position
-...
-////adv examples
-int adv1= wNav.adv(); ////move to the next data and return a reference to the data
-int adv5 = wNav.adv(5); ////move to the next 5th position data and return a reference
-int adv_3 = wNav.adv(-3); ////move to the previous 3rd position data and return a reference
-
-...
-////seek examples
-int seek1 = wNav.seek(); ////move to the next data and return a reference to the data
-int seek5 = wNav.seek(5); ////move to the 5th position data and return a reference
-int seek_3 = wNav.seek(3); ////move to the 3rd position data and return a reference ////negative index not allow
-...
-
-```
-
-Peeking outside the array prints a message and returns `T()`, which is 0 for numbers. A move that would leave the array prints a message, keeps the current position and returns the current element. `seek4_ref` and `adv4_ref` return `NULL` instead.
-
-After a move, `pos()` is the position in memory order and `ix`, `iy`, `iz`, `iw` are the position in each dimension (`vpos()` and `vix`...`viw` for views). Moving past the end of a row continues in the next row. Accessing elements with `()` or `[]` changes `pos()`, but not `ix`...`iw`.
-
-**Navigation using PEEK4, SEEK4, and ADV4(advance4)**
-```C++
-....
-/////other peek, seek and adv methods
-////peek4(),seek4(),adv4() uses convenient indexing to navigate the data as above
-int seek4 = wNav.seek4(2,5,1,3); ////move to the 2,5,1,3 position data and return a reference
-int adv4 = wNav.adv4(-3,1,2); ////move to -3,1,2 position from the current index data and return a reference
-int peek4 = wNav.peek4(5,7); ////get the data at index 5,7 from the current position without moving the data access position
-...
-
-```
-
-**Navigation on Customized Views VPEEK(), VPEEK4(), VSEEK(), VSEEK4(), VADV(), and VADV4()**
-```C++
-....
-/////navigation on customized views: vpeek(), vseek() and vadv() methods
-////vpeek4(),vseek4(),vadv4() uses convenient indexing to navigate customized views
-
-...
-cvNav.setViewDim(10,10,...,...); //// set a customized array view 
-
-...
-/////navigating customized views
-int cseek = cvNav.vseek(); ////move to the next data and return a reference to the data
-int cadv = cvNav.vadv(8); ////move to the 8th position data and return a reference
-int cpeek = cvNav.vpeek(3); ////return data value at position 3 from current location
-
-...
-////multidimensional navigation of customized views
-int cvseek4 = cvNav.vseek4(2,1,4,6); ////move to the 2,1,4,6 of the customized array view
-int cvadv4 = cvNav.vadv4(4,1,2); ////move to 4,1,2 position from the current index data and return a reference
-int cvpeek4 = cvNav.vpeek4(3,3); ////get the data at index 3,3 from the current position from the customized view without moving the data access position
-...
-
-```
-
-**Navigation using ++ and --**
-```C++
-....
-/////other navigation methods
-int nav_ref = wNav++; ////returns a reference to the next data element and increases the data access index
-int nav = ++wNav; ////returns the value of the next data element and increases the data access index
-
-int nav_ref1 = wNav--; ////returns a reference to the previous data element and decreases the data access index
-int nav1 = --wNav; ////returns the value of the previous data element and decreases the data access index
-
-
-```
-***
-# Other Features
-## Smart Device Management 
-```C++
-smartDeviceManager dev;
-dev.mapDevice(0);
-dev.setDevice();
-....
-dev.resetDevice();
-```
-
-## Smart Event Timings
-```C++
-smartEvent stopwatch;
-...
-		
-stopwatch.recStart();
-for (int i = 0; i < arraySize; i++)
-{
-	//// printf("index %d: %d + %d = %d\n", i, wHa[i],wHb[i], wHc[i]);
-	if (wHc(i) < 0)
-	{
-		wHc(i) = wHa(i) + wHb(i);
-	}
-}
-stopwatch.recStop();
-stopwatch.elapsedTime();
-stopwatch.printElapsedTime();
-
-
-```
-
-## Array Initializations
-```C++
-
-const unsigned int arraySize = 10000000;
-int* h_a = smartArray<int,smartHost>(arraySize);
-int* hp_a = smartArray<int,smartPinnedHost>(arraySize);
-int* h_b = smartArray<int,smartHost>(arraySize);
-int* h_c = smartArray<int,smartHost>(arraySize);
-
-....
-smartSequence<int>(h_a,arraySize,0,1);
-smartSequence<int>(h_b,arraySize,0,1);
-smartFill<int>(h_c,arraySize,0);
-smartSequence<int>(hp_a,arraySize,0);
-...
-smartFillAsync<int>(d_c,arraySize,-100); ////device arrays
-```
-
-## Smart Kernel Configuration (Beta)
-```C++
-const unsigned int arraySize = 10000000;
-....
-smartConfig config(arraySize);
-addKernel<<<config.getBlockSize(), config.getThreadSize()>>>(wDc.inner_ptr(), wDa.inner_ptr(), wDb.inner_ptr(), arraySize);
-
-```
-
-## Smart Random Numbers and Transformations
-* New Kernel function ``` appy_func_core```, perform parallel element wise operations on allocated device arrays
-```C++ 
-template <typename T, class Op> __global__  
-void appy_func_core(T* dev_Array, const smartSize size, Op fn);
-
-template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src, const smartSize size, Op fn);
-
-template <typename T, class Op> __global__
- void appy_func_core(T* dest, T* src1, T* src2, const smartSize size, Op fn);
-
-``` 
-
-* New Kernel function ``` transform_core```, perform parallel element wise transformations on allocated device arrays. Supports up to 10 allocated device arrays
-```C++
-template <typename T, class Op> __global__
- void transfrom_core(T* arr, const smartSize size, Op fn );
-
-template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, const smartSize size, Op fn );
-
-...
-
-template <typename T, class Op> __global__
- void transfrom_core(T* arr, T* arr1, T* arr2, T* arr3, T* arr4,  T* arr5,  T* arr6, T* arr7, T* arr8, T* arr9, const smartSize size, Op fn );
-
-...
-
-``` 
-
-* New Kernel function ``` transform_core_t```, perform parallel element wise transformations on allocated device arrays of different types. Supports up to 10 allocated device arrays and types
-```C++ 
-template <typename T, class Op> __global__
- void transfrom_core_t(T* arr, const smartSize size, Op fn );
-
-
-template <typename T, typename T1, typename T2, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, const smartSize size, Op fn );
-
-...
-
-template <typename T, typename T1, typename T2,  typename T3, typename T4, typename T5, typename T6, typename T7, typename T8, typename T9, class Op> __global__
- void transfrom_core_t(T* arr, T1* arr1, T2* arr2, T3* arr3, T4* arr4,  T5* arr5,  T6* arr6, T7* arr7, T8* arr8, T9* arr9, const smartSize size, Op fn );
-
-...
-
-``` 
-
-* Simple Reduction function and function operators for reductions on gpu. Customer implementation of smartOperator can be used with for the reduction kernel.
-
-```C++ 
-////pre-defined operators
-template <typename T> class smartOperator;
-template <typename T> class smartPlus: public smartOperator<T>;
-template <typename T> class smartMultiply: public smartOperator<T>;
-template <typename T> class smartMax: public smartOperator<T>;
-template <typename T> class smartMin: public smartOperator<T>;
-template <typename T> class smartOR: public smartOperator<T>;
-template <typename T> class smartAND: public smartOperator<T>;
-
-////kernel launcher
-template<typename T, class Op>
-void smartReduce_kl(T *answer, T *partial, const T *in, size_t N, int numBlocks, int numThreads, Op fn );
-
-
-``` 
-
-* Block reductions for sums and products of device arrays
-```C++ 
-smartBlockReduceSUM(d_data, d_result, arraySize); ////d_result is a device array with 1 element
-smartBlockReduceMUL(d_data, d_result, arraySize);
-releaseSmartReduceParams(d_data); ////frees the buffer used by smartBlockReduceSUM for this type
-releaseSmartReduceParamsM(d_data); ////same for smartBlockReduceMUL
-```
-
-* Smart Random library for random number generation in on device kernels. Use of a default random number that can be called from any part of the code. Smart Random library provides a lightweight wrapper on cuRand library.
-
-Functions:
-```C++ 
- __device__ curandState *defaultStates;
-...
-__host__ cudaError_t initDefaultRand(int size = 64 * 64, int seed = time(NULL));
-__host__ cudaError_t releaseDefaultRand();
-
-``` 
-
-Usage:
-```C++ 
-initDefaultRand(256*256);
-....
-////use defaultStates in cuRand calls
-....
-
-////MRG32k3a generator
-initDefaultRand_MRG32k();
-smartRandu(d_a, arraySize, defaultMRG32kstate);
-releaseDefaultRand_MRG32k();
-
-releaseDefaultRand(); //// called when done using defaultStates to release memory allocated;
-
-``` 
-
-
-`smartRandu` gives values between 0 and 1. `smartRandr` gives values between `min` and `max`; for integer types `min` is included and `max` is not, so `smartRandr(d_a, 1, 7, size)` rolls a die. Call `initDefaultRand` once, at the start of the program. The states are kept for the whole session and shared by all source files, so every call continues the same random sequence. Calling it again changes nothing, except that a source file whose own kernels use `defaultStates` must call it once to get access to the shared states. If you pass your own states, provide at least 4096.
-
-* Other Smart Random library functions and kernels
-```C++ 
-__global__ void setup_rand_kernel(curandState *state, unsigned int size, unsigned int seed);
-
-template <typename T>
-__global__ void generate_uniform_kernel(T* result, smartSize size, curandState *state );
-
-template <typename T>
-__global__ void generate_uniform_range_kernel(T* result, T lower, T upper, smartSize size, curandState *state );
-
-template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize size, curandState *state = defaultStates);
-
-template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates);
-
-template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates);
-
-template <typename T> 
-__host__ cudaError_t smartRandu(T *dev_Array, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates);
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize size, curandState *state = defaultStates);
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, curandState *state = defaultStates);
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, curandState *state = defaultStates);
-
-template <typename T> 
-__host__ cudaError_t smartRandr(T *dev_Array, T min, T max, const smartSize sizeX, const smartSize sizeY, const smartSize sizeZ, const smartSize sizeW, curandState *state = defaultStates);
-
-
-``` 
-
-***
-
-***
-
-# Latest News
-* Smart CUDA v0.2.1 - fixes, Linux support, CMake build and MIT license. See [CHANGELOG.md](CHANGELOG.md)
-* [Smart CUDA v0.2.0 (Initial Release) - 18th January, 2014](https://github.com/markamo/Smart-Cuda/releases/tag/v0.2.0)
-* [Smart CUDA v0.1.2 (Initial Release) - 19th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.1.2)
-* [Smart CUDA v0.1.1 (Initial Release) -17th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.1.1)
-* [SmartCUDA v 0.0.1(draft-release) - 16th December, 2013](https://github.com/markamo/Smart-Cuda/releases/tag/v0.0.1d)
-
-
-## v0.3 (in development)
-v0.3 is a new core built around one idea: **memory knows who owns it, and data moves with `=`**.
-
-```C++
-#include "smartCuda_lib/smartCuda_030.h"
-
-smartCompute add(smartView<const float> a, smartView<const float> b, smartView<float> c)
-{
-	smartSize i = smartX();
-	if (i < c.size()) c[i] = a[i] + b[i];
+	smartSize i = smartX(), j = smartY(), w = now.sizeX(), h = now.sizeY();
+	if (i < 1 || j < 1 || i >= w - 1 || j >= h - 1) return; // the edge stays as it is. also needed for extra threads
+	next(i, j) = 0.25f * (now(i - 1, j) + now(i + 1, j) + now(i, j - 1) + now(i, j + 1));
 }
 
 int main()
 {
-	std::vector<float> x(1000, 1.5f), y(1000, 2.0f);
+	const int w = 256, h = 256;
+	std::vector<float> plate(w * h, 0.0f);          // normal CPU memory
+	for (int j = 100; j < 156; j++)
+		for (int i = 100; i < 156; i++) plate[i + w * j] = 1;
 
-	auto a = smartOwn<float>(1000); // GPU memory, freed automatically
-	auto b = smartOwn<float>(1000);
-	auto c = smartOwn<float>(1000);
+	auto now = smartOwn<float>(w, h), next = smartOwn<float>(w, h); // GPU memory, freed automatically
+	now = plate;                                    // to the GPU
 
-	a = x; // to the GPU
-	b = y;
-	smartLaunch(add, 1000, a, b, c);
-	smartBorrow(x) = c; // and back, into the vector
+	double before = smartSum(now);
+	for (int step = 0; step < 1000; step++)
+	{
+		smartLaunch(spread, now.shape(), now, next);
+		swap(now, next);                            // exchanges them without copying
+	}
+	printf("heat before %.1f, after %.1f\n", before, smartSum(now));
+
+	smartSave(now, "plate.png");                    // a picture
+	plate = now.toVector();                         // back to the CPU
+	printf("in the middle: %.3f\n", plate[128 + w * 128]);
 }
 ```
-
-| | Who frees the memory | v0.2 |
-|---|---|---|
-| `smartOwn<T>(n)` | the variable, at the end of its scope | `scopeLocal` |
-| `smartKeep<T>(n)` | you, later, with `clean()`, `smartClean(pointer)` or `smartCleanAll()` | `scopeGlobal` |
-| `smartBorrow(pointer, n)` | someone else | `scopeBorrowed` |
-
-* Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartOwn<T, smartUnified>(n)`, `smartBorrow<smartHost>(pointer, n)`.
-* All of them take up to 4 dimensions. `slice(start, count)` borrows a part: elements in 1D, rows in 2D, planes in 3D. A slice or `borrow()` must not be used after the memory is freed.
-* **A copy is a snapshot, a borrow is the live state.** `before = now;` keeps this moment. `now.borrow()` always shows the current values.
-* `=` always copies data, and the sizes must match. `toVector()` copies everything to the CPU, and `get(i)` one element.
-* `smartLaunch(kernel, n, arguments...)` runs a kernel for each `smartX()` below `n`, and chooses the blocks and threads. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. There can be a few more threads than elements, so kernels must check their position. It runs on the GPU that holds the arrays. `<<<blocks, threads>>>` still works too.
-* `smartCompute` starts a kernel, and `smartAnywhere` a function that kernels and normal code can call. They stand for `__global__ void` and `__host__ __device__`, which work too.
-* `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
-* Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed. Index checks in kernels are removed when `NDEBUG` is defined, as in CMake Release builds.
-
-**Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline of 4 stages about 9 us. Define `NDEBUG` for full speed: it removes the index checks.
-
-**Using an AI agent?** Give it [AGENTS.md](AGENTS.md): the whole v0.3 API on one page. In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
-
-### Unified memory
-`smartOwn<T, smartUnified>(n)` is one array that the CPU and all GPUs use directly, without `=`. CUDA moves the data to where it is used:
-```C++
-auto a = smartOwn<float, smartUnified>(640, 480);
-a(0, 0) = 1;                       // the CPU writes
-smartLaunch(scale, a.shape(), a);  // the GPU uses the same array
-smartWait();                       // before the CPU touches it again
-printf("%g\n", a(0, 0));
 ```
-`smartFor` and the algorithms wait by themselves, so `smartWait()` is only needed after `smartLaunch`. `smartKeep` and `smartBorrow<smartUnified>(pointer, n)` work too.
+nvcc -std=c++17 -O2 -DNDEBUG -IsmartCudaTest/smartCudaTest plate.cu -o plate && ./plate
+```
+```
+heat before 3136.0, after 3136.0
+in the middle: 0.623
+```
+The heat before and after is the same, as it should be: a check that costs one line.
 
-| 1024 x 1024 floats, TITAN RTX | GPU memory and `=` | Unified |
-|---|---|---|
-| Kernels only, the data stays on the GPU | 17.1 us | 16.9 us |
-| The CPU writes everything, a kernel runs, the CPU reads everything | 7.6 ms | 14.6 ms |
-| A kernel runs, the CPU reads one element | 1.06 ms, or 0.04 ms with `get(i)` | 0.21 ms |
+What you did **not** write: `cudaMalloc`, `cudaFree`, `cudaMemcpy` with bytes and directions, blocks and threads, error checks after every call, and `i + w * j` in the kernel.
 
-So it is good for a first version, and when the CPU only touches a few elements. If the CPU and the GPU take turns with the whole array, normal GPU memory and `=` are faster.
+### 3. See it live
+Change the first line to `#include "smartCuda_lib/smartCuda_window.h"`, and the loop to this:
+```C++
+smartWindow window(800, 800, "plate");
+while (window.isOpen())
+{
+	for (int step = 0; step < 10; step++)
+	{
+		smartLaunch(spread, now.shape(), now, next);
+		swap(now, next);
+	}
+	window.show(now, 0, 1); // black is 0, yellow is 1
+}
+```
+Compile with `-lglfw -lGL` at the end. `smartSum` needs the first header as well, so keep both or leave out the two lines with it.
 
-### Compared with CUDA and Thrust
-The same small program, which copies a picture to the GPU, blurs it and copies it back. All four are in [benchmarks/compare](benchmarks/compare) and give the same result:
+### 4. Where to go next
+* **Learn it step by step:** the [tutorials](tutorials/README.md) start with memory and end with two complete programs.
+* **See a complete program explained:** [colliding galaxies](tutorials/8_nbody.md) or [an ocean](tutorials/9_ocean.md), from the formula to the window.
+* **Look something up:** [AGENTS.md](AGENTS.md) is the whole library on one page. It is written for AI agents, and works for people too.
 
-| | Lines | Characters, without spaces |
-|---|---|---|
-| Plain CUDA | 30 | 938 |
-| Thrust | 27 | 680 |
-| Smart CUDA, with a kernel | 16 | 452 |
-| Smart CUDA, with `smartFor` | 13 | 279 |
+## The whole library in ten minutes
 
-| What you have to do | Plain CUDA | Thrust | Smart CUDA |
-|---|---|---|---|
-| Free the memory | yourself | automatic | automatic |
-| Copy data | pointer, bytes and direction | `=` or `copy` | `=` |
-| Choose blocks and threads | yourself | automatic | automatic |
-| Find a 2D position | `i + w * j` | `k % w`, `k / w` | `in(i, j)` |
-| Find errors | check every call | exceptions | exceptions |
-| Use memory of other code | pointer | wrapped pointer | `smartBorrow` |
-| See the data live | build it yourself | build it yourself | `window.show(a)` |
+### Memory: who frees it?
+| | Who frees the memory |
+|---|---|
+| `auto a = smartOwn<T>(x, y);` | the variable, at the end of its scope. **Use this one** |
+| `auto k = smartKeep<T>(x, y);` | you, later, with `clean()`, `smartClean(pointer)` or `smartCleanAll()` |
+| `auto b = smartBorrow(pointer, x, y);` | someone else. For memory of other code |
 
-This is one small example, written by the authors of Smart CUDA. Thrust has many more algorithms, and plain CUDA gives full control over shared memory, streams and textures. Both have more users, documentation and testing. You can use them together with Smart CUDA.
+* Up to 4 dimensions. Memory is on the GPU unless you say otherwise: `smartOwn<T, smartHost>(n)`, `smartOwn<T, smartPinnedHost>(n)`, `smartOwn<T, smartUnified>(n)`, `smartBorrow<smartHost>(pointer, n)`.
+* `slice(start, count)` borrows a part: elements in 1D, rows in 2D, planes in 3D. A slice or `borrow()` must not be used after the memory is freed.
+* `{ smartOnDevice gpu(1); ... }` uses another GPU until the closing brace.
+
+### Moving data: `=`
+**A copy is a snapshot, a borrow is the live state.** `before = now;` keeps this moment. `now.borrow()` always shows the current values.
+
+* `=` always copies data, between any two places, and the sizes must match. A `std::vector` works on the right side.
+* `toVector()` copies everything to the CPU, and `get(i)` one element.
+* `swap(a, b)` exchanges two arrays without copying.
+
+### Kernels
+```C++
+smartCompute scale(smartView<const float> in, smartView<float> out, float factor)
+{
+	smartSize i = smartX(), j = smartY();
+	if (i >= out.sizeX() || j >= out.sizeY()) return; // always check: there can be extra threads
+	out(i, j) = in(i, j) * factor;
+}
+smartLaunch(scale, out.shape(), in, out, 2.0f);
+```
+* `smartLaunch(kernel, n, arguments...)` runs a kernel for each `smartX()` below `n`, and chooses the blocks and threads. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. It runs on the GPU that holds the arrays.
+* `smartCompute` starts a kernel, and `smartAnywhere` a function that kernels and normal code can call. They stand for `__global__ void` and `__host__ __device__`, which work too. So does `<<<blocks, threads>>>`.
+* **Do not read and write the same array if a thread needs its neighbours.** Write to a second one, then `swap`.
+* Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed.
 
 ### A for loop on the GPU
 ```C++
@@ -778,18 +183,6 @@ In a program compiled by nvcc, light loops on the CPU are much slower than a nor
 
 Groups and waves need a kernel for each part, so the parts must be large. A wave over 8000 x 8000 elements was 3.8 times faster than a normal loop on the GPU, but one over 1000 x 1000 was 2.2 times slower. On the CPU, waves were slower at both sizes.
 
-### Without a GPU
-The same `.cu` file can be compiled for the CPU, with no CUDA installed. Kernels then run on all cores:
-```
-g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -IsmartCudaTest/smartCudaTest -x c++ examples/add_v030.cu -o add
-```
-With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler, `cmake -B build` builds the CPU versions of the examples and tests, whose names end with `Cpu`.
-
-* Own, keep, borrow, `=`, `smartLaunch`, atomics, pipelines, windows and everything below mean the same on both.
-* `<<<>>>`, `threadIdx`, shared memory and calls to CUDA or Thrust only exist on the GPU. Put them inside `#ifdef SMART_CUDA`. A kernel started with `<<<>>>` must be changed to `smartLaunch`.
-* "GPU" memory is normal memory here, but the rules stay the same. One mistake is not noticed: borrowing a CPU pointer as GPU memory.
-* All hardware calls are in `smartTarget_cuda.hpp` and `smartTarget_cpu.hpp`. Another kind of accelerator needs one more file like them.
-
 ### Algorithms
 ```C++
 #include "smartCuda_lib/smartCuda_algorithms.h"
@@ -804,19 +197,95 @@ auto big = smartFilter(a, Above{0.5f});             // the elements for which it
 ```
 On the GPU they use Thrust, which comes with CUDA. On the CPU they use all cores. They have their own header because Thrust takes long to compile: about 9 s more for a small program.
 
-### Measuring
+### Unified memory
+`smartOwn<T, smartUnified>(n)` is one array that the CPU and all GPUs use directly, without `=`. CUDA moves the data to where it is used:
 ```C++
-smartBenchmark bench("blur, 1024 x 1024");
-bench.add("before", [&] { ... });
-bench.add("after", [&] { ... });
-bench.run();                         // many rounds, in which they take turns
-bench.check(before, after, 1e-5);    // are the results the same?
-bench.print();
-bench.save("report.csv");            // with the GPU, the versions and the date
+auto a = smartOwn<float, smartUnified>(640, 480);
+a(0, 0) = 1;                       // the CPU writes
+smartLaunch(scale, a.shape(), a);  // the GPU uses the same array
+smartWait();                       // before the CPU touches it again
+printf("%g\n", a(0, 0));
 ```
-It shows the median, the range of the middle 80% of the rounds, and how many times faster each version is, or that there is no clear difference. `smartTimer` measures any part of a program, and `smartLabel` names it in NVIDIA Nsight. The [example](examples/benchmark.cu) compares a normal loop with a kernel: `./build/benchmarkExample` on the GPU, and `./build/benchmarkExampleCpu` on all cores.
+`smartFor` and the algorithms wait by themselves, so `smartWait()` is only needed after `smartLaunch`. `smartKeep` and `smartBorrow<smartUnified>(pointer, n)` work too.
 
-### Live view
+| 1024 x 1024 floats, TITAN RTX | GPU memory and `=` | Unified |
+|---|---|---|
+| Kernels only, the data stays on the GPU | 17.1 us | 16.9 us |
+| The CPU writes everything, a kernel runs, the CPU reads everything | 7.6 ms | 14.6 ms |
+| A kernel runs, the CPU reads one element | 1.06 ms, or 0.04 ms with `get(i)` | 0.21 ms |
+
+So it is good for a first version, and when the CPU only touches a few elements. If the CPU and the GPU take turns with the whole array, normal GPU memory and `=` are faster.
+
+### Without a GPU
+The same `.cu` file can be compiled for the CPU, with no CUDA installed. Kernels then run on all cores:
+```
+g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -IsmartCudaTest/smartCudaTest -x c++ examples/add_v030.cu -o add
+```
+With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler, `cmake -B build` builds the CPU versions of the examples and tests, whose names end with `Cpu`.
+
+* Own, keep, borrow, `=`, `smartLaunch`, atomics, pipelines, windows and everything below mean the same on both.
+* `<<<>>>`, `threadIdx`, shared memory and calls to CUDA or Thrust only exist on the GPU. Put them inside `#ifdef SMART_CUDA`. A kernel started with `<<<>>>` must be changed to `smartLaunch`.
+* "GPU" memory is normal memory here, but the rules stay the same. One mistake is not noticed: borrowing a CPU pointer as GPU memory.
+* All hardware calls are in `smartTarget_cuda.hpp` and `smartTarget_cpu.hpp`. Another kind of accelerator needs one more file like them.
+
+## Examples
+![A stirred fluid, the Mandelbrot set, colliding balls, and vortices behind a cylinder](docs/examples.png)
+
+| Example | Live | Checks itself |
+|---|---|---|
+| [Ocean](examples/ocean.cu) | `./build/oceanExample`: 262 144 waves, change the wind | `check` compares it with the theory of waves, and its FFT with cuFFT |
+| [Galaxies, n-body](examples/nbody.cu) | `./build/nbodyExample`: 16 384 bodies | the energy must stay the same |
+| [Flow, CFD](examples/cfd.cu) | `./build/cfdExample`: draw obstacles with the mouse | `check` compares two cases with published results |
+| [Fluid](examples/fluid.cu) | `./build/fluidExample`: stir it with the mouse | no cell gains or loses fluid |
+| [Particles](examples/particles.cu) | `./build/particlesExample`: 31 944 balls, G tips the box | the grid finds the same collisions as comparing all pairs |
+| [Mandelbrot](examples/mandelbrot.cu) | `./build/mandelbrotExample`: hold the mouse button to fly in | `benchmark` compares the CPU and the GPU |
+| [Heat](examples/heat.cu) | `./build/heatExample`: add heat with the mouse | |
+| [Volume](examples/volume.cu), [contours](examples/contours.cu) | `./build/volumeExample`, `./build/contoursExample` | |
+| [Pipeline](examples/pipeline.cu) | `./build/pipelineExample`: outlines of cells in a noisy picture | |
+| [Universes](examples/universes.cu) | `./build/universesExample`: the terrain of an optimization with 17 parameters | `check` compares it with the real terrains |
+| [Loops](examples/loop.cu), [benchmark](examples/benchmark.cu) | `./build/loopExample`, `./build/benchmarkExample` | |
+
+### Seeing an optimization with 17 parameters
+![The guessed terrain of two parameters, the same ground in other universes, and all pairs of parameters](docs/universes.png)
+
+Every trial of an optimizer says something about the terrain of the error. With 17 parameters that terrain cannot be drawn, but its slices can. The [universes example](examples/universes.cu) guesses the whole terrain from the trials, with all parameters (kriging), and shows:
+
+* **the terrain** of two parameters, with the others at the best trial. The pin is the best trial.
+* **parallel universes**: the same ground, with a third parameter from low to high. If only the height changes, that parameter does not interact with the ground. If the shape changes, it does.
+* **all 136 pairs**: small terrains above the diagonal, and how strongly each pair interacts below it. Click one to go there.
+
+`./build/universesExample` runs it live on the Rosenbrock, Griewank and Ackley functions, and T switches to the real terrain. `./build/universesExample trials.csv` shows your own trials: the parameters first and the error last on each line.
+
+`./build/universesExample check` compares it with the real terrains, and with the usual 2D plot: the average of the trials near each place. 1 is perfect. After 5040 trials:
+
+| | Best universe: 2D plot | guess | Other universes: 2D plot | guess | Interacting pairs: 2D plot | guess |
+|---|---|---|---|---|---|---|
+| Rosenbrock | 0.93 | 0.96 | 0.80 | 0.81 | 9 of 16 | 14 of 16 |
+| Griewank | 0.95 | 1.00 | 0.95 | 0.99 | | |
+| Ackley | 0.95 | 0.99 | 0.92 | 0.94 | | |
+
+The 2D plot is already good for the general shape. The guess is mostly better at finding which parameters interact. Know its limits:
+
+* It shows the large shapes. The small ripples of Ackley and Griewank are lost: 5000 trials are few in 17 dimensions.
+* It does not replace the optimizer. "Ranks unseen trials" in the corner falls to about 0 late in the search, when all new trials are close to the best one and to each other.
+* It needs trials that change several parameters at once. An optimizer that changes one at a time says little about interactions, and the example warns about that. Adding random trials helps.
+
+## Tutorials
+| | You learn |
+|---|---|
+| [1. Memory](tutorials/1_memory.md) | Own, keep, borrow, and copying with `=` |
+| [2. Kernels and loops](tutorials/2_kernels.md) | Running code on the GPU, and its two rules |
+| [3. Measuring and checking](tutorials/3_speed.md) | Is it faster, and is it still right? |
+| [4. A live window](tutorials/4_window.md) | Seeing your data while it is computed |
+| [5. 3D](tutorials/5_scene.md) | Volumes, points and balls |
+| [6. A complete graphics pipeline](tutorials/6_graphics.md) | How a picture is made, from data to light and shadow |
+| [7. Simulating flow](tutorials/7_flow.md) | CFD, and how to check it |
+| **[8. Colliding galaxies](tutorials/8_nbody.md)** | A complete n-body program: formula, kernel, check, window, speed |
+| **[9. An ocean](tutorials/9_ocean.md)** | A complete program with an FFT: wave theory, cuFFT, sharp crests, light on water |
+
+![Two galaxies before, during and after they meet](docs/nbody.png)
+
+## Seeing your data
 ![Heat simulation](docs/heat.png)
 
 `smartWindow` shows data while it is being computed:
@@ -860,57 +329,7 @@ window.saveWindow("figure.png");                // with the axes and labels
 
 Run the [volume](examples/volume.cu) and [contours](examples/contours.cu) examples with `./build/volumeExample` and `./build/contoursExample`.
 
-### Tutorials and more examples
-New here? The [tutorials](tutorials/README.md) go from the first copy to a complete graphics pipeline, in seven short lessons.
-
-![A stirred fluid, the Mandelbrot set, colliding balls, and vortices behind a cylinder](docs/examples.png)
-
-| Example | Live | Checks itself |
-|---|---|---|
-| [Fluid](examples/fluid.cu) | `./build/fluidExample`: stir it with the mouse | no cell gains or loses fluid |
-| [Mandelbrot](examples/mandelbrot.cu) | `./build/mandelbrotExample`: hold the mouse button to fly in | `benchmark` compares the CPU and the GPU |
-| [Particles](examples/particles.cu) | `./build/particlesExample`: 31 944 balls, G tips the box | the grid finds the same collisions as comparing all pairs |
-| [Flow, CFD](examples/cfd.cu) | `./build/cfdExample`: draw obstacles with the mouse | `check` compares two cases with published results |
-
-### Seeing an optimization with 17 parameters
-![The guessed terrain of two parameters, the same ground in other universes, and all pairs of parameters](docs/universes.png)
-
-Every trial of an optimizer says something about the terrain of the error. With 17 parameters that terrain cannot be drawn, but its slices can. The [universes example](examples/universes.cu) guesses the whole terrain from the trials, with all parameters (kriging), and shows:
-
-* **the terrain** of two parameters, with the others at the best trial. The pin is the best trial.
-* **parallel universes**: the same ground, with a third parameter from low to high. If only the height changes, that parameter does not interact with the ground. If the shape changes, it does.
-* **all 136 pairs**: small terrains above the diagonal, and how strongly each pair interacts below it. Click one to go there.
-
-`./build/universesExample` runs it live on the Rosenbrock, Griewank and Ackley functions, and T switches to the real terrain. `./build/universesExample trials.csv` shows your own trials: the parameters first and the error last on each line.
-
-`./build/universesExample check` compares it with the real terrains, and with the usual 2D plot: the average of the trials near each place. 1 is perfect. After 5040 trials:
-
-| | Best universe: 2D plot | guess | Other universes: 2D plot | guess | Interacting pairs: 2D plot | guess |
-|---|---|---|---|---|---|---|
-| Rosenbrock | 0.93 | 0.96 | 0.80 | 0.81 | 9 of 16 | 14 of 16 |
-| Griewank | 0.95 | 1.00 | 0.95 | 0.99 | | |
-| Ackley | 0.95 | 0.99 | 0.92 | 0.94 | | |
-
-The 2D plot is already good for the general shape. The guess is mostly better at finding which parameters interact. Know its limits:
-
-* It shows the large shapes. The small ripples of Ackley and Griewank are lost: 5000 trials are few in 17 dimensions.
-* It does not replace the optimizer. "Ranks unseen trials" in the corner falls to about 0 late in the search, when all new trials are close to the best one and to each other.
-* It needs trials that change several parameters at once. An optimizer that changes one at a time says little about interactions, and the example warns about that. Adding random trials helps.
-
-### A larger example: colliding galaxies
-![Two galaxies before, during and after they meet](docs/nbody.png)
-
-The [n-body simulation](examples/nbody.cu) uses most of the library: a kernel for the gravity, `smartFor` for the movement, `smartSum` to check the energy, and `window.showPoints` to see it. Every body pulls on every other one. `./build/nbodyExample` shows it live, and `./build/nbodyExample benchmark` compares the same gravity code in three places:
-
-| One step with 8192 bodies, 67 million pulls | Time | |
-|---|---|---|
-| `for`, one core | 615 ms | |
-| `smartForOn(smartCores, ...)`, 24 threads | 61 ms | 10 times faster |
-| `smartLaunch`, TITAN RTX | 1.9 ms | 322 times faster |
-
-The computer was also busy with other work, so the times for the CPU could be somewhat better. With 16 384 bodies a step takes 2.8 ms, and after 3000 steps the energy, which should stay the same, had changed by 0.007 %.
-
-### Pipelines
+## Pipelines
 ![The input and the edges, with a divider, and the outlines on top of the input](docs/pipeline.png)
 
 A pipeline runs your own functions one after the other. You write the kernels, and it owns the memory in between:
@@ -934,6 +353,105 @@ p.save("snapshots");                 // every layer as a picture, and layers.txt
 * Without a window: `smartSave(a, "a.png")` saves any 1D or 2D array, and `smartMeasure(a)` gives its smallest, largest and average value.
 
 Run the [example](examples/pipeline.cu) with `./build/pipelineExample`.
+
+## Is it fast, and is it right?
+**Is it slower than plain CUDA?** In our [benchmark](benchmarks/speed/README.md), copies and kernels take the same time. Starting a kernel takes about 1 us longer, and a pipeline of 4 stages about 9 us. Define `NDEBUG` for full speed: it removes the index checks. CMake does it with `-DCMAKE_BUILD_TYPE=Release`.
+
+### Measuring
+```C++
+smartBenchmark bench("blur, 1024 x 1024");
+bench.add("before", [&] { ... });
+bench.add("after", [&] { ... });
+bench.run();                         // many rounds, in which they take turns
+bench.check(before, after, 1e-5);    // are the results the same?
+bench.print();
+bench.save("report.csv");            // with the GPU, the versions and the date
+```
+It shows the median, the range of the middle 80% of the rounds, and how many times faster each version is, or that there is no clear difference. `smartTimer` measures any part of a program, and `smartLabel` names it in NVIDIA Nsight. The [example](examples/benchmark.cu) compares a normal loop with a kernel: `./build/benchmarkExample` on the GPU, and `./build/benchmarkExampleCpu` on all cores.
+
+### The same code in three places
+The gravity of the [n-body example](examples/nbody.cu), 67 million pulls:
+
+| One step with 8192 bodies | Time | |
+|---|---|---|
+| `for`, one core | 615 ms | |
+| `smartForOn(smartCores, ...)`, 24 threads | 61 ms | 10 times faster |
+| `smartLaunch`, TITAN RTX | 1.9 ms | 322 times faster |
+
+The computer was also busy with other work, so the times for the CPU could be somewhat better. This is a good case for a GPU: much work for little data. See [when a loop is worth it](#a-for-loop-on-the-gpu) for bad ones.
+
+## Compared with CUDA and Thrust
+The same small program, which copies a picture to the GPU, blurs it and copies it back. All four are in [benchmarks/compare](benchmarks/compare) and give the same result:
+
+| | Lines | Characters, without spaces |
+|---|---|---|
+| Plain CUDA | 30 | 938 |
+| Thrust | 27 | 680 |
+| Smart CUDA, with a kernel | 16 | 452 |
+| Smart CUDA, with `smartFor` | 13 | 279 |
+
+| What you have to do | Plain CUDA | Thrust | Smart CUDA |
+|---|---|---|---|
+| Free the memory | yourself | automatic | automatic |
+| Copy data | pointer, bytes and direction | `=` or `copy` | `=` |
+| Choose blocks and threads | yourself | automatic | automatic |
+| Find a 2D position | `i + w * j` | `k % w`, `k / w` | `in(i, j)` |
+| Find errors | check every call | exceptions | exceptions |
+| Use memory of other code | pointer | wrapped pointer | `smartBorrow` |
+| See the data live | build it yourself | build it yourself | `window.show(a)` |
+
+This is one small example, written by the authors of Smart CUDA. Thrust has many more algorithms, and plain CUDA gives full control over shared memory, streams and textures. Both have more users, documentation and testing. You can use them together with Smart CUDA.
+
+**Using an AI agent?** Give it [AGENTS.md](AGENTS.md). In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
+
+## Use it in your project
+**With CMake:**
+```CMake
+add_subdirectory(Smart-Cuda)
+add_executable(app app.cu)
+target_link_libraries(app PRIVATE smartCuda)        # or smartCudaWindow, for live windows
+target_compile_features(app PRIVATE cxx_std_17 cuda_std_17)
+```
+`smartCudaCpuExecutable(appCpu app.cu)` makes the version for the CPU.
+
+**Without CMake:** add `-IsmartCudaTest/smartCudaTest` and `-std=c++17`, and what you use of these:
+
+| For | Add |
+|---|---|
+| `smartFor` | `--extended-lambda` |
+| `smartWindow` | `-lglfw -lGL` |
+| `smartForOn(smartCores, ...)` | `-Xcompiler -fopenmp -lgomp` |
+| full speed | `-O2 -DNDEBUG` |
+
+| Header | Contains |
+|---|---|
+| `smartCuda_lib/smartCuda_030.h` | memory, kernels, loops, pipelines, timers, pictures |
+| `smartCuda_lib/smartCuda_algorithms.h` | the same, and sorting, sums and scans. Compiles slower |
+| `smartCuda_lib/smartCuda_window.h` | the same as the first, and live windows |
+
+**In code that exists already:** you can start with one function. `smartBorrow(pointer, n)` uses memory of the old code and never frees it, and `a.data()` gives a pointer to any CUDA library.
+
+## When something goes wrong
+| You see | Try |
+|---|---|
+| `Warning: ... extended-lambda` or an error in a `smartFor` | add `--extended-lambda`, and end the loop with `};` |
+| `smartFor` in a constructor or a private function does not compile | a limit of nvcc: move it to a public function |
+| An error about sizes that do not match | `=` needs the same number of elements. To replace an array: `swap` it with a new one |
+| Results are a little different each time | a kernel reads what another thread writes. Use a second array and `swap`, or test the loop with `smartOrderCheck` |
+| Values that are not numbers | `smartMeasure(a).bad` counts them. Check after each step to find the first one |
+| The first run takes long | compile for your GPU, such as `-arch=sm_75` |
+| It is slower than a normal loop | there is too little work, or data is copied for every loop. See [when a loop is worth it](#a-for-loop-on-the-gpu) |
+| No window examples were built | install GLFW, or `cmake -B build -DSMARTCUDA_WINDOW=ON` downloads it |
+| No CUDA compiler was found | only the CPU versions are built. Add `-DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc` |
+
+`ctest --test-dir build` runs all tests.
+
+## Versions, plans and license
+* **v0.3** is described on this page. It is in development: names can still change.
+* **v0.2.1** has the API of 2014, with `smartArray` and `smartArrayWrapper`. It is still included and tested: see [its own page](docs/v0.2.md).
+* [CHANGELOG.md](CHANGELOG.md) tells what changed in each version.
+
+Only for NVIDIA GPUs and the CPU. Texture, surface and shared memory have no wrapper, but you can use them in your kernels as usual. It has few users so far, so please report what does not work.
 
 ### Features under consideration for future releases
 - [-] Live visualization of GPU data (heatmaps, contours, 3D points and volumes done; line plots to do)
@@ -961,4 +479,5 @@ The original creator of Smart CUDA is Mark Amo-Boateng (@markamo).
 MIT, see [LICENSE](LICENSE).
 
 ### Support or Contact
-Having trouble with Smart CUDA? Check out this [Wiki] (https://github.com/markamo/Smart-Cuda/wiki). Visit http://markamo.github.io/Smart-Cuda/ or https://github.com/markamo/Smart-Cuda for latest news and source codes. Feel free to contact smartcuda@outlook.com for additional support.
+Having trouble with Smart CUDA? Check out this [Wiki](https://github.com/markamo/Smart-Cuda/wiki). Visit http://markamo.github.io/Smart-Cuda/ or https://github.com/markamo/Smart-Cuda for latest news and source codes. Feel free to contact smartcuda@outlook.com for additional support.
+
