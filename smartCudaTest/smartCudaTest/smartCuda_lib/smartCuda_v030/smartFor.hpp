@@ -5,6 +5,8 @@
  *      smartFor(i, n, a, b, c) { c[i] = a[i] * factor + b[i]; };    // note the ; at the end
  *
  *      smartFor2D(i, j, w, h, in, out) { out(i, j) = in(i, j) * 2; };
+ *      smartFor3D(i, j, k, nx, ny, nz, in, out) { ... };             // volumes
+ *      smartFor4D(i, j, k, w, nx, ny, nz, nw, in, out) { ... };      // for example, volumes over time
  *
  *  After the size come the arrays that the loop uses, by name, up to 8. Other variables, such as factor, are
  *  copied into the loop. GPU memory is used directly. Arrays on the CPU are copied to the GPU, and back when the
@@ -48,7 +50,7 @@ struct smartPlace
 	smartPlace(smartWhere _where, smartSize _group = 0, bool _wave = false) : where(_where), group(_group), wave(_wave) {}
 };
 // a step may use the results of steps at least count before it: count steps at the same time, then the next count.
-// in 2D, these are rows: a step may use the results of rows at least count above it
+// in 2D, these are rows: a step may use the results of rows at least count above it. in 3D planes, and in 4D volumes
 inline smartPlace smartGroups(smartSize count, smartWhere where = smartGpu)
 {
 	if (count < 1) smartFail("a group needs at least 1 step");
@@ -107,82 +109,110 @@ namespace smartDetail
 	template <typename T> LoopArray<const T, smartHost> loopArray(const std::vector<T> &v) { return LoopArray<const T, smartHost>(smartBorrow(v)); }
 	template <typename T, size_t n> LoopArray<T, smartHost> loopArray(T (&a)[n]) { return LoopArray<T, smartHost>(smartMemory<T, smartHost>(a, (smartSize)n, 1, 1, 1, 0)); }
 
-	// steps that can run at the same time: i = left + x, j = top + y - slope * x
-	struct Phase { smartSize nx, ny, left, top, slope; };
+	// how many steps a loop has in each direction
+	struct Steps { smartSize n[4]; Steps(smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1) : n{x, y, z, w} {} };
+
+	// steps that can run at the same time: n in each direction, from start. in a wave, j gets smaller as i grows
+	struct Phase { smartSize n[4], start[4], slope; };
 
 	template <int dimensions, typename Body, typename... Views>
-	smartAnywhere void oneStep(const Phase &p, smartSize x, smartSize y, const Body &body, const Views &...views)
+	smartAnywhere void oneStep(const Phase &p, smartSize x, smartSize y, smartSize z, smartSize w, const Body &body, const Views &...views)
 	{
-		if constexpr (dimensions == 1) body(p.left + x, views...);
-		else body(p.left + x, p.top + y - p.slope * x, views...);
+		if constexpr (dimensions == 1) body(p.start[0] + x, views...);
+		else if constexpr (dimensions == 2) body(p.start[0] + x, p.start[1] + y - p.slope * x, views...);
+		else if constexpr (dimensions == 3) body(x, y, p.start[2] + z, views...);
+		else body(x, y, z, p.start[3] + w, views...);
 	}
 #ifdef SMART_CUDA
 	// the loops of smartFor can only be called on the GPU
 	template <int dimensions, typename Body, typename... Views>
-	__device__ void oneGpuStep(const Phase &p, smartSize x, smartSize y, const Body &body, const Views &...views)
+	__device__ void oneGpuStep(const Phase &p, smartSize x, smartSize y, smartSize z, smartSize w, const Body &body, const Views &...views)
 	{
-		if constexpr (dimensions == 1) body(p.left + x, views...);
-		else body(p.left + x, p.top + y - p.slope * x, views...);
+		if constexpr (dimensions == 1) body(p.start[0] + x, views...);
+		else if constexpr (dimensions == 2) body(p.start[0] + x, p.start[1] + y - p.slope * x, views...);
+		else if constexpr (dimensions == 3) body(x, y, p.start[2] + z, views...);
+		else body(x, y, z, p.start[3] + w, views...);
 	}
-#endif
-	template <typename Body, typename... Views>
-	smartCompute forKernel(Phase phase, Body body, Views... views)
-	{
-#ifdef SMART_CUDA
-		if (smartX() < phase.nx) oneGpuStep<1>(phase, smartX(), 0, body, views...);
+	#define SMART_STEP oneGpuStep
 #else
-		if (smartX() < phase.nx) oneStep<1>(phase, smartX(), 0, body, views...);
+	#define SMART_STEP oneStep
 #endif
-	}
-	template <typename Body, typename... Views>
-	smartCompute forKernel2D(Phase phase, Body body, Views... views)
+	template <int dimensions, typename Body, typename... Views>
+	smartCompute forKernel(Phase p, Body body, Views... views)
 	{
-#ifdef SMART_CUDA
-		if (smartX() < phase.nx && smartY() < phase.ny) oneGpuStep<2>(phase, smartX(), smartY(), body, views...);
-#else
-		if (smartX() < phase.nx && smartY() < phase.ny) oneStep<2>(phase, smartX(), smartY(), body, views...);
-#endif
+		if constexpr (dimensions == 1)
+		{
+			if (smartX() < p.n[0]) SMART_STEP<1>(p, smartX(), 0, 0, 0, body, views...);
+		}
+		else if constexpr (dimensions == 2)
+		{
+			if (smartX() < p.n[0] && smartY() < p.n[1]) SMART_STEP<2>(p, smartX(), smartY(), 0, 0, body, views...);
+		}
+		else if constexpr (dimensions == 3)
+		{
+			if (smartX() < p.n[0] && smartY() < p.n[1] && smartZ() < p.n[2]) SMART_STEP<3>(p, smartX(), smartY(), smartZ(), 0, body, views...);
+		}
+		else // kernels have 3 directions, so the last one holds both z and w
+		{
+			if (smartX() < p.n[0] && smartY() < p.n[1] && smartZ() < p.n[2] * p.n[3])
+				SMART_STEP<4>(p, smartX(), smartY(), smartZ() % p.n[2], smartZ() / p.n[2], body, views...);
+		}
 	}
+	#undef SMART_STEP
 
-	// calls work(phase) for each group of steps, in order
-	template <int dimensions, typename F> void inPhases(smartPlace place, smartShape shape, const F &work)
+	// calls work(phase) for each group of steps, in order. groups are made along the last direction
+	template <int dimensions, typename F> void inPhases(smartPlace place, const Steps &steps, const F &work)
 	{
-		const smartSize rows = dimensions == 1 ? shape.x : shape.y; // what the groups are made of
+		const smartSize *n = steps.n;
 		if (place.wave)
-			for (smartSize d = 0; d < shape.x + shape.y - 1; d++)
+			for (smartSize d = 0; d < n[0] + n[1] - 1; d++)
 			{
-				const smartSize first = d < shape.y ? 0 : d - shape.y + 1, last = d < shape.x ? d : shape.x - 1;
-				work(Phase{last - first + 1, 1, first, d - first, 1});
+				const smartSize first = d < n[1] ? 0 : d - n[1] + 1, last = d < n[0] ? d : n[0] - 1;
+				work(Phase{{last - first + 1, 1, 1, 1}, {first, d - first, 0, 0}, 1});
 			}
 		else
-			for (smartSize start = 0, count = place.group > 0 ? place.group : rows; start < rows; start += count)
+		{
+			const int along = dimensions - 1;
+			for (smartSize start = 0, count = place.group > 0 ? place.group : n[along]; start < n[along]; start += count)
 			{
-				const smartSize now = rows - start < count ? rows - start : count;
-				work(dimensions == 1 ? Phase{now, 1, start, 0, 0} : Phase{shape.x, now, 0, start, 0});
+				Phase p{{n[0], n[1], n[2], n[3]}, {0, 0, 0, 0}, 0};
+				p.n[along] = n[along] - start < count ? n[along] - start : count;
+				p.start[along] = start;
+				work(p);
 			}
+		}
 	}
 
 	// calls the body for some steps of a phase, on the CPU
 	template <int dimensions, typename Body, typename... Views>
 	void runSteps(const Phase &p, smartSize from, smartSize to, const Body &body, const Views &...views)
 	{
-		for (smartSize y = from / p.nx, x = from % p.nx; from < to; y++, x = 0)
-			for (; x < p.nx && from < to; x++, from++) oneStep<dimensions>(p, x, y, body, views...);
+		smartSize x = from % p.n[0], rest = from / p.n[0];
+		smartSize y = rest % p.n[1], z = rest / p.n[1] % p.n[2], w = rest / p.n[1] / p.n[2];
+		while (from < to)
+		{
+			const smartSize end = to - from < p.n[0] - x ? x + to - from : p.n[0];
+			from += end - x;
+			for (; x < end; x++) oneStep<dimensions>(p, x, y, z, w, body, views...);
+			x = 0;
+			if (++y == p.n[1]) { y = 0; if (++z == p.n[2]) { z = 0; w++; } }
+		}
 	}
 
 	// smartFor(...) makes one of these, and gives it the body of the loop with =
 	template <int dimensions, bool anywhere, typename... Arrays> struct Loop
 	{
 		smartPlace place;
-		smartShape shape;
+		Steps steps;
 		std::tuple<Arrays...> arrays;
 
 		template <typename Body> void operator=(const Body &body)
 		{
 			std::apply([&](Arrays &...a) {
-				if (shape.x < 0 || shape.y < 0) smartFail("sizes cannot be negative");
-				if (shape.x == 0 || shape.y == 0) return;
-				if (dimensions == 1 && place.wave) smartFail("smartWave is for 2D loops");
+				const smartSize *n = steps.n;
+				if (n[0] < 0 || n[1] < 0 || n[2] < 0 || n[3] < 0) smartFail("sizes cannot be negative");
+				if (n[0] == 0 || n[1] == 0 || n[2] == 0 || n[3] == 0) return;
+				if (dimensions != 2 && place.wave) smartFail("smartWave is for 2D loops");
 				int device = -1;
 				(a.findDevice(device), ...);
 				smartOnDevice on(device >= 0 ? device : smartCurrentDevice());
@@ -195,10 +225,10 @@ namespace smartDetail
 					if (where == smartOrderCheck)
 					{
 						(a.beginTrial(), ...);
-						inPhases<dimensions>(place, shape, [&](const Phase &p) { runSteps<dimensions>(p, 0, p.nx * p.ny, body, a.view()...); });
+						inPhases<dimensions>(place, steps, [&](const Phase &p) { runSteps<dimensions>(p, 0, p.n[0] * p.n[1] * p.n[2] * p.n[3], body, a.view()...); });
 						(a.beginBackwards(), ...);
-						inPhases<dimensions>(place, shape, [&](const Phase &p) {
-							for (smartSize step = p.nx * p.ny - 1; step >= 0; step--) runSteps<dimensions>(p, step, step + 1, body, a.view()...);
+						inPhases<dimensions>(place, steps, [&](const Phase &p) {
+							for (smartSize step = p.n[0] * p.n[1] * p.n[2] * p.n[3] - 1; step >= 0; step--) runSteps<dimensions>(p, step, step + 1, body, a.view()...);
 						});
 						int number = 0;
 						(a.compareTrial(number), ...);
@@ -209,16 +239,15 @@ namespace smartDetail
 				(a.begin(where == smartGpu), ...);
 				if constexpr (anywhere)
 				{
-					if (where == smartInOrder) runSteps<dimensions>(Phase{shape.x, shape.y, 0, 0, 0}, 0, shape.x * shape.y, body, a.view()...);
+					if (where == smartInOrder) runSteps<dimensions>(Phase{{n[0], n[1], n[2], n[3]}, {0, 0, 0, 0}, 0}, 0, n[0] * n[1] * n[2] * n[3], body, a.view()...);
 					if (where == smartCores)
-						inPhases<dimensions>(place, shape, [&](const Phase &p) {
-							onAllCores(p.nx * p.ny, [&](smartSize from, smartSize to) { runSteps<dimensions>(p, from, to, body, a.view()...); });
+						inPhases<dimensions>(place, steps, [&](const Phase &p) {
+							onAllCores(p.n[0] * p.n[1] * p.n[2] * p.n[3], [&](smartSize from, smartSize to) { runSteps<dimensions>(p, from, to, body, a.view()...); });
 						});
 				}
 				if (where == smartGpu) // kernels on the same GPU wait for each other
-					inPhases<dimensions>(place, shape, [&](const Phase &p) {
-						if constexpr (dimensions == 1) smartLaunch((forKernel<Body, decltype(a.view())...>), p.nx, p, body, a.view()...);
-						else smartLaunch((forKernel2D<Body, decltype(a.view())...>), smartShape(p.nx, p.ny), p, body, a.view()...);
+					inPhases<dimensions>(place, steps, [&](const Phase &p) {
+						smartLaunch((forKernel<dimensions, Body, decltype(a.view())...>), smartShape(p.n[0], p.n[1], p.n[2] * p.n[3]), p, body, a.view()...);
 					});
 				bool copied = false;
 				((copied = a.finish() || copied), ...);
@@ -226,9 +255,9 @@ namespace smartDetail
 			}, arrays);
 		}
 	};
-	template <int dimensions, bool anywhere, typename... A> auto loopOver(smartPlace place, smartShape shape, A &...arrays)
+	template <int dimensions, bool anywhere, typename... A> auto loopOver(smartPlace place, Steps steps, A &...arrays)
 	{
-		return Loop<dimensions, anywhere, decltype(loopArray(arrays))...>{place, shape, std::tuple<decltype(loopArray(arrays))...>(loopArray(arrays)...)};
+		return Loop<dimensions, anywhere, decltype(loopArray(arrays))...>{place, steps, std::tuple<decltype(loopArray(arrays))...>(loopArray(arrays)...)};
 	}
 }
 
@@ -247,12 +276,20 @@ SMART_END
 #define SMART_CHOOSE(a, b, c, d, e, f, g, h, chosen, ...) chosen
 #define SMART_NAMES(...) SMART_CHOOSE(__VA_ARGS__, SMART_NAMES8, SMART_NAMES7, SMART_NAMES6, SMART_NAMES5, SMART_NAMES4, SMART_NAMES3, SMART_NAMES2, SMART_NAMES1, )(__VA_ARGS__)
 
-#define SMART_FOR(place, anywhere, words, i, n, ...) smartDetail::loopOver<1, anywhere>(place, smartShape(n), __VA_ARGS__) = \
+#define SMART_FOR(place, anywhere, words, i, n, ...) smartDetail::loopOver<1, anywhere>(place, smartDetail::Steps(n), __VA_ARGS__) = \
 	[=] words ([[maybe_unused]] smartSize i SMART_NAMES(__VA_ARGS__))
-#define SMART_FOR2D(place, anywhere, words, i, j, nx, ny, ...) smartDetail::loopOver<2, anywhere>(place, smartShape(nx, ny), __VA_ARGS__) = \
+#define SMART_FOR2D(place, anywhere, words, i, j, nx, ny, ...) smartDetail::loopOver<2, anywhere>(place, smartDetail::Steps(nx, ny), __VA_ARGS__) = \
 	[=] words ([[maybe_unused]] smartSize i, [[maybe_unused]] smartSize j SMART_NAMES(__VA_ARGS__))
+#define SMART_FOR3D(place, anywhere, words, i, j, k, nx, ny, nz, ...) smartDetail::loopOver<3, anywhere>(place, smartDetail::Steps(nx, ny, nz), __VA_ARGS__) = \
+	[=] words ([[maybe_unused]] smartSize i, [[maybe_unused]] smartSize j, [[maybe_unused]] smartSize k SMART_NAMES(__VA_ARGS__))
+#define SMART_FOR4D(place, anywhere, words, i, j, k, w, nx, ny, nz, nw, ...) smartDetail::loopOver<4, anywhere>(place, smartDetail::Steps(nx, ny, nz, nw), __VA_ARGS__) = \
+	[=] words ([[maybe_unused]] smartSize i, [[maybe_unused]] smartSize j, [[maybe_unused]] smartSize k, [[maybe_unused]] smartSize w SMART_NAMES(__VA_ARGS__))
 
 #define smartFor(i, n, ...) SMART_FOR(smartGpu, false, __device__, i, n, __VA_ARGS__)
 #define smartFor2D(i, j, nx, ny, ...) SMART_FOR2D(smartGpu, false, __device__, i, j, nx, ny, __VA_ARGS__)
+#define smartFor3D(i, j, k, nx, ny, nz, ...) SMART_FOR3D(smartGpu, false, __device__, i, j, k, nx, ny, nz, __VA_ARGS__)
+#define smartFor4D(i, j, k, w, nx, ny, nz, nw, ...) SMART_FOR4D(smartGpu, false, __device__, i, j, k, w, nx, ny, nz, nw, __VA_ARGS__)
 #define smartForOn(place, i, n, ...) SMART_FOR(place, true, __host__ __device__, i, n, __VA_ARGS__)
 #define smartForOn2D(place, i, j, nx, ny, ...) SMART_FOR2D(place, true, __host__ __device__, i, j, nx, ny, __VA_ARGS__)
+#define smartForOn3D(place, i, j, k, nx, ny, nz, ...) SMART_FOR3D(place, true, __host__ __device__, i, j, k, nx, ny, nz, __VA_ARGS__)
+#define smartForOn4D(place, i, j, k, w, nx, ny, nz, nw, ...) SMART_FOR4D(place, true, __host__ __device__, i, j, k, w, nx, ny, nz, nw, __VA_ARGS__)

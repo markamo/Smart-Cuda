@@ -1,4 +1,4 @@
-// Tests for smartFor and smartFor2D, on the GPU and on the CPU
+// Tests for smartFor in 1 to 4 directions, on the GPU and on the CPU
 #include "smartCuda_lib/smartCuda_030.h"
 
 static int failures = 0;
@@ -187,9 +187,70 @@ void testPhases()
 	CHECK_ERROR((smartForOn(smartWave(), i, n, a) { a[i] = 1; }));
 }
 
+// every position exactly once, with the right numbers, in 3D and 4D
+void testMoreDirections()
+{
+	for (smartWhere where : {smartGpu, smartCores, smartInOrder, smartOrderCheck})
+	{
+		const int nx = 19, ny = 18, nz = 7, nw = 5; // not the size of blocks
+		auto a = smartOwn<int>(nx, ny, nz);
+		smartForOn3D(where, i, j, k, nx, ny, nz, a) { a(i, j, k) += (int)(1 + i + 100 * j + 10000 * k); };
+		auto b = smartOwn<int>(nx, ny, nz, nw);
+		smartForOn4D(where, i, j, k, w, nx, ny, nz, nw, b) { b(i, j, k, w) += (int)(1 + i + 100 * j + 10000 * k + 1000000 * w); };
+		std::vector<int> u = a.toVector(), v = b.toVector();
+		int wrong = 0;
+		for (int w = 0, at = 0; w < nw; w++) for (int k = 0; k < nz; k++) for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++, at++)
+		{
+			if (w == 0) wrong += u[at] != 1 + i + 100 * j + 10000 * k;
+			wrong += v[at] != 1 + i + 100 * j + 10000 * k + 1000000 * w;
+		}
+		CHECK(wrong == 0);
+
+		// groups are planes in 3D and volumes in 4D
+		auto planes = smartOwn<int>(3, 4, 11);
+		smartForOn3D(smartGroups(2, where), i, j, k, 3, 4, 11, planes) { planes(i, j, k) = k < 2 ? 1 : planes(2 - i, 3 - j, k - 2) + 1; };
+		CHECK(planes.get(2, 3, 10) == 6 && planes.get(0, 0, 9) == 5 && smartSumOf(planes) == 12 * (2 * 15 + 6));
+		auto volumes = smartOwn<int>(3, 4, 5, 6);
+		smartForOn4D(smartGroups(1, where), i, j, k, w, 3, 4, 5, 6, volumes) { volumes(i, j, k, w) = w < 1 ? 1 : volumes(2 - i, 3 - j, 4 - k, w - 1) + 1; };
+		CHECK(volumes.get(2, 3, 4, 5) == 6 && smartSumOf(volumes) == 60 * 21);
+
+		CHECK_ERROR((smartForOn3D(smartWave(where), i, j, k, 3, 4, 11, planes) { planes(i, j, k) = 1; }));
+		CHECK_ERROR((smartForOn4D(where, i, j, k, w, 3, 4, 5, -1, volumes) { volumes(i, j, k, w) = 1; }));
+		smartForOn4D(where, i, j, k, w, 3, 4, 0, 6, volumes) { volumes(i, j, k, w) = 0; }; // no steps
+		smartForOn3D(where, i, j, k, 1, 1, 1, volumes) { volumes(i, j, k) = 9; };
+		CHECK(smartSumOf(volumes) == 60 * 21 + 8);
+	}
+	std::vector<int> order(60);
+	CHECK_ERROR((smartForOn3D(smartOrderCheck, i, j, k, 3, 4, 5, order) { order[i + 3 * (j + 4 * k)] = i > 0 ? order[i - 1 + 3 * (j + 4 * k)] + 1 : 1; }));
+
+	// arrays from the CPU, and the neighbours in a volume
+	const int n = 12;
+	std::vector<float> before(n * n * n);
+	for (int i = 0; i < n * n * n; i++) before[i] = (float)(i * 7 % 13);
+	auto now = smartOwn<float>(n, n, n), next = smartOwn<float>(n, n, n);
+	now = before;
+	smartFor3D(i, j, k, n, n, n, now, next)
+	{
+		if (i < 1 || j < 1 || k < 1 || i >= n - 1 || j >= n - 1 || k >= n - 1) return;
+		next(i, j, k) = now(i - 1, j, k) + now(i + 1, j, k) + now(i, j - 1, k) + now(i, j + 1, k) + now(i, j, k - 1) + now(i, j, k + 1);
+	};
+	std::vector<float> after(n * n * n);
+	smartFor3D(i, j, k, n, n, n, before, after)
+	{
+		if (i < 1 || j < 1 || k < 1 || i >= n - 1 || j >= n - 1 || k >= n - 1) return;
+		const smartSize at = i + n * (j + n * k);
+		after[at] = before[at - 1] + before[at + 1] + before[at - n] + before[at + n] + before[at - n * n] + before[at + n * n];
+	};
+	CHECK(next.toVector() == after && after[1 + n * (1 + n)] == before[n + n * n] + before[2 + n + n * n] + before[1 + n * n] + before[1 + 2 * n + n * n] + before[1 + n] + before[1 + n + 2 * n * n]);
+
+	auto many = smartOwn<int>(3, 2, 300, 250); // more than one direction of a kernel is usually used for
+	smartFor4D(i, j, k, w, 3, 2, 300, 250, many) { many(i, j, k, w) = 1; };
+	CHECK(smartSumOf(many) == 3 * 2 * 300 * 250);
+}
+
 int main()
 {
-	try { testVectors(); testMemory(); testUnified(); testPlaces(); testPhases(); smartWait(); }
+	try { testVectors(); testMemory(); testUnified(); testPlaces(); testPhases(); testMoreDirections(); smartWait(); }
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All loop tests passed\n", failures);
 	return failures ? 1 : 0;
