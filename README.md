@@ -400,7 +400,20 @@ The same small program, which copies a picture to the GPU, blurs it and copies i
 | Use memory of other code | pointer | wrapped pointer | `smartBorrow` |
 | See the data live | build it yourself | build it yourself | `window.show(a)` |
 
-This is one small example, written by the authors of Smart CUDA. Thrust has many more algorithms, and plain CUDA gives full control over shared memory, streams and textures. Both have more users, documentation and testing. You can use them together with Smart CUDA.
+**Six more problems, side by side:** [the code of all three](benchmarks/compare/README.md), with results that are checked against a normal loop. Times contain all copies:
+
+| | Lines: plain CUDA | Thrust | Smart CUDA | Time: plain CUDA | Thrust | Smart CUDA |
+|---|---|---|---|---|---|---|
+| Add two arrays | 26 | 15 | 6 | 12.5 ms | 12.6 ms | 12.4 ms |
+| Spread heat | 33 | 28 | 19 | 5.8 ms | 12.5 ms | 6.6 ms |
+| Sum of products | 34 | 8 | 7 | 6.7 ms | 6.6 ms | 7.1 ms |
+| Filter and sort | 51 | 18 | 14 | 19.4 ms | 7.9 ms | 8.1 ms |
+| Mean of each group | 39 | 19 | 20 | 6.8 ms | 7.8 ms | 6.6 ms |
+| Gravity | 37 | 34 | 21 | 2.2 ms | 4.0 ms | 2.3 ms |
+
+Plain CUDA is the fastest for many short kernels (heat). Thrust is the best choice for a sum of products, and Smart CUDA uses it for sorting.
+
+These are small examples, written by the authors of Smart CUDA. Thrust has many more algorithms, and plain CUDA gives full control over shared memory, streams and textures. Both have more users, documentation and testing. You can use them together with Smart CUDA.
 
 **Using an AI agent?** Give it [AGENTS.md](AGENTS.md). In a [small test](benchmarks/agents/README.md), agents that had only read that page got 40 of 40 programs right at the first attempt. So did agents using plain CUDA, with about twice as much code.
 
