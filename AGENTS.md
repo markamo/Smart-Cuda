@@ -131,7 +131,7 @@ bench.save("report.csv");        // or append. also bench.passed(), bench.millis
 The benchmark waits for kernels itself. `smartLabel label("name");` names a part of the program in NVIDIA Nsight, until the end of the scope. Pipelines name their stages by themselves.
 
 ## Pipelines
-For several steps on data of the same type. Each kernel has the input first, the output second, then its extra arguments:
+For several steps. Each kernel has the input first, the output second, then its extra arguments:
 ```C++
 smartPipeline<float> p;
 p.add("scale", scale, 2.0f);
@@ -141,7 +141,20 @@ auto result = p.run(in);       // borrowed, valid until the next run. do not fre
 p.layer("scale").get(0, 0);    // output of any stage. layer(0) is the input
 p.save("snapshots");           // all layers as pictures, and layers.txt with their values and times
 ```
-Without a shape, a layer has the shape of the one before. A kernel runs once for each element of its output, so check against `out`. The input is borrowed if it is on the GPU: do not free or change it while you look at `layer(0)`. A temporary is taken over. Memory passed as an extra argument is borrowed too, and must live as long as the pipeline. Also: `p.enable("scale", false)` (not for a stage with a shape), `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
+Branches, joins, other types, several inputs:
+```C++
+smartPipeline<float> p;                   // float is the type of the first input
+auto rain = p.input<float>("rain");       // one more input, of any type
+auto soft = p.add("soft", blur, p.input(), 3);  // give the layers to read first, then the extra arguments
+auto lines = p.add("lines", edges, p.input());  // the same layer again: a branch
+auto both = p.add("both", mix, soft, lines, rain, 0.5f); // mix(smartView<const float>, smartView<const float>, smartView<const float>, smartView<uchar4>, float)
+p.set(rain, rainOnTheGpu);                // before the first run. borrowed, like the input of run()
+p.run(in);                                // p.run() again: with the same inputs
+p.layer(both).get(0, 0);                  // or by name, with the type if it is not that of the pipeline: p.layer<uchar4>("both")
+```
+The type of a layer is the type of its kernel's output. A stage without layers in its call reads the stage before. Names must be different. `run` returns the last layer, or empty memory if that has another type: then use `p.layer(...)`. `p.useDevice(1)` or `p.useDevice("soft", 1)`, before `run`, chooses the GPU, and data is copied to where it is needed. `p.wait()` waits for all GPUs. Stages wait for their inputs by themselves. Only if a function uses something that the pipeline does not know: `p.sync()` before `add` lets the next stage wait for all before it. `p.graph()` is the plan as Graphviz text.
+
+Without a shape, a layer has the shape of the first layer that it reads. A kernel runs once for each element of its output, so check against `out`. The input is borrowed if it is on the GPU: do not free or change it while you look at `layer(0)`. A temporary is taken over. Memory passed as an extra argument is borrowed too, and must live as long as the pipeline. Also: `p.enable("scale", false)` (it passes its first input on. not for a stage with a shape, or that changes the type), `p.milliseconds(1)`, `p.size()`, `p.name(1)`.
 
 ## Live view (optional, needs GLFW)
 ```C++

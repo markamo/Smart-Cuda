@@ -1,17 +1,24 @@
 /*
- *  SMART CUDA 0.3.0: a chain of your own functions
+ *  SMART CUDA 0.3.0: your own functions, connected
  *
  *      smartCompute blur(smartView<const float> in, smartView<float> out, int radius);
+ *      smartCompute mix(smartView<const float> a, smartView<const float> b, smartView<float> out, float how);
  *
- *      smartPipeline<float> p;
- *      p.add("blur", blur, 3);     // a kernel, and its extra arguments
+ *      smartPipeline<float> p;                 // a chain: each stage reads the one before
+ *      p.add("blur", blur, 3);                 // a kernel, and its extra arguments
  *      p.add("edges", edges);
- *      p.add("rows", {1, 0}, addRows); // the shape of its output. 0: the same as the layer before
- *      p.run(image);               // returns the result, borrowed
- *      p.layer("blur");            // the output of any stage
- *      p.save("snapshots");        // every layer as a picture, and a table of their values
+ *      p.add("rows", {1, 0}, addRows);         // the shape of its output. 0: the same as its input
+ *      p.run(image);                           // returns the result, borrowed
+ *
+ *      auto soft = p.add("blur", blur, p.input(), 3); // branches: name the layers that a stage reads
+ *      auto lines = p.add("edges", edges, p.input());
+ *      p.add("mix", mix, soft, lines, 0.5f);          // and join: several inputs, then the output, then the rest
+ *
+ *      p.layer("blur");                        // the output of any stage
+ *      p.save("snapshots");                    // every layer as a picture, and a table of their values
  *
  *  The pipeline owns the memory between the stages and uses it again for the next run.
+ *  Stages run in the order in which they were added.
  */
 
 #pragma once
@@ -19,7 +26,10 @@
 #include "smartImage.hpp"
 #include "smartTimer.hpp"
 #include <cctype>
+#include <memory>
+#include <string>
 #include <tuple>
+#include <utility>
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -28,11 +38,19 @@
 
 SMART_BEGIN
 
-// the shape of the output of a stage: {128}, {640, 480}... up to 4 directions. 0: the same as the layer before
+// the shape of the output of a stage: {128}, {640, 480}... up to 4 directions. 0: the same as its first input
 struct smartLayerShape
 {
 	smartSize n[4];
 	smartLayerShape(smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1) : n{x, y, z, w} {}
+};
+
+// a layer of a pipeline, from p.input() or p.add(). give it to every stage that reads it
+template <typename T>
+struct smartLayer
+{
+	int index = -1;
+	const void *owner = NULL;
 };
 
 namespace smartDetail
@@ -41,259 +59,691 @@ namespace smartDetail
 	template <typename A> A hold(const A &value) { return value; }
 	template <typename T, int location> smartMemory<T, location> hold(const smartMemory<T, location> &memory) { return memory.borrow(); }
 
-	template <typename T> struct Step
+	template <typename T> struct TypeOf { static const char tag; }; // its address says which type a layer has
+	template <typename T> const char TypeOf<T>::tag = 0;
+	template <typename T> const char *nameOf()
 	{
-		virtual ~Step() {}
-		virtual void run(const smartMemory<T> &in, smartMemory<T> &out) = 0;
+		if constexpr (std::is_same<T, float>::value) return "float";
+		else if constexpr (std::is_same<T, double>::value) return "double";
+		else if constexpr (std::is_same<T, int>::value) return "int";
+		else if constexpr (std::is_same<T, unsigned char>::value) return "unsigned char";
+		else if constexpr (std::is_same<T, uchar4>::value) return "uchar4";
+		else if constexpr (std::is_same<T, float2>::value) return "float2";
+		else if constexpr (std::is_same<T, float4>::value) return "float4";
+		else if constexpr (std::is_integral<T>::value) return "other whole numbers";
+		else return "another type";
+	}
+
+	template <typename T>
+	smartCompute toFloatKernel(smartView<const T> in, smartView<float> out)
+	{
+		const smartSize i = smartX();
+		if (i < out.size()) out[i] = (float)in[i];
+	}
+
+	// a moment on one GPU
+	struct Clock
+	{
+		std::unique_ptr<Mark> mark;
+		int device = -1;
+		void record()
+		{
+			if (device != smartCurrentDevice()) { mark.reset(new Mark()); device = smartCurrentDevice(); }
+			mark->record();
+		}
 	};
 
-	template <typename T, typename Kernel, typename... Held>
-	struct KernelStep : Step<T>
+	// a layer without its type
+	struct AnyLayer
+	{
+		const void *type;
+		const char *typeName;
+		bool isNumber, isPicture;
+		virtual ~AnyLayer() {}
+		virtual void make(const smartSize *n) = 0;          // memory on the current GPU, if there is none that fits
+		virtual void shape(smartSize *n) const = 0;
+		virtual int device() const = 0;
+		virtual AnyLayer &on(int device, long long run, const Clock &ready) = 0; // a copy on another GPU, made once for each run
+		virtual bool overlaps(const char *from, const char *to) const = 0;
+		virtual smartStats measure() const = 0;
+		virtual smartMemory<float> numbers() const = 0;     // to look at
+		virtual smartMemory<uchar4> picture() const = 0;
+		bool empty() const { smartSize n[4]; shape(n); return n[0] * n[1] * n[2] * n[3] == 0; }
+	};
+
+	template <typename T>
+	struct LayerOf : AnyLayer
+	{
+		smartMemory<T> memory;
+		smartMemory<T> copied; // for input that has to be copied, for example from the CPU
+		std::vector<std::unique_ptr<LayerOf<T>>> elsewhere;
+		long long madeInRun = -1;
+		Clock arrived;
+
+		LayerOf()
+		{
+			type = &TypeOf<T>::tag;
+			typeName = nameOf<T>();
+			isNumber = std::is_arithmetic<T>::value;
+			isPicture = std::is_same<T, uchar4>::value;
+		}
+		void make(const smartSize *n) override
+		{
+			if (memory.owns() && memory.sizeX() == n[0] && memory.sizeY() == n[1] && memory.sizeZ() == n[2] && memory.sizeW() == n[3] && memory.device() == smartCurrentDevice()) return;
+			{ smartMemory<T> old; swap(memory, old); } // first free, then ask for more
+			auto fresh = smartOwn<T>(n[0], n[1], n[2], n[3]);
+			swap(memory, fresh);
+		}
+		void shape(smartSize *n) const override { n[0] = memory.sizeX(); n[1] = memory.sizeY(); n[2] = memory.sizeZ(); n[3] = memory.sizeW(); }
+		int device() const override { return memory.device(); }
+		AnyLayer &on(int device, long long run, const Clock &ready) override
+		{
+			if (device == memory.device()) return *this;
+			if ((int)elsewhere.size() <= device) elsewhere.resize(device + 1);
+			if (!elsewhere[device]) elsewhere[device].reset(new LayerOf<T>());
+			LayerOf<T> &there = *elsewhere[device];
+			if (there.madeInRun != run || there.empty())
+			{
+				smartOnDevice on(device);
+				smartSize n[4];
+				shape(n);
+				there.make(n);
+				there.arrived.record();     // makes the mark, on that GPU
+				copyFromDevice(there.memory.data(), memory.data(), memory.device(), memory.size() * sizeof(T), *ready.mark, *there.arrived.mark); // waits only for this layer
+				there.madeInRun = run;
+				smartOnDevice back(memory.device());
+				there.arrived.mark->hold(); // nothing may change the layer before it is copied
+			}
+			return there;
+		}
+		bool overlaps(const char *from, const char *to) const override
+		{
+			auto touches = [&](const smartMemory<T> &m) { return m.data() != NULL && from < (const char *)(m.data() + m.size()) && (const char *)m.data() < to; };
+			if (touches(copied) || (memory.owns() && touches(memory))) return true;
+			for (const auto &there : elsewhere) if (there && there->overlaps(from, to)) return true;
+			return false;
+		}
+		smartStats measure() const override
+		{
+			if constexpr (std::is_arithmetic<T>::value) return smartMeasure(memory);
+			else { smartStats none; none.clear(); return none; }
+		}
+		smartMemory<float> numbers() const override
+		{
+			if constexpr (std::is_same<T, float>::value) return memory.borrow();
+			else if constexpr (std::is_arithmetic<T>::value)
+			{
+				smartOnDevice on(memory.device());
+				auto result = smartOwn<float>(memory.sizeX(), memory.sizeY(), memory.sizeZ(), memory.sizeW());
+				smartLaunch(toFloatKernel<T>, memory.size(), memory, result);
+				return result;
+			}
+			else smartFail("a layer of %s has no numbers to show", typeName);
+		}
+		smartMemory<uchar4> picture() const override
+		{
+			if constexpr (std::is_same<T, uchar4>::value) return memory.borrow();
+			else smartFail("a layer of %s is not a picture", typeName);
+		}
+	};
+
+	struct Step
+	{
+		virtual ~Step() {}
+		virtual void run(AnyLayer *const *in, AnyLayer &out) = 0;
+	};
+	template <typename T> smartMemory<T> &memoryOf(AnyLayer &layer) { return static_cast<LayerOf<T> &>(layer).memory; }
+
+	template <typename In, typename Out, typename Kernel, typename Held> struct KernelStep;
+	template <typename... In, typename Out, typename Kernel, typename... Held>
+	struct KernelStep<std::tuple<In...>, Out, Kernel, std::tuple<Held...>> : Step
 	{
 		Kernel kernel;
 		std::tuple<Held...> held;
-		KernelStep(Kernel k, Held &&...h) : kernel(k), held(std::move(h)...) {}
-		void run(const smartMemory<T> &in, smartMemory<T> &out) override
+		KernelStep(Kernel k, std::tuple<Held...> &&h) : kernel(k), held(std::move(h)) {}
+		void run(AnyLayer *const *in, AnyLayer &out) override { call(in, memoryOf<Out>(out), std::index_sequence_for<In...>(), std::index_sequence_for<Held...>()); }
+		template <size_t... i, size_t... h>
+		void call(AnyLayer *const *in, const smartMemory<Out> &out, std::index_sequence<i...>, std::index_sequence<h...>)
 		{
-			std::apply([&](const Held &...h) { smartLaunch(kernel, out.shape(), in, out, h...); }, held);
+			launch(out.shape(), memoryOf<In>(*in[i])..., out, std::get<h>(held)...);
 		}
+		template <typename... A> void launch(smartShape shape, const A &...arguments) { smartLaunch(kernel, shape, arguments...); }
 	};
 
-	template <typename T, typename Function>
-	struct FunctionStep : Step<T>
+	template <typename In, typename Out, typename Function> struct FunctionStep;
+	template <typename... In, typename Out, typename Function>
+	struct FunctionStep<std::tuple<In...>, Out, Function> : Step
 	{
 		Function function;
 		explicit FunctionStep(Function f) : function(std::move(f)) {}
-		void run(const smartMemory<T> &in, smartMemory<T> &out) override { function(in, out); }
+		void run(AnyLayer *const *in, AnyLayer &out) override { call(in, memoryOf<Out>(out), std::index_sequence_for<In...>()); }
+		template <size_t... i>
+		void call(AnyLayer *const *in, smartMemory<Out> &out, std::index_sequence<i...>) { function(static_cast<const smartMemory<In> &>(memoryOf<In>(*in[i]))..., out); }
+	};
+
+	// what do the parameters of a kernel or a function hold?
+	template <typename P> struct ViewOf { typedef void type; };
+	template <typename T> struct ViewOf<smartView<T>> { typedef T type; };
+	template <typename P> struct ElementOf { typedef void type; };
+	template <typename T> struct ElementOf<smartMemory<T, smartDevice>> { typedef T type; };
+
+	template <typename A> struct IsLayer : std::false_type {};
+	template <typename T> struct IsLayer<smartLayer<T>> : std::true_type {};
+	template <typename... A> constexpr int countLayers() // at the start of the arguments
+	{
+		int count = 0;
+		bool more = true;
+		((more = more && IsLayer<A>::value, count += more), ...);
+		return count;
+	}
+	template <typename... A> constexpr bool layersFirst() { return countLayers<A...>() == (0 + ... + (int)IsLayer<A>::value); }
+
+	template <typename F> struct Parameters;
+	template <typename R, typename C, typename... A> struct Parameters<R (C::*)(A...) const> { typedef std::tuple<typename std::decay<A>::type...> type; };
+	template <typename R, typename C, typename... A> struct Parameters<R (C::*)(A...)> { typedef std::tuple<typename std::decay<A>::type...> type; };
+	template <typename R, typename C, typename... A> struct Parameters<R (C::*)(A...) const noexcept> { typedef std::tuple<typename std::decay<A>::type...> type; };
+	template <typename R, typename C, typename... A> struct Parameters<R (C::*)(A...) noexcept> { typedef std::tuple<typename std::decay<A>::type...> type; };
+	template <typename F, typename = void> struct Signature { static const bool known = false; }; // with auto parameters
+	template <typename F> struct Signature<F, std::void_t<decltype(&F::operator())>> : Parameters<decltype(&F::operator())> { static const bool known = true; };
+
+	// a small version of a picture or of numbers, in one part of a larger picture
+	template <typename T>
+	smartCompute thumbnailKernel(smartView<const T> data, smartView<uchar4> picture, smartSize x0, smartSize y0, smartSize w, smartSize h, Range range, smartColors colors)
+	{
+		const smartSize i = smartX(), j = smartY();
+		if (i >= w || j >= h) return;
+		// the elements under this pixel, at most 8 x 8 of them
+		const smartSize left = i * data.sizeX() / w, top = j * data.sizeY() / h;
+		smartSize right = (i + 1) * data.sizeX() / w, bottom = (j + 1) * data.sizeY() / h;
+		if (right <= left) right = left + 1;
+		if (bottom <= top) bottom = top + 1;
+		const smartSize stepX = (right - left + 7) / 8, stepY = (bottom - top + 7) / 8;
+		if constexpr (std::is_same<T, uchar4>::value) // the average
+		{
+			int sum[3] = {0, 0, 0}, count = 0;
+			for (smartSize y = top; y < bottom; y += stepY)
+				for (smartSize x = left; x < right; x += stepX) { const uchar4 v = data(x, y); sum[0] += v.x; sum[1] += v.y; sum[2] += v.z; count++; }
+			picture(x0 + i, y0 + j) = make_uchar4((unsigned char)(sum[0] / count), (unsigned char)(sum[1] / count), (unsigned char)(sum[2] / count), 255);
+		}
+		else // the largest, so that thin lines do not get lost
+		{
+			T largest = data(left, top);
+			for (smartSize y = top; y < bottom; y += stepY) for (smartSize x = left; x < right; x += stepX) if (data(x, y) > largest) largest = data(x, y);
+			picture(x0 + i, y0 + j) = colorOf(scaled(largest, range), colors);
+		}
+	}
+
+	// all layers of a pipeline in one picture: where is each?
+	struct Overview
+	{
+		enum { TITLE = 26, GAP = 8 };
+		int columns = 1, w = 0, h = 0; // of one place
+		Overview(int count, int width, int height, double shape)
+		{
+			double best = 0;
+			for (int c = 1; c <= count; c++) // the number of columns with the largest pictures
+			{
+				const double x = width / c - GAP, y = height / ((count + c - 1) / c) - TITLE - GAP;
+				const double size = x < y * shape ? x : y * shape;
+				if (size > best) { best = size; columns = c; }
+			}
+			w = width / columns;
+			h = height / ((count + columns - 1) / columns);
+		}
+		int x(int i) const { return i % columns * w + GAP / 2; }
+		int y(int i) const { return i / columns * h; }
 	};
 }
 
-template <typename T>
+template <typename T = float>
 class smartPipeline
 {
-	struct Stage
+	struct Node // an input, or a stage and its output
 	{
 		char name[64];
-		smartDetail::Step<T> *step;
-		bool enabled;
-		bool resizes;          // has a shape of its own
-		smartLayerShape shape;
+		std::unique_ptr<smartDetail::Step> step; // none: an input
+		std::unique_ptr<smartDetail::AnyLayer> layer;
+		std::vector<int> reads;
+		bool enabled = true;
+		bool resizes = false;                    // has a shape of its own
+		smartLayerShape shape = smartLayerShape(0, 0, 0, 0);
+		int device = -1;                         // -1: that of the pipeline
+		bool sync = false;                       // wait for everything before it?
+		smartDetail::Clock begin, end;           // for an input, begin is the start of the run
+		int after = -1;                          // whose end is the begin of this one. -1: it has its own
+		bool timed = false;
 	};
-	std::vector<Stage> stages;
-	std::vector<smartMemory<T>> layers; // 0 is the input, borrowed or taken over, then one for each stage
-	smartMemory<T> copied;              // for input that has to be copied, for example from the CPU
-	std::vector<smartDetail::Mark> marks; // before the first stage, then after each stage
-	smartSize shape[4] = {0, 0, 0, 0};
-	int device = 0;
-	bool ran = false;
+	std::vector<Node> nodes; // 0 is the first input
+	int last = 0;            // the last stage
+	int device = -1;         // -1: where the first input is
+	bool syncNext = false, ran = false;
+	long long runs = 0;
 
-	void forget()
+	template <typename U>
+	Node &addNode(const char *name)
 	{
-		marks.clear();
-		layers.clear();
+		for (const Node &node : nodes) if (strcmp(node.name, name) == 0) smartFail("this pipeline already has a layer called %s", name);
+		Node node;
+		snprintf(node.name, sizeof(node.name), "%s", name);
+		node.layer.reset(new smartDetail::LayerOf<U>());
+		nodes.push_back(std::move(node));
 		ran = false;
+		return nodes.back();
 	}
-
-	void addStep(const char *name, smartDetail::Step<T> *step, const smartLayerShape *shape = NULL)
-	{
-		Stage stage = {"", step, true, shape != NULL, shape ? *shape : smartLayerShape(0, 0, 0, 0)};
-		snprintf(stage.name, sizeof(stage.name), "%s", name);
-		stages.push_back(stage);
-		forget();
-	}
-
-	void prepare(smartSize x, smartSize y, smartSize z, smartSize w)
-	{
-		if (!layers.empty() && shape[0] == x && shape[1] == y && shape[2] == z && shape[3] == w && device == smartCurrentDevice()) return;
-		forget();
-		shape[0] = x; shape[1] = y; shape[2] = z; shape[3] = w;
-		device = smartCurrentDevice();
-		smartSize now[4] = {x, y, z, w};
-		try
-		{
-			layers.push_back(smartMemory<T>());
-			marks.emplace_back();
-			for (const Stage &stage : stages)
-			{
-				for (int d = 0; d < 4; d++) if (stage.shape.n[d] != 0) now[d] = stage.shape.n[d];
-				layers.push_back(smartOwn<T>(now[0], now[1], now[2], now[3]));
-				marks.emplace_back();
-			}
-		}
-		catch (...) { forget(); throw; } // for example out of memory
-	}
-
 	int find(const char *name) const
 	{
-		for (size_t i = 0; i < stages.size(); i++)
-			if (strcmp(stages[i].name, name) == 0) return (int)i + 1;
-		if (strcmp(name, "input") == 0) return 0;
+		for (size_t i = 0; i < nodes.size(); i++) if (strcmp(nodes[i].name, name) == 0) return (int)i;
 		smartFail("this pipeline has no stage called %s", name);
+	}
+	int findStage(const char *name) const
+	{
+		const int i = find(name);
+		if (!nodes[i].step) smartFail("%s is an input, not a stage", name);
+		return i;
 	}
 	void checkLayer(int i) const
 	{
-		if (i < 0 || i > (int)stages.size()) smartFail("this pipeline has layers 0 to %d, not %d", (int)stages.size(), i);
+		if (i < 0 || i >= (int)nodes.size()) smartFail("this pipeline has layers 0 to %d, not %d", size(), i);
 		if (!ran) smartFail("run the pipeline first");
 	}
+	template <typename U> int indexOf(const smartLayer<U> &layer) const
+	{
+		if (layer.owner != this || layer.index < 0 || layer.index >= (int)nodes.size()) smartFail("this layer belongs to another pipeline");
+		return layer.index;
+	}
+	int source(int i) const { while (!nodes[i].enabled) i = nodes[i].reads[0]; return i; } // a stage that is off passes its first input on
+	template <typename U> smartDetail::LayerOf<U> &holder(int i) const
+	{
+		if (nodes[i].layer->type != &smartDetail::TypeOf<U>::tag)
+			smartFail("the layer %s holds %s, not %s. write p.layer<type>(name), or use what add() returned", nodes[i].name, nodes[i].layer->typeName, smartDetail::nameOf<U>());
+		return static_cast<smartDetail::LayerOf<U> &>(*nodes[i].layer);
+	}
+
+	// connects a new stage. types are the types that it reads
+	template <typename... In, typename Out>
+	smartLayer<Out> connect(const char *name, const smartLayerShape *shape, std::tuple<In...>, smartLayer<Out>, std::vector<int> reads, std::unique_ptr<smartDetail::Step> step)
+	{
+		if (shape) for (smartSize n : shape->n) if (n < 0) smartFail("stage %s: sizes cannot be negative", name);
+		if (reads.empty()) reads.push_back(last);
+		const void *types[] = {&smartDetail::TypeOf<In>::tag...};
+		const char *names[] = {smartDetail::nameOf<In>()...};
+		for (size_t i = 0; i < reads.size(); i++)
+			if (nodes[reads[i]].layer->type != types[i]) smartFail("stage %s reads %s, but %s is %s", name, names[i], nodes[reads[i]].name, nodes[reads[i]].layer->typeName);
+		Node &node = addNode<Out>(name);
+		node.step = std::move(step);
+		node.reads = std::move(reads);
+		node.sync = syncNext;
+		syncNext = false;
+		if (shape) { node.resizes = true; node.shape = *shape; }
+		last = (int)nodes.size() - 1;
+		return {last, this};
+	}
+
+	template <size_t... i, typename Arguments> std::vector<int> indices(const Arguments &arguments, std::index_sequence<i...>) const { return {indexOf(std::get<i>(arguments))...}; }
+	template <size_t first, size_t... i, typename Arguments> static auto holdFrom(const Arguments &arguments, std::index_sequence<i...>)
+	{
+		return std::tuple<decltype(smartDetail::hold(std::get<first + i>(arguments)))...>(smartDetail::hold(std::get<first + i>(arguments))...);
+	}
+	template <typename Parameters, size_t... i> static auto viewTypes(std::index_sequence<i...>)
+	{
+		static_assert((!std::is_void<typename smartDetail::ViewOf<typename std::tuple_element<i, Parameters>::type>::type>::value && ...), "Smart CUDA: a stage reads its layers as smartView<const T>");
+		return std::tuple<typename std::remove_const<typename smartDetail::ViewOf<typename std::tuple_element<i, Parameters>::type>::type>::type...>();
+	}
+	template <typename Parameters, size_t... i> static auto memoryTypes(std::index_sequence<i...>)
+	{
+		return std::tuple<typename std::remove_const<typename smartDetail::ElementOf<typename std::tuple_element<i, Parameters>::type>::type>::type...>();
+	}
+	template <typename... Views, typename... Layers> static constexpr bool sameTypes(std::tuple<Views...> *, std::tuple<smartLayer<Layers>...> *)
+	{
+		if constexpr (sizeof...(Layers) == 0) return true;
+		else return std::is_same<std::tuple<Views...>, std::tuple<Layers...>>::value;
+	}
+	template <typename Arguments, size_t... i> static auto firstTypes(std::index_sequence<i...>) { return std::tuple<typename std::tuple_element<i, Arguments>::type...>(); }
+
+	template <typename... P, typename... A>
+	auto addKernel(const char *name, const smartLayerShape *shape, void (*kernel)(P...), const A &...arguments)
+	{
+		constexpr int given = smartDetail::countLayers<A...>(), inputs = given > 0 ? given : 1;
+		static_assert(smartDetail::layersFirst<A...>(), "Smart CUDA: give the layers that a stage reads first, then its other arguments");
+		static_assert((!std::is_reference<P>::value && ...), "Smart CUDA: this is not a kernel. write a normal function as a lambda");
+		constexpr bool fits = sizeof...(P) == sizeof...(A) - given + inputs + 1;
+		static_assert(fits, "Smart CUDA: a stage needs a kernel with its inputs first, then its output, and then one parameter for each extra argument");
+		if constexpr (fits)
+		{
+			typedef std::tuple<P...> Parameters;
+			typedef typename smartDetail::ViewOf<typename std::tuple_element<inputs, Parameters>::type>::type Out;
+			static_assert(!std::is_void<Out>::value && !std::is_const<Out>::value, "Smart CUDA: after its inputs, the kernel of a stage needs its output, as smartView<T>");
+			auto types = viewTypes<Parameters>(std::make_index_sequence<inputs>());
+			typedef decltype(firstTypes<std::tuple<A...>>(std::make_index_sequence<given>())) Layers;
+			static_assert(sameTypes((decltype(types) *)NULL, (Layers *)NULL), "Smart CUDA: a layer has another element type than the kernel reads");
+			auto all = std::tie(arguments...);
+			auto held = holdFrom<given>(all, std::make_index_sequence<sizeof...(A) - given>());
+			typedef smartDetail::KernelStep<decltype(types), Out, void (*)(P...), decltype(held)> Kernel;
+			return connect(name, shape, types, smartLayer<Out>(), indices(all, std::make_index_sequence<given>()), std::unique_ptr<smartDetail::Step>(new Kernel(kernel, std::move(held))));
+		}
+	}
+	template <typename Function, typename... From>
+	auto addFunction(const char *name, const smartLayerShape *shape, Function function, const smartLayer<From> &...from)
+	{
+		constexpr int inputs = sizeof...(From) > 0 ? sizeof...(From) : 1;
+		std::vector<int> reads = {indexOf(from)...};
+		if constexpr (smartDetail::Signature<Function>::known)
+		{
+			typedef typename smartDetail::Signature<Function>::type Parameters;
+			constexpr bool fits = std::tuple_size<Parameters>::value == inputs + 1;
+			static_assert(fits, "Smart CUDA: a stage needs a function with one const smartMemory<T> & for each input, and then its output, smartMemory<T> &");
+			if constexpr (fits)
+			{
+				typedef typename smartDetail::ElementOf<typename std::tuple_element<inputs, Parameters>::type>::type Out;
+				static_assert(!std::is_void<Out>::value, "Smart CUDA: the last parameter of the function of a stage is its output, smartMemory<T> &");
+				auto types = memoryTypes<Parameters>(std::make_index_sequence<inputs>());
+				static_assert(sameTypes((decltype(types) *)NULL, (std::tuple<smartLayer<From>...> *)NULL), "Smart CUDA: a layer has another element type than the function reads");
+				typedef smartDetail::FunctionStep<decltype(types), Out, Function> Step;
+				return connect(name, shape, types, smartLayer<Out>(), std::move(reads), std::unique_ptr<smartDetail::Step>(new Step(std::move(function))));
+			}
+		}
+		else // auto parameters: the output has the type of the pipeline
+		{
+			typedef typename std::conditional<(sizeof...(From) > 0), std::tuple<From...>, std::tuple<T>>::type Types;
+			typedef smartDetail::FunctionStep<Types, T, Function> Step;
+			return connect(name, shape, Types(), smartLayer<T>(), std::move(reads), std::unique_ptr<smartDetail::Step>(new Step(std::move(function))));
+		}
+	}
+	template <typename Function> struct NoPointer : std::enable_if<!std::is_pointer<typename std::decay<Function>::type>::value> {};
 
 public:
-	smartPipeline() {}
-	~smartPipeline()
-	{
-		forget();
-		for (Stage &stage : stages) delete stage.step;
-	}
+	smartPipeline() { addNode<T>("input"); }
 	smartPipeline(const smartPipeline &) = delete;
 	smartPipeline &operator=(const smartPipeline &) = delete;
 
-	// adds a kernel that reads its first parameter and writes its second. extra arguments follow.
+	// ---- inputs
+
+	// the first input, which run() gets
+	smartLayer<T> input() const { return {0, this}; }
+	// another one, of any type. give it its data with set(), before the first run
+	template <typename U = T> smartLayer<U> input(const char *name)
+	{
+		addNode<U>(name);
+		return {(int)nodes.size() - 1, this};
+	}
+
+	// ---- stages
+
+	// adds a kernel: first the layers that it reads, then its output, then its extra arguments.
+	//     p.add("blur", blur, 3);                      reads the stage before
+	//     p.add("mix", mix, soft, lines, 0.5f);        reads the layers soft and lines
 	// it runs once for each element of its output: smartX(), smartY() and smartZ() are the position
 	template <typename... P, typename... A>
-	void add(const char *name, void (*kernel)(P...), const A &...arguments) { addKernel(name, NULL, kernel, arguments...); }
+	auto add(const char *name, void (*kernel)(P...), const A &...arguments) { return addKernel(name, NULL, kernel, arguments...); }
 	// the same, with an output of another shape: p.add("smaller", {320, 240}, smaller);
 	template <typename... P, typename... A>
-	void add(const char *name, smartLayerShape shape, void (*kernel)(P...), const A &...arguments)
-	{
-		checkShape(name, shape);
-		addKernel(name, &shape, kernel, arguments...);
-	}
-	// adds any other function, for example with several kernels or Thrust:
+	auto add(const char *name, smartLayerShape shape, void (*kernel)(P...), const A &...arguments) { return addKernel(name, &shape, kernel, arguments...); }
+
+	// adds any other function, for example with several kernels or Thrust. the layers that it reads can follow:
 	//     p.add("sort", [](const smartMemory<float> &in, smartMemory<float> &out) { ... });
-	template <typename Function, typename = typename std::enable_if<!std::is_pointer<typename std::decay<Function>::type>::value>::type>
-	void add(const char *name, Function function)
+	template <typename Function, typename... From, typename = typename NoPointer<Function>::type>
+	auto add(const char *name, Function function, const smartLayer<From> &...from) { return addFunction(name, NULL, std::move(function), from...); }
+	template <typename Function, typename... From, typename = typename NoPointer<Function>::type>
+	auto add(const char *name, smartLayerShape shape, Function function, const smartLayer<From> &...from) { return addFunction(name, &shape, std::move(function), from...); }
+
+	// a stage that is switched off passes its first input on
+	void enable(const char *name, bool on = true)
 	{
-		addStep(name, new smartDetail::FunctionStep<T, Function>(std::move(function)));
+		const int i = findStage(name);
+		if (!on && nodes[i].resizes) smartFail("stage %s has an output shape of its own, so it cannot be switched off", name);
+		if (!on && !canDisable(i)) smartFail("stage %s makes another type than it reads, so it cannot be switched off", name);
+		nodes[i].enabled = on;
 	}
-	template <typename Function, typename = typename std::enable_if<!std::is_pointer<typename std::decay<Function>::type>::value>::type>
-	void add(const char *name, smartLayerShape shape, Function function)
+	bool enabled(int i) const { return i < 0 || i >= (int)nodes.size() || nodes[i].enabled; }
+	bool resizes(int i) const { return i > 0 && i < (int)nodes.size() && nodes[i].resizes; } // was it added with a shape?
+	bool canDisable(int i) const { return i > 0 && i < (int)nodes.size() && nodes[i].step && !nodes[i].resizes && nodes[i].layer->type == nodes[nodes[i].reads[0]].layer->type; }
+
+	// ---- where, and when
+
+	// runs all stages on this GPU, or one of them. data from another GPU is copied when a stage needs it.
+	// without it, they run on the GPU that holds the first input
+	void useDevice(int gpu) { checkDevice(gpu); device = gpu; }
+	void useDevice(const char *name, int gpu) { checkDevice(gpu); nodes[findStage(name)].device = gpu; }
+
+	// the next stage starts when all stages before it are done, on all GPUs. errors in them are thrown there.
+	// only needed if a function uses something that the pipeline does not know. joins wait for their inputs by themselves
+	void sync() { syncNext = true; }
+
+	// until everything is done, on all GPUs. throws if a kernel failed
+	void wait() const
 	{
-		checkShape(name, shape);
-		addStep(name, new smartDetail::FunctionStep<T, Function>(std::move(function)), &shape);
+		std::vector<bool> done(smartDeviceCount() + 1, false);
+		for (const Node &node : nodes)
+		{
+			if (node.layer->empty() || done[node.layer->device()]) continue;
+			done[node.layer->device()] = true;
+			smartOnDevice on(node.layer->device());
+			smartWait();
+		}
+	}
+
+	// ---- running
+
+	// gives an input its data, for the next runs.
+	// GPU memory is borrowed, not copied: keep it alive and unchanged for as long as you look at that layer
+	template <typename U, typename V, int location>
+	void set(const smartLayer<U> &to, const smartMemory<V, location> &data)
+	{
+		static_assert(std::is_same<typename std::remove_const<V>::type, U>::value, "Smart CUDA: this input has another element type");
+		place(inputAt(to), data);
+	}
+	// a temporary is taken over by the pipeline
+	template <typename U> void set(const smartLayer<U> &to, smartMemory<U> &&data)
+	{
+		smartDetail::LayerOf<U> &layer = inputAt(to);
+		smartOnDevice on(data.device());
+		auto kept = mine(data) ? copyOf(data) : std::move(data);
+		swap(layer.memory, kept);
+	}
+
+	// runs all stages. returns the output of the last one, borrowed: it is valid until the next run.
+	// if that has another type than the pipeline, this is empty: use layer()
+	template <typename U, int location> smartMemory<T> run(const smartMemory<U, location> &data) { set(input(), data); return run(); }
+	smartMemory<T> run(smartMemory<T> &&data) { set(input(), std::move(data)); return run(); }
+	// again, with the same inputs
+	smartMemory<T> run()
+	{
+		if (nodes[0].layer->empty()) smartFail("there is no input to run");
+		for (const Node &node : nodes) if (!node.step && node.layer->empty()) smartFail("the input %s has no data. use set() before the run", node.name);
+		ran = false;
+		runs++;
+		const int home = device >= 0 ? device : nodes[0].layer->device();
+		if (severalDevices(home))
+			for (Node &node : nodes)
+				if (!node.step) { smartOnDevice on(node.layer->device()); node.begin.record(); }
+		std::vector<int> latest(smartDeviceCount() + 1, -1); // the last stage on each GPU
+		for (size_t i = 0; i < nodes.size(); i++)
+		{
+			Node &node = nodes[i];
+			node.timed = false;
+			if (node.sync) wait();
+			if (!node.step || !node.enabled) continue;
+			const int gpu = node.device >= 0 ? node.device : home;
+			smartOnDevice on(gpu);
+			node.after = latest[gpu];
+			if (node.after < 0) node.begin.record();
+			try
+			{
+				smartDetail::AnyLayer *in[16];
+				if (node.reads.size() > 16) smartFail("it reads more than 16 layers");
+				for (size_t k = 0; k < node.reads.size(); k++)
+				{
+					const Node &from = nodes[source(node.reads[k])];
+					in[k] = &from.layer->on(gpu, runs, from.step ? from.end : from.begin);
+				}
+				smartSize n[4];
+				in[0]->shape(n);
+				for (int d = 0; d < 4; d++) if (node.shape.n[d] != 0) n[d] = node.shape.n[d];
+				node.layer->make(n);
+				smartLabel label(node.name); // for NVIDIA Nsight
+				node.step->run(in, *node.layer);
+			}
+			catch (const smartError &e) { smartFail("stage %s: %s", node.name, e.what() + strlen("Smart CUDA: ")); }
+			node.end.record();
+			node.timed = true;
+			latest[gpu] = (int)i;
+		}
+		if (syncNext) wait();
+		smartDetail::checkStarted("running the pipeline");
+		ran = true;
+		const int result = source(last);
+		if (nodes[result].layer->type != &smartDetail::TypeOf<T>::tag) return smartMemory<T>();
+		return holder<T>(result).memory.borrow();
 	}
 
 private:
-	static void checkShape(const char *name, const smartLayerShape &shape)
+	bool severalDevices(int home) const
 	{
-		for (smartSize n : shape.n) if (n < 0) smartFail("stage %s: sizes cannot be negative", name);
+		for (const Node &node : nodes) if (node.step ? node.device >= 0 && node.device != home : node.layer->device() != home) return true;
+		return false;
 	}
-	template <typename... P, typename... A>
-	void addKernel(const char *name, const smartLayerShape *shape, void (*kernel)(P...), const A &...arguments)
+	static void checkDevice(int gpu) { if (gpu < 0 || gpu >= smartDeviceCount()) smartFail("there is no GPU %d. this computer has %d", gpu, smartDeviceCount()); }
+	template <typename U> smartDetail::LayerOf<U> &inputAt(const smartLayer<U> &to)
 	{
-		static_assert(sizeof...(P) == sizeof...(A) + 2, "Smart CUDA: a stage needs a kernel with an input, an output, and one parameter for each extra argument");
-		static_assert((!std::is_reference<P>::value && ...), "Smart CUDA: this is not a kernel. write a normal function as a lambda");
-		addStep(name, new smartDetail::KernelStep<T, void (*)(P...), decltype(smartDetail::hold(arguments))...>(kernel, smartDetail::hold(arguments)...), shape);
+		const int i = indexOf(to);
+		if (nodes[i].step) smartFail("%s is a stage, not an input", nodes[i].name);
+		return holder<U>(i);
 	}
-
-public:
-	// a stage that is switched off passes its input on
-	void enable(const char *name, bool on = true)
+	// is this memory part of the pipeline, for example an earlier result?
+	template <typename U, int location> bool mine(const smartMemory<U, location> &data) const
 	{
-		int i = find(name);
-		if (i == 0) smartFail("the input cannot be switched off");
-		if (!on && stages[i - 1].resizes) smartFail("stage %s has an output shape of its own, so it cannot be switched off", name);
-		stages[i - 1].enabled = on;
+		for (const Node &node : nodes) if (node.layer->overlaps((const char *)data.data(), (const char *)(data.data() + data.size()))) return true;
+		return false;
 	}
-	bool resizes(int i) const { return i > 0 && i <= (int)stages.size() && stages[i - 1].resizes; } // was it added with a shape?
-	bool enabled(int i) const { return i <= 0 || i > (int)stages.size() || stages[i - 1].enabled; }
-
-	// runs all stages, on the GPU that holds the input, or on the current one for CPU memory.
-	// GPU memory is borrowed, not copied: keep it alive and unchanged for as long as you look at layer(0).
-	// the result is borrowed too: it is valid until the next run
-	template <typename U, int location>
-	smartMemory<T> run(const smartMemory<U, location> &input)
+	template <typename U, int location> static auto copyOf(const smartMemory<U, location> &data)
+	{
+		auto copy = smartOwn<typename std::remove_const<U>::type>(data.sizeX(), data.sizeY(), data.sizeZ(), data.sizeW());
+		copy = data;
+		return copy;
+	}
+	template <typename U, typename V, int location>
+	void place(smartDetail::LayerOf<U> &layer, const smartMemory<V, location> &data)
 	{
 		if constexpr (location == smartUnified)
 		{
-			const auto onGpu = smartDetail::asDevice(input);
-			return run(onGpu);
+			const auto onGpu = smartDetail::asDevice(data);
+			place(layer, onGpu);
 		}
-		smartOnDevice on(location == smartDevice ? input.device() : smartCurrentDevice());
-		if constexpr (location == smartDevice && std::is_same<U, T>::value)
-			if (!mine(input)) return start(input.borrow());
-		if (mine(input)) return start(copyOf(input)); // the next line could free or overwrite it
-
-		if (copied.sizeX() != input.sizeX() || copied.sizeY() != input.sizeY() || copied.sizeZ() != input.sizeZ() ||
-			copied.sizeW() != input.sizeW() || copied.device() != smartCurrentDevice())
+		else
 		{
-			auto fresh = copyOf(input);
-			swap(copied, fresh);
-		}
-		else copied = input;
-		return start(copied.borrow());
-	}
-	// a temporary input is taken over by the pipeline
-	smartMemory<T> run(smartMemory<T> &&input)
-	{
-		smartOnDevice on(input.device());
-		return start(mine(input) ? copyOf(input) : std::move(input));
-	}
-
-private:
-	// is this memory part of the pipeline, for example an earlier result?
-	template <typename U, int location>
-	bool mine(const smartMemory<U, location> &input) const
-	{
-		auto overlaps = [&](const smartMemory<T> &m) {
-			return m.data() != NULL && (const char *)input.data() < (const char *)(m.data() + m.size()) && (const char *)m.data() < (const char *)(input.data() + input.size());
-		};
-		if (overlaps(copied)) return true;
-		for (size_t i = 0; i < layers.size(); i++)
-			if (layers[i].owns() && overlaps(layers[i])) return true;
-		return false;
-	}
-	template <typename U, int location>
-	static smartMemory<T> copyOf(const smartMemory<U, location> &input)
-	{
-		auto copy = smartOwn<T>(input.sizeX(), input.sizeY(), input.sizeZ(), input.sizeW());
-		copy = input;
-		return copy;
-	}
-
-	smartMemory<T> start(smartMemory<T> input)
-	{
-		if (input.size() == 0) smartFail("there is no input to run");
-		ran = false;
-		prepare(input.sizeX(), input.sizeY(), input.sizeZ(), input.sizeW());
-		swap(layers[0], input);
-		marks[0].record();
-		int from = 0;
-		for (size_t i = 0; i < stages.size(); i++)
-		{
-			if (stages[i].enabled)
+			smartOnDevice on(location == smartDevice ? data.device() : device >= 0 ? device : smartCurrentDevice());
+			if (data.size() == 0) { smartMemory<U> none; swap(layer.memory, none); return; }
+			if (mine(data)) // the next lines could free or overwrite it
 			{
-				smartLabel label(stages[i].name); // for NVIDIA Nsight
-				try { stages[i].step->run(layers[from], layers[i + 1]); }
-				catch (const smartError &e) { smartFail("stage %s: %s", stages[i].name, e.what() + strlen("Smart CUDA: ")); }
-				from = (int)i + 1;
+				auto copy = copyOf(data);
+				swap(layer.memory, copy);
+				return;
 			}
-			marks[i + 1].record();
+			if constexpr (location == smartDevice && std::is_same<V, U>::value) { auto same = data.borrow(); swap(layer.memory, same); }
+			else
+			{
+				smartMemory<U> &copied = layer.copied;
+				if (copied.sizeX() != data.sizeX() || copied.sizeY() != data.sizeY() || copied.sizeZ() != data.sizeZ() || copied.sizeW() != data.sizeW() || copied.device() != smartCurrentDevice())
+				{
+					auto fresh = copyOf(data);
+					swap(copied, fresh);
+				}
+				else copied = data;
+				auto same = copied.borrow();
+				swap(layer.memory, same);
+			}
 		}
-		smartDetail::checkStarted("running the pipeline");
-		ran = true;
-		return layers[from].borrow();
 	}
 
 public:
-	int size() const { return (int)stages.size(); } // number of stages. layers go from 0, the input, to size()
-	const char *name(int i) const { return i == 0 ? "input" : i > 0 && i <= (int)stages.size() ? stages[i - 1].name : "?"; }
+	// ---- looking inside
 
-	// the output of a stage, borrowed. the same as the layer before, if the stage is switched off
-	smartMemory<T> layer(int i) const
+	int size() const { return (int)nodes.size() - 1; } // layers go from 0, the input, to size()
+	const char *name(int i) const { return i >= 0 && i < (int)nodes.size() ? nodes[i].name : "?"; }
+	const std::vector<int> &reads(int i) const { if (i < 0 || i >= (int)nodes.size()) smartFail("this pipeline has no layer %d", i); return nodes[i].reads; } // the layers that a stage reads
+
+	// the output of a stage, borrowed. the same as its first input, if the stage is switched off
+	template <typename U = T> smartMemory<U> layer(int i) const
 	{
 		checkLayer(i);
-		while (!enabled(i)) i--;
-		return layers[i].borrow();
+		return holder<U>(source(i)).memory.borrow();
 	}
-	smartMemory<T> layer(const char *name) const { return layer(find(name)); }
+	template <typename U = T> smartMemory<U> layer(const char *name) const { return layer<U>(find(name)); }
+	template <typename U> smartMemory<U> layer(const smartLayer<U> &which) const { return layer<U>(indexOf(which)); }
 
-	// how long a stage took in the last run, on the GPU. 0 is the whole pipeline. waits for the stage
+	// any layer to look at: as float, or as a picture if isPicture(i). other types cannot be shown
+	bool isNumber(int i) const { checkLayer(i); return nodes[source(i)].layer->isNumber; }
+	bool isPicture(int i) const { checkLayer(i); return nodes[source(i)].layer->isPicture; }
+	smartMemory<float> numbers(int i) const { checkLayer(i); return nodes[source(i)].layer->numbers(); }
+	smartMemory<uchar4> picture(int i) const { checkLayer(i); return nodes[source(i)].layer->picture(); }
+
+	// how long a stage took in the last run, on its GPU, with copying its input from another one.
+	// 0 is the whole pipeline: with several GPUs, the one that took longest. waits for the stage
 	float milliseconds(int i = 0) const
 	{
 		checkLayer(i);
-		return smartDetail::Mark::milliseconds(marks[i == 0 ? 0 : i - 1], i == 0 ? marks.back() : marks[i]);
+		if (i > 0) return nodes[i].timed ? between(i, i) : 0;
+		float longest = 0;
+		for (int gpu = 0; gpu < smartDeviceCount() || gpu == 0; gpu++)
+		{
+			int first = -1, end = -1;
+			for (int k = 0; k < (int)nodes.size(); k++) if (nodes[k].timed && nodes[k].end.device == gpu) { if (first < 0) first = k; end = k; }
+			if (first >= 0 && between(first, end) > longest) longest = between(first, end);
+		}
+		return longest;
 	}
 
-	// writes every layer of the last run to a folder: 00_input.png, 01_blur.png..., and layers.txt with their values.
+	// all layers in one picture, for smartSave or a window. their order is that of the layers, row by row
+	smartMemory<uchar4> overview(int w, int h) const
+	{
+		checkLayer(0);
+		const smartDetail::Overview places = placesFor(w, h);
+		smartOnDevice on(device >= 0 ? device : nodes[0].layer->device());
+		auto all = smartOwn<uchar4>(w, h);
+		smartFill(all, make_uchar4(16, 16, 16, 255));
+		for (int i = 0; i < (int)nodes.size(); i++)
+		{
+			if (isPicture(i)) thumbnail(picture(i), all, places, i, smartDetail::Range{0, 1});
+			else if (isNumber(i))
+			{
+				const smartStats s = nodes[source(i)].layer->measure();
+				thumbnail(numbers(i), all, places, i, smartDetail::Range{(float)s.low, (float)s.high});
+			}
+		}
+		return all;
+	}
+	smartDetail::Overview placesFor(int w, int h) const
+	{
+		smartSize n[4];
+		nodes[0].layer->shape(n);
+		return smartDetail::Overview((int)nodes.size(), w, h, (double)n[0] / (double)n[1] > 4 ? 4 : (double)n[0] / (double)n[1] < 0.25 ? 0.25 : (double)n[0] / (double)n[1]);
+	}
+
+	// how the stages are connected, in the language of Graphviz: dot -Tpng pipeline.dot -o pipeline.png
+	std::string graph() const
+	{
+		std::string text = "digraph pipeline {\n	rankdir=LR;\n	node [shape=box, style=rounded, fontname=\"sans-serif\"];\n";
+		char line[400];
+		for (size_t i = 0; i < nodes.size(); i++)
+		{
+			const Node &node = nodes[i];
+			smartSize n[4];
+			nodes[source((int)i)].layer->shape(n);
+			char size[120] = "", time[40] = "", place[40] = "";
+			if (ran) snprintf(size, sizeof(size), "\\n%lld x %lld x %lld %s", (long long)n[0], (long long)n[1], (long long)(n[2] * n[3]), node.layer->typeName);
+			else snprintf(size, sizeof(size), "\\n%s", node.layer->typeName);
+			if (ran && node.timed) snprintf(time, sizeof(time), "\\n%.3f ms", milliseconds((int)i));
+			if (node.device >= 0) snprintf(place, sizeof(place), " on GPU %d", node.device);
+			std::string name;
+			for (const char *c = node.name; *c; c++) { if (*c == '"' || *c == '\\') name += '\\'; name += *c; }
+			snprintf(line, sizeof(line), "	n%d [label=\"%s%s%s%s%s\"%s];\n", (int)i, name.c_str(), size, time, place, node.enabled ? "" : "\\n(off)", node.step ? "" : ", style=filled");
+			text += line;
+			for (int from : node.reads) { snprintf(line, sizeof(line), "	n%d -> n%d;\n", from, (int)i); text += line; }
+		}
+		return text + "}\n";
+	}
+
+	// writes every layer of the last run to a folder: 00_input.png, 01_blur.png..., layers.txt with their values and pipeline.dot, the graph.
 	// without a range, each picture uses its own smallest and largest values
 	void save(const char *folder, float low = NAN, float high = NAN, smartColors colors = smartGray) const
 	{
@@ -304,10 +754,16 @@ public:
 		mkdir(folder, 0777);
 #endif
 		char path[1024];
+		snprintf(path, sizeof(path), "%s/pipeline.dot", folder);
+		FILE *dot = fopen(path, "w");
+		if (dot == NULL) smartFail("cannot write to the folder %s", folder);
+		const std::string text = graph();
+		const bool written = fwrite(text.data(), 1, text.size(), dot) == text.size();
+		if (fclose(dot) != 0 || !written) smartFail("cannot write to the folder %s", folder);
 		snprintf(path, sizeof(path), "%s/layers.txt", folder);
 		FILE *table = fopen(path, "w");
 		if (table == NULL) smartFail("cannot write to the folder %s", folder);
-		fprintf(table, "%-24s %10s %14s %14s %14s %10s\n", "layer", "ms", "smallest", "largest", "average", "NaN or inf");
+		fprintf(table, "%-24s %10s %14s %14s %14s %10s  %s\n", "layer", "ms", "smallest", "largest", "average", "NaN or inf", "reads");
 		try
 		{
 			for (int i = 0; i <= size(); i++)
@@ -315,15 +771,38 @@ public:
 				char file[64];
 				snprintf(file, sizeof(file), "%s", name(i));
 				for (char *c = file; *c; c++) if (!isalnum((unsigned char)*c) && *c != '-') *c = '_';
-				smartMemory<T> data = layer(i);
-				smartStats s = smartMeasure(data);
-				fprintf(table, "%02d_%-21s %10.4f %14.6g %14.6g %14.6g %10lld%s\n", i, file, i == 0 ? 0.0f : milliseconds(i), s.low, s.high, s.mean, s.bad, enabled(i) ? "" : "  (off)");
+				std::string from;
+				for (int k : nodes[i].reads) from += (from.empty() ? "" : ", ") + std::string(name(k));
+				if (!enabled(i)) from += "  (off)";
+				const smartStats s = nodes[source(i)].layer->measure();
+				const float ms = i == 0 ? 0.0f : milliseconds(i);
+				if (isNumber(i)) fprintf(table, "%02d_%-21s %10.4f %14.6g %14.6g %14.6g %10lld  %s\n", i, file, ms, s.low, s.high, s.mean, (long long)s.bad, from.c_str());
+				else fprintf(table, "%02d_%-21s %10.4f %14s %14s %14s %10s  %s\n", i, file, ms, nodes[source(i)].layer->typeName, "", "", "", from.c_str());
 				snprintf(path, sizeof(path), "%s/%02d_%s.png", folder, i, file);
-				smartSave(data.sizeZ() * data.sizeW() > 1 ? smartTiles(data) : std::move(data), path, low == low ? low : (float)s.low, high == high ? high : (float)s.high, colors);
+				if (isPicture(i)) smartSave(flat(picture(i)), path);
+				else if (isNumber(i)) smartSave(flat(numbers(i)), path, low == low ? low : (float)s.low, high == high ? high : (float)s.high, colors);
 			}
 		}
 		catch (...) { fclose(table); throw; }
 		if (fclose(table) != 0) smartFail("cannot write to the folder %s", folder);
+	}
+
+private:
+	float between(int first, int end) const { return smartDetail::Mark::milliseconds(nodes[first].after < 0 ? *nodes[first].begin.mark : *nodes[nodes[first].after].end.mark, *nodes[end].end.mark); }
+	template <typename U> static smartMemory<U> flat(smartMemory<U> data) { return data.sizeZ() * data.sizeW() > 1 ? smartTiles(data) : std::move(data); }
+	static void smartFill(smartMemory<uchar4> &picture, uchar4 color) { picture = std::vector<uchar4>((size_t)picture.size(), color); }
+	template <typename U> static void thumbnail(smartMemory<U> data, const smartMemory<uchar4> &all, const smartDetail::Overview &places, int i, smartDetail::Range range)
+	{
+		smartMemory<U> tiles = flat(std::move(data)), here;
+		const smartMemory<U> *shown = &tiles;
+		if (tiles.device() != all.device()) { smartOnDevice on(all.device()); here = tiles; shown = &here; }
+		smartSize w = places.w - smartDetail::Overview::GAP, h = places.h - smartDetail::Overview::TITLE - smartDetail::Overview::GAP;
+		if (w < 1 || h < 1) return;
+		const double shape = (double)shown->sizeX() / (double)shown->sizeY();
+		if (shape < 20 && shape > 0.05) { if (w > h * shape) w = (smartSize)(h * shape + 0.5); else h = (smartSize)(w / shape + 0.5); } // long rows fill their place
+		if (w < 1) w = 1;
+		if (h < 1) h = 1;
+		smartLaunch(smartDetail::thumbnailKernel<U>, smartShape(w, h), *shown, all, places.x(i), places.y(i) + smartDetail::Overview::TITLE, w, h, range, smartHeat);
 	}
 };
 

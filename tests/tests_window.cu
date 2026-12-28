@@ -97,6 +97,19 @@ int main()
 		other.show(shapes, 0, 1);
 		image = other.image();
 		CHECK(image.size() == 16 && same(image[0], make_uchar4(0, 0, 0, 255)) && same(image[2], make_uchar4(255, 255, 255, 255)) && same(image[13], make_uchar4(255, 255, 255, 255)));
+		smartPipeline<float> graph; // branches, other types and pictures
+		auto numbers = graph.add("whole", [](const smartMemory<float> &in, smartMemory<int> &out) { out = std::vector<int>((size_t)in.size(), 3); });
+		graph.add("picture", [](const smartMemory<int> &in, const smartMemory<float> &, smartMemory<uchar4> &out) { out = std::vector<uchar4>((size_t)in.size(), make_uchar4(1, 2, 3, 255)); }, numbers, graph.input());
+		graph.run(first);
+		smartWindow another(64, 64, "test", false);
+		another.show(graph);
+		CHECK(same(another.image()[0], make_uchar4(1, 2, 3, 255)));
+		another.showAll(graph);
+		CHECK(another.image().size() == 64 * 64);
+		graph.add("pairs", [](const smartMemory<uchar4> &, smartMemory<float2> &out) { (void)out; });
+		graph.run(first);
+		smartWindow third(64, 64, "test", false);
+		third.show(graph); // cannot be shown: a message
 		window.label("");
 
 		auto cube = smartOwn<float>(4, 4, 4);

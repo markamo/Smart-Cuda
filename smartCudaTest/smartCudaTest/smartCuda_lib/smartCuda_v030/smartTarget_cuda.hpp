@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cuda_runtime.h>
+#include <vector>
 #if __has_include(<nvtx3/nvToolsExt.h>)
 #include <nvtx3/nvToolsExt.h>
 #define SMART_LABELS
@@ -135,6 +136,9 @@ namespace smartDetail
 		Mark &operator=(const Mark &) = delete;
 
 		void record() { cudaEventRecord(event); }
+		// later work on the current GPU starts after this mark, which can be on another GPU. the CPU does not wait
+		void hold(cudaStream_t stream = NULL) const { smartCheck(cudaStreamWaitEvent(stream, event, 0), "waiting for another GPU"); }
+		void record(cudaStream_t stream) { smartCheck(cudaEventRecord(event, stream), "marking a copy"); }
 		// waits for the later one
 		static float milliseconds(const Mark &first, const Mark &last)
 		{
@@ -144,6 +148,23 @@ namespace smartDetail
 			return result;
 		}
 	};
+
+	// from another GPU to the current one, after "ready" on the other GPU and after the work so far on this one.
+	// "arrived" marks the end. on the default stream, the copy would wait for everything on both GPUs,
+	// so that they could not work at the same time. the copies have a stream of their own, which only waits for marks
+	inline void copyFromDevice(void *to, const void *from, int device, size_t bytes, const Mark &ready, Mark &arrived)
+	{
+		static thread_local std::vector<cudaStream_t> streams; // one for each GPU, kept until the program ends
+		const int here = currentDevice();
+		if ((int)streams.size() <= here) streams.resize(here + 1, NULL);
+		if (streams[here] == NULL) smartCheck(cudaStreamCreateWithFlags(&streams[here], cudaStreamNonBlocking), "preparing copies to GPU %d", here);
+		arrived.record();              // earlier kernels here may still read the old copy
+		arrived.hold(streams[here]);
+		ready.hold(streams[here]);
+		smartCheck(cudaMemcpyPeerAsync(to, here, from, device, bytes, streams[here]), "copying data from GPU %d", device);
+		arrived.record(streams[here]);
+		arrived.hold();                // later kernels here wait for the copy
+	}
 
 	// names in the NVIDIA profilers
 	inline void beginLabel(const char *name)
