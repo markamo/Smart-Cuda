@@ -5,6 +5,7 @@
 A new, small core in `smartCuda_030.h`, which can be used together with v0.2.1. Needs C++17.
 
 - Pipelines with branches and joins: `add` returns a layer that other stages can read. Layers can have different types, and there can be several inputs: `p.input<int>("name")` and `p.set`.
+- `p.knob`: numbers that you can turn while a pipeline runs. `p.alternative` and `p.choose`: several versions of a stage. `p.settings`, `p.use`, `p.saveSettings` and `p.loadSettings` keep them, and `p.compare` runs two of them on the same input. All with keys in `window.show(p)`.
 - `p.sync()`, `p.wait()` and `p.useDevice("stage", gpu)`: stages on several GPUs at the same time. `p.graph()` draws the plan with Graphviz, and `p.overview(w, h)` all layers in one picture.
 - `window.showAll(p)`, or the key A in `window.show(p)`: all layers at once.
 - Two layers of a pipeline cannot have the same name any more.

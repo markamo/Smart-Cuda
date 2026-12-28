@@ -397,6 +397,27 @@ window.show(p.layer(map));
 
 The picture is made by the [rivers example](examples/rivers.cu), from real elevation data. Without a file it makes up a terrain. Hold the mouse button to build a dam: a lake grows behind it, and the river finds another way. [Lesson 11](tutorials/11_rivers.md) explains it, with a dictionary for GStreamer users.
 
+### Turn it while it runs
+![The average on the left and the median on the right of a divider, with two knobs](docs/tuning.png)
+
+Which radius is best? Is the median better than the average? Do not compile again for each try:
+```C++
+auto radius = p.knob("radius", 3, 0, 20);          // a number that you can turn
+p.add("blur", blur, radius);
+p.alternative("blur", "median", median, radius);   // another kernel for the same stage
+```
+In `window.show(p)`:
+
+| Key | |
+|---|---|
+| up, down | turn the knob, ten times as far with shift. Tab: the next knob. R: back to its start |
+| V | the next version of the stage |
+| K | keeps the settings, and compares them with what you try next: before on the left, now on the right, with the largest difference and both times |
+| space | shows the difference on top of the data |
+| S | saves the pictures, and the settings |
+
+Both sides are computed from **the same frame**, also if the input moves. `p.loadSettings("snapshot_1/settings.txt")` loads what you found. It works without a window too, for example in a test: `p.compare(before, "edges").largest`.
+
 ### A neural network, from the inside
 ![A drawn 3, what each layer of the network finds in it, and the answer](docs/digits.png)
 

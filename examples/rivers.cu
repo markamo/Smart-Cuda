@@ -219,7 +219,7 @@ struct Rivers
 		lakes = p.add("lakes", depth, filled, land);
 		direction = p.add("direction", findDirection, filled, cell);
 		water = p.add("water", [](const Places &d, const Numbers &rain, Numbers &out) { collect(d, rain, out); }, direction, rain);
-		auto rivers = p.add("rivers", findRivers, water, smallestRiver);
+		auto rivers = p.add("rivers", findRivers, water, p.knob("smallest river", smallestRiver, 1, 20 * smallestRiver, smallestRiver / 10));
 		ends = p.add("catchments", [](const Places &in, Places &out) { findEnds(in, out); }, direction);
 		map = p.add("map", drawMap, land, light, lakes, rivers, ends, settings);
 	}
@@ -401,7 +401,7 @@ try
 	}
 
 	printf("hold the left mouse button to build a wall or to dig, and watch the rivers change\n"
-		"W wall or dig   B catchments   P the pipeline: A all layers, arrow keys for one   C back to the start   Escape closes\n");
+		"W wall or dig   B catchments   P the pipeline: A all layers, left and right for one, up and down for the size of the smallest river   C back to the start   Escape closes\n");
 	smartWindow window(land.sizeX() == land.sizeY() ? 900 : 1080, land.sizeX() == land.sizeY() ? 900 : 720, "Smart CUDA rivers");
 	bool dig = false, inside = false, held = false;
 	float lastX = 0, lastY = 0;
