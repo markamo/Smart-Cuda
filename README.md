@@ -553,7 +553,7 @@ target_compile_features(app PRIVATE cxx_std_17 cuda_std_17)
 | `smartCuda_lib/smartCuda_algorithms.h` | the same, and sorting, sums and scans. Compiles slower |
 | `smartCuda_lib/smartCuda_window.h` | the same as the first, and live windows |
 
-**On a Mac (experimental):** [CuMetal](https://github.com/Lulzx/cuda-metal) compiles CUDA for Apple GPUs. On a Mac mini with an M4 and CuMetal 0.9.5, memory, kernels, `smartFor`, atomics and small pipelines work. Drawing does not compile yet, and `p.resize` gave wrong results for some shapes with the standard `double` of CuMetal, which has about 48 bits. `--fp64=ieee64` is exact, but slower.
+**On a Mac (experimental):** [CuMetal](https://github.com/Lulzx/cuda-metal) compiles CUDA for Apple GPUs. On a Mac mini with an M4 and CuMetal 0.9.5, memory, kernels, `smartFor`, atomics, small pipelines and the algorithms work. Drawing does not compile yet, and `p.resize` gave wrong results for some shapes with the standard `double` of CuMetal, which has about 48 bits. `--fp64=ieee64` is exact, but slower.
 ```
 brew install lulzx/tap/cumetal
 cumetalc -std=c++17 -O3 --fp64=ieee64 -DNDEBUG -IsmartCudaTest/smartCudaTest app.cu -o app
@@ -582,7 +582,7 @@ CuMetal is a project of others. Check your results, for example against the CPU 
 * **v0.2.1** has the API of 2014, with `smartArray` and `smartArrayWrapper`. It is still included and tested: see [its own page](docs/v0.2.md), and [how to switch to v0.3](blackbook/7_from_v0.2.md).
 * [CHANGELOG.md](CHANGELOG.md) tells what changed in each version.
 
-Only for NVIDIA GPUs and the CPU. Texture, surface and shared memory have no wrapper, but you can use them in your kernels as usual. It has few users so far, so please report what does not work.
+For NVIDIA GPUs and the CPU. Apple GPUs are [experimental](#use-it-in-your-project). Texture, surface and shared memory have no wrapper, but you can use them in your kernels as usual. It has few users so far, so please report what does not work.
 
 ### Features under consideration for future releases
 - [-] Live visualization of GPU data (heatmaps, contours, 3D points and volumes done; line plots to do)
