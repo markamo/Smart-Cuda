@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: what the library runs on
+ *  SMART CUDA 0.3.2: what the library runs on
  *
  *  nvcc compiles for NVIDIA GPUs, and any other C++ compiler for the CPU. Everything that depends on
  *  this is in smartTarget_cuda.hpp and smartTarget_cpu.hpp, and for windows in the files with _gl.

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: running on the CPU, without CUDA. Included by smartTarget.hpp
+ *  SMART CUDA 0.3.2: running on the CPU, without CUDA. Included by smartTarget.hpp
  *
  *      g++ -std=c++17 -O3 -march=native -fopenmp -x c++ program.cu
  *

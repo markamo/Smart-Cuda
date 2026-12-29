@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: live view of GPU data
+ *  SMART CUDA 0.3.2: live view of GPU data
  *
  *      smartWindow window(800, 800, "heat");
  *      while (window.isOpen()) { ...compute...; window.show(grid); }

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: starting kernels without choosing blocks and threads
+ *  SMART CUDA 0.3.2: starting kernels without choosing blocks and threads
  *
  *      smartCompute add(smartView<float> a, smartView<float, smartWrite> b)
  *      {

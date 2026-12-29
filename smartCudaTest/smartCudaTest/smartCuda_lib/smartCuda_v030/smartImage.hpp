@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: looking at data without a window
+ *  SMART CUDA 0.3.2: looking at data without a window
  *
  *      smartSave(a, "a.png");          // 1D or 2D data as a picture
  *      smartStats s = smartMeasure(a); // s.low, s.high, s.mean, s.bad
