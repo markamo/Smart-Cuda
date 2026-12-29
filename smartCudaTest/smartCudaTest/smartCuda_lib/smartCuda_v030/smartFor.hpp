@@ -277,13 +277,13 @@ SMART_END
 #define SMART_NAMES(...) SMART_CHOOSE(__VA_ARGS__, SMART_NAMES8, SMART_NAMES7, SMART_NAMES6, SMART_NAMES5, SMART_NAMES4, SMART_NAMES3, SMART_NAMES2, SMART_NAMES1, )(__VA_ARGS__)
 
 #define SMART_FOR(place, anywhere, words, i, n, ...) smartDetail::loopOver<1, anywhere>(place, smartDetail::Steps(n), __VA_ARGS__) = \
-	[=] words ([[maybe_unused]] smartSize i SMART_NAMES(__VA_ARGS__))
+	[=] words (smartSize i [[maybe_unused]] SMART_NAMES(__VA_ARGS__))
 #define SMART_FOR2D(place, anywhere, words, i, j, nx, ny, ...) smartDetail::loopOver<2, anywhere>(place, smartDetail::Steps(nx, ny), __VA_ARGS__) = \
-	[=] words ([[maybe_unused]] smartSize i, [[maybe_unused]] smartSize j SMART_NAMES(__VA_ARGS__))
+	[=] words (smartSize i [[maybe_unused]], smartSize j [[maybe_unused]] SMART_NAMES(__VA_ARGS__))
 #define SMART_FOR3D(place, anywhere, words, i, j, k, nx, ny, nz, ...) smartDetail::loopOver<3, anywhere>(place, smartDetail::Steps(nx, ny, nz), __VA_ARGS__) = \
-	[=] words ([[maybe_unused]] smartSize i, [[maybe_unused]] smartSize j, [[maybe_unused]] smartSize k SMART_NAMES(__VA_ARGS__))
+	[=] words (smartSize i [[maybe_unused]], smartSize j [[maybe_unused]], smartSize k [[maybe_unused]] SMART_NAMES(__VA_ARGS__))
 #define SMART_FOR4D(place, anywhere, words, i, j, k, w, nx, ny, nz, nw, ...) smartDetail::loopOver<4, anywhere>(place, smartDetail::Steps(nx, ny, nz, nw), __VA_ARGS__) = \
-	[=] words ([[maybe_unused]] smartSize i, [[maybe_unused]] smartSize j, [[maybe_unused]] smartSize k, [[maybe_unused]] smartSize w SMART_NAMES(__VA_ARGS__))
+	[=] words (smartSize i [[maybe_unused]], smartSize j [[maybe_unused]], smartSize k [[maybe_unused]], smartSize w [[maybe_unused]] SMART_NAMES(__VA_ARGS__))
 
 #define smartFor(i, n, ...) SMART_FOR(smartGpu, false, __device__, i, n, __VA_ARGS__)
 #define smartFor2D(i, j, nx, ny, ...) SMART_FOR2D(smartGpu, false, __device__, i, j, nx, ny, __VA_ARGS__)

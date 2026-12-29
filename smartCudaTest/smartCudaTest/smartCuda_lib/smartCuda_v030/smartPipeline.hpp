@@ -157,7 +157,9 @@ namespace smartDetail
 	{
 		const smartSize i = smartX();
 		if (i >= now.size()) return;
-		const double d = apart(before[i], now[i]);
+		double d;
+		if constexpr (std::is_arithmetic<T>::value) d = apart((double)+before[i], (double)+now[i]); // +: see scanGroup
+		else d = apart(before[i], now[i]);
 		difference[i] = (float)d;
 		different[i] = d == 0 ? 0.0f : 1.0f;
 	}
