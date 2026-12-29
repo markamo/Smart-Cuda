@@ -146,8 +146,8 @@ namespace smartDetail
 		if (i < out.size()) out[i] = (float)in[i];
 	}
 
-	smartAnywhere double apart(double a, double b) { return a == b || (a != a && b != b) ? 0 : a > b ? a - b : b - a; }
-	smartAnywhere double apart(uchar4 a, uchar4 b)
+	inline smartAnywhere double apart(double a, double b) { return a == b || (a != a && b != b) ? 0 : a > b ? a - b : b - a; }
+	inline smartAnywhere double apart(uchar4 a, uchar4 b)
 	{
 		const double x = apart((double)a.x, (double)b.x), y = apart((double)a.y, (double)b.y), z = apart((double)a.z, (double)b.z);
 		return x > y ? (x > z ? x : z) : (y > z ? y : z);
