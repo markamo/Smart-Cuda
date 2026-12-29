@@ -253,6 +253,7 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Fluid](examples/fluid.cu) | `./build/fluidExample`: stir it with the mouse | no cell gains or loses fluid |
 | [Particles](examples/particles.cu) | `./build/particlesExample`: 31 944 balls, G tips the box | the grid finds the same collisions as comparing all pairs |
 | [Mandelbrot](examples/mandelbrot.cu) | `./build/mandelbrotExample`: hold the mouse button to fly in | `benchmark` compares the CPU and the GPU |
+| [Pi](examples/pi.cu) | `./build/piExample`: random points fill a square, and a graph shows how slowly the error shrinks. R tries again | `check` compares it with a normal loop and with the theory |
 | [Heat](examples/heat.cu) | `./build/heatExample`: add heat with the mouse | |
 | [Volume](examples/volume.cu), [contours](examples/contours.cu) | `./build/volumeExample`, `./build/contoursExample` | |
 | [Rivers](examples/rivers.cu) | `./build/riversExample`: build a dam with the mouse, and the rivers find another way | `check` compares every cell with exact methods for one core |

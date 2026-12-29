@@ -1,5 +1,9 @@
 # Changelog
 
+## Next version
+
+- `examples/pi.cu`: pi from random points, live, with a graph of the error and what the theory expects.
+
 ## 0.3.2 (29 December 2026)
 
 Tested on Linux with GCC and CUDA 12.0. Not yet tested on Windows.
