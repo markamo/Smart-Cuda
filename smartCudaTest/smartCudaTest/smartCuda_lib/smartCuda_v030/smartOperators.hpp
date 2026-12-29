@@ -328,7 +328,7 @@ namespace smartDetail
 				{
 					const double share = x.weight(a) * y.weight(b) * z.weight(c) * w.weight(d);
 					const T v = in(x.index(a), y.index(b), z.index(c), w.index(d));
-					if (share > 0 && !isMissing(v)) { sum += share * (double)v; weights += share; }
+					if (share > 0 && !isMissing(v)) { sum += share * (double)+v; weights += share; }
 				}
 				if constexpr (std::is_integral<T>::value) result = (T)std::floor(sum / weights + 0.5);
 				else result = weights > 0 ? (T)(sum / weights) : (T)NAN;

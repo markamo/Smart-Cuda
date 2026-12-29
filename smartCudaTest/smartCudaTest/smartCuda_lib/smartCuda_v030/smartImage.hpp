@@ -48,7 +48,7 @@ namespace smartDetail
 		__shared__ smartStats parts[256];
 		smartStats mine;
 		mine.clear();
-		for (smartSize i = smartX(); i < data.size(); i += (smartSize)gridDim.x * blockDim.x) mine.add((double)data[i]);
+		for (smartSize i = smartX(); i < data.size(); i += (smartSize)gridDim.x * blockDim.x) mine.add((double)+data[i]); // +: see scanGroup
 		parts[threadIdx.x] = mine;
 		for (unsigned int half = blockDim.x / 2; half > 0; half /= 2)
 		{

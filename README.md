@@ -553,6 +553,13 @@ target_compile_features(app PRIVATE cxx_std_17 cuda_std_17)
 | `smartCuda_lib/smartCuda_algorithms.h` | the same, and sorting, sums and scans. Compiles slower |
 | `smartCuda_lib/smartCuda_window.h` | the same as the first, and live windows |
 
+**On a Mac (experimental):** [CuMetal](https://github.com/Lulzx/cuda-metal) compiles CUDA for Apple GPUs. On a Mac mini with an M4 and CuMetal 0.9.5, memory, kernels, `smartFor`, atomics and small pipelines work. Drawing does not compile yet, and `p.resize` gave wrong results for some shapes with the standard `double` of CuMetal, which has about 48 bits. `--fp64=ieee64` is exact, but slower.
+```
+brew install lulzx/tap/cumetal
+cumetalc -std=c++17 -O3 --fp64=ieee64 -DNDEBUG -IsmartCudaTest/smartCudaTest app.cu -o app
+```
+CuMetal is a project of others. Check your results, for example against the CPU version. In kernels of your own, it loses the minus sign when a `short` becomes a `double`: write `(double)(int)v`.
+
 **In code that exists already:** you can start with one function. `smartBorrow(pointer, n)` uses memory of the old code and never frees it, and `a.data()` gives a pointer to any CUDA library.
 
 ## When something goes wrong

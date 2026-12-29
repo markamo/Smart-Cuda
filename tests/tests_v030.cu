@@ -318,6 +318,10 @@ static void testMeasure()
 	}
 	auto b = smartOwn<float>(4);
 	b = {NAN, 2, INFINITY, 4};
+	auto small = smartOwn<short>(3); // negative ones too
+	small = {-5, 2, -7};
+	const smartStats t = smartMeasure(small);
+	CHECK(t.low == -7 && t.high == 2 && t.sum == -10);
 	smartStats s = smartMeasure(b);
 	CHECK(s.low == 2 && s.high == 4 && s.mean == 3 && s.bad == 2 && s.count == 2);
 }
