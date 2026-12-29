@@ -1,7 +1,11 @@
 # Changelog
 
-## Next version
+## 0.3.2 (29 December 2026)
 
+Tested on Linux with GCC and CUDA 12.0. Not yet tested on Windows. First published with only the fix, and again later on the same day with everything below.
+
+- Fixed: a program of two or more files that include Smart CUDA did not link ("multiple definition of `apart`", or of `dividePictures` with `smartCuda_window.h`). This was wrong in 0.3.1 and in 0.3.0.
+- A test with two files, for the GPU and for the CPU.
 - `smartPage`: ready-made charts, maps and 3D views, several next to each other, live in a window or saved as a picture. `scatter`, `line`, `band`, `bars`, `histogram`, `level`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain` with water, groundwater and layers below ground, `mesh`, `surface`, `streamlines`, `arrows`, and `picture` for your own drawing. Moving, zooming, turning and flying are the same everywhere, and every key can be changed with `page.key(...)`. `page.explore(volume)` shows a scan from three sides and in 3D.
 - `page.update(now, next)` swaps two arrays, and everything on the page that shows them follows. `page.update("name", data)` gives one layer new data. So a page is declared once, before the loop.
 - `area(x, y)` shades the area under a line. `.opacity(0.2f)`, `.sameColor()` and `.color(...)` right after any chart. The pi example shows with three shades how far off an estimate usually is.
@@ -22,13 +26,6 @@
 - `examples/blocks.cu`: a histogram that is 7 to 18 times faster with shared memory, and a blur that is 1.8 times faster. On the CPU, the histogram is 13 to 70 times faster.
 - `smartTexture`: reads between the elements of 1D, 2D and 3D data, with blending and four kinds of edges, in kernels and in `smartFor`. On the GPU with its texture hardware, and on the CPU.
 - `examples/map.cu`: a terrain that you turn and zoom, live. Its benchmark: rays through a volume are 2.9 times faster with a texture than with normal code.
-
-## 0.3.2 (29 December 2026)
-
-Tested on Linux with GCC and CUDA 12.0. Not yet tested on Windows.
-
-- Fixed: a program of two or more files that include Smart CUDA did not link ("multiple definition of `apart`", or of `dividePictures` with `smartCuda_window.h`). This was wrong in 0.3.1 and in 0.3.0.
-- A test with two files, for the GPU and for the CPU.
 
 ## 0.3.1 (28 December 2026)
 
