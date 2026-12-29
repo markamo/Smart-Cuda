@@ -1,7 +1,8 @@
 // Finds the outlines of moving cells in a noisy camera picture, live, and lets you look inside every stage.
 //
 //     pipelineExample                  opens the window. the keys are printed when it starts
-//     pipelineExample 60 snapshots     runs 60 frames without a window and saves all layers to a folder
+//     pipelineExample 60 snapshots     runs 60 frames without a window and saves all layers to a folder,
+//                                     with a picture of the whole process
 #include "smartCuda_lib/smartCuda_window.h"
 
 // a made-up camera: soft bright cells drifting around, with a lot of noise
@@ -97,7 +98,9 @@ try
 			smartLaunch(camera, picture.shape(), picture, frame);
 			p.run(picture);
 		}
-		p.save(argc > 2 ? argv[2] : "snapshots");
+		const std::string folder = argc > 2 ? argv[2] : "snapshots";
+		p.save(folder.c_str());
+		smartSave(p, (folder + "/process.png").c_str());
 		return 0;
 	}
 
@@ -105,6 +108,7 @@ try
 		"left and right   another layer\n"
 		"space            divider, or the layer on top of the input\n"
 		"A                all layers at once\n"
+		"W                the whole process as boxes and arrows. a click on a box shows it alone\n"
 		"D                switches the layer off and on\n"
 		"up and down      turn a knob, faster with shift. tab: the next knob. R: back to its start\n"
 		"V                another version of the layer: blur, or median\n"
@@ -113,13 +117,17 @@ try
 		"P                pauses\n"
 		"Escape           closes the window\n");
 	smartWindow window(960, 720, "Smart CUDA pipeline");
-	bool paused = false;
+	smartPage page;
+	page[0].pipeline(p);
+	bool paused = false, whole = false;
 	for (int frame = 0; window.isOpen();)
 	{
 		if (window.pressed(GLFW_KEY_P)) paused = !paused;
+		if (window.pressed(GLFW_KEY_W)) whole = !whole;
 		if (!paused) smartLaunch(camera, picture.shape(), picture, frame++);
 		p.run(picture);
-		window.show(p);
+		if (whole) { window.label(""); window.show(page); }
+		else window.show(p);
 	}
 }
 catch (const std::exception &e)

@@ -84,6 +84,30 @@ smartForOn(smartOrderCheck, i, n, a) { a[i] += 0; };     // is this loop safe?
 smartForOn(smartGroups(4), i, n, a) { if (i >= 4) a[i] = a[i - 4] + 1; };
 ```
 
+## Threads that work together
+<!-- code
+auto a = smartOwn<float>(1000), out = smartOwn<float>(1000);
+smartFor(i, 1000, a) { a[i] = (float)i; };
+---
+CHECK(out.get(0) == 1 && out.get(255) == 255 && out.get(256) == 257);
+-->
+```C++
+smartCompute toTheNext(smartView<float> a, smartView<float, smartWrite> out)
+{
+	smartShared float part[256];                         // one for each block. constant size, not zeroed
+	smartCarry<float> mine;                              // one for each thread, for all parts
+	smartTogether { mine = smartX() < a.size() ? a[smartX()] : 0; part[smartXlocal()] = mine; };
+	smartTogether                                        // starts when all threads of the block are done with the part before
+	{
+		if (smartX() >= out.size()) return;              // ends this part, for this thread
+		const float next = part[(smartXlocal() + 1) % smartXblockSize()];
+		out[smartX()] = next > mine ? next : mine;
+	};
+}
+smartLaunchBlocks(toTheNext, a.size(), 256, a, out);     // or {w, h}, {16, 16}. at most 1024 threads in a block
+```
+`smartX()` is the position in all, `smartXlocal()` in the block, and `smartXblock()` says which block. Also with Y and Z.
+
 ## Sums, sorting and scans
 <!-- code
 auto a = smartOwn<float>(100), b = smartOwn<float>(100);
@@ -127,6 +151,26 @@ while (window.isOpen())
 	window.label("text in the corner");
 	if (window.pressed(GLFW_KEY_SPACE)) window.saveWindow("a.png");
 }
+```
+
+### Charts and views, side by side
+<!-- code
+auto day = smartOwn<float>(50), flow = smartOwn<float>(50);
+smartFor(i, 50, day, flow) { day[i] = (float)i; flow[i] = 2.0f * i; };
+auto density = smartOwn<float>(8, 8, 8), land = smartOwn<float>(16, 16), lake = smartOwn<float>(16, 16);
+smartFor2D(i, j, 16, 16, land, lake) { land(i, j) = sinf(i * 0.5f) + j * 0.1f; lake(i, j) = 0.5f; };
+---
+CHECK(page.key(smartFlyForward) == 'I' && page.key(smartFlyBack) == 'S' && page[0].isShown("flow"));
+-->
+```C++
+smartPage page(2, 2);                                  // 2 columns, 2 rows
+page[0].title("Flow").axes("day", "m3/s").line(day, flow, "flow");
+page[1].histogram(flow, 20);                           // or scatter, area, band, bars, image, contours, slice
+page[2].volume(density, smartSurface, 0.5f);           // or points, balls
+page[3].terrain(land).water(lake);                     // or groundwater, below, paint
+page.update("flow", day, flow);                        // new data. page.update(now, next) swaps, and the page follows
+page.key(smartFlyForward, 'I');                        // your own key. the others keep theirs
+smartSave(page, "page.png", 1400, 900);                // in a window: window.show(page);
 ```
 
 ## Measuring and checking

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: drawing 3D points, 3D volumes and contours
+ *  SMART CUDA 0.3.2: drawing 3D points, 3D volumes and contours
  *
  *      smartCamera camera;                                      // looks at a scene from -1 to 1
  *      auto picture = smartDrawPoints(points, 800, 600, camera);  // points: float3 or float4 with x, y, z

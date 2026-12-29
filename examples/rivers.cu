@@ -392,6 +392,7 @@ try
 		rivers.run(land, rain);
 		rivers.p.save(argv[2]);
 		smartSave(rivers.p.overview(1500, 900), (std::string(argv[2]) + "/overview.png").c_str());
+		smartSave(rivers.p, (std::string(argv[2]) + "/process.png").c_str()); // boxes and arrows
 		settings.catchments = 1;
 		rivers.settings = {settings};
 		rivers.p.run();

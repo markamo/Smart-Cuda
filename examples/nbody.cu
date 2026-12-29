@@ -153,20 +153,30 @@ try
 		return 0;
 	}
 
-	smartWindow window(1100, 800, "Smart CUDA n-body");
-	window.camera = camera;
+	smartWindow window(1400, 800, "Smart CUDA n-body");
+	smartPage page(3, 1);
+	std::vector<float> step, change;
+	page[0].span(2).points(galaxies.bodies, galaxies.galaxy, 0.008f, "galaxies").camera = camera;
+	page[2].title("Is it right? The energy must stay").axes("step", "changed by (%)").line(step, change, "energy");
+	const double start = galaxies.energy();
 	bool paused = false;
 	while (window.isOpen())
 	{
 		if (window.pressed(GLFW_KEY_SPACE)) paused = !paused;
-		if (window.pressed(GLFW_KEY_R)) galaxies = Galaxies(n);
+		if (window.pressed(GLFW_KEY_R)) { galaxies = Galaxies(n); step.clear(); change.clear(); page.update("galaxies", galaxies.bodies, galaxies.galaxy); }
 		smartTimer timer;
 		if (!paused) galaxies.step(3);
 		char text[100];
-		snprintf(text, sizeof(text), "%d bodies\n%.1f ms for 3 steps", n, timer.milliseconds());
-		window.label(text);
-		if (!paused) window.camera.yaw += 0.002f;
-		window.showPoints(galaxies.bodies, galaxies.galaxy, 0.008f, 0.9f, 0, 1);
+		snprintf(text, sizeof(text), "%d bodies, %.1f ms for 3 steps", n, timer.milliseconds());
+		if (!paused)
+		{
+			step.push_back(step.empty() ? 3.0f : step.back() + 3);
+			change.push_back((float)(100 * (galaxies.energy() / start - 1)));
+			page[0].camera.yaw += 0.002f;
+		}
+		page[0].title(text);
+		page.update("energy", step, change);
+		window.show(page);
 	}
 }
 catch (const std::exception &e)

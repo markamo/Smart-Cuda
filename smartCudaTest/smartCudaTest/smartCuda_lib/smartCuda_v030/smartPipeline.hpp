@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: your own functions, connected
+ *  SMART CUDA 0.3.2: your own functions, connected
  *
  *      smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius);
  *      smartCompute mix(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out, float how);
@@ -1289,6 +1289,8 @@ public:
 	// ---- looking inside
 
 	int size() const { return (int)nodes.size() - 1; } // layers go from 0, the input, to size()
+	bool hasRun() const { return ran; }
+	bool isOn(int i) const { return i >= 0 && i < (int)nodes.size() && nodes[i].enabled; }
 	const char *name(int i) const { return i >= 0 && i < (int)nodes.size() ? nodes[i].name : "?"; }
 	const std::vector<int> &reads(int i) const { if (i < 0 || i >= (int)nodes.size()) smartFail("this pipeline has no layer %d", i); return nodes[i].reads; } // the layers that a stage reads
 

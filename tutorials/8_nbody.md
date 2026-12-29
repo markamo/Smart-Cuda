@@ -2,7 +2,7 @@
 
 ![Two galaxies before, during and after they meet](../docs/nbody.png)
 
-This lesson builds a complete program: 16 384 bodies that all pull on each other. NVIDIA has a well-known sample of the same problem. The finished program is [examples/nbody.cu](../examples/nbody.cu), 176 lines with the window, the check and the benchmark.
+This lesson builds a complete program: 16 384 bodies that all pull on each other. NVIDIA has a well-known sample of the same problem. The finished program is [examples/nbody.cu](../examples/nbody.cu), 186 lines with the window, the check and the benchmark.
 
 ```
 ./build/nbodyExample                 live. drag to turn, scroll to zoom, space pauses, R starts again
@@ -101,14 +101,19 @@ Note the `double`: 16 384 small numbers are added to large ones, and a `float` w
 
 ## Step 7: the window
 ```C++
-smartWindow window(1100, 800, "Smart CUDA n-body");
+smartWindow window(1400, 800, "Smart CUDA n-body");
+smartPage page(3, 1);
+page[0].span(2).points(galaxies.bodies, galaxies.galaxy, 0.008f, "galaxies");
+page[2].title("Is it right? The energy must stay").axes("step", "changed by (%)").line(step, change, "energy");
 while (window.isOpen())
 {
-	galaxies.step(3);
-	window.showPoints(galaxies.bodies, galaxies.galaxy, 0.008f, 0.9f, 0, 1);
+	galaxies.step(3);                      // the page shows what is in the arrays now
+	/* add the energy to step and change */
+	page.update("energy", step, change);   // vectors are copied, so give them again
+	window.show(page);
 }
 ```
-`showPoints` takes the `float4` as it is. The second array chooses the color: which galaxy a body comes from.
+`points` takes the `float4` as it is. The second array chooses the color: which galaxy a body comes from.
 
 ## Step 8: is it fast?
 The same `pull` function in three places, measured with `smartBenchmark`, which also checks that the results are the same:

@@ -1,5 +1,28 @@
 # Changelog
 
+## Next version
+
+- `smartPage`: ready-made charts, maps and 3D views, several next to each other, live in a window or saved as a picture. `scatter`, `line`, `band`, `bars`, `histogram`, `level`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain` with water, groundwater and layers below ground, `mesh`, `surface`, `streamlines`, `arrows`, and `picture` for your own drawing. Moving, zooming, turning and flying are the same everywhere, and every key can be changed with `page.key(...)`. `page.explore(volume)` shows a scan from three sides and in 3D.
+- `page.update(now, next)` swaps two arrays, and everything on the page that shows them follows. `page.update("name", data)` gives one layer new data. So a page is declared once, before the loop.
+- `area(x, y)` shades the area under a line. `.opacity(0.2f)`, `.sameColor()` and `.color(...)` right after any chart. The pi example shows with three shades how far off an estimate usually is.
+- `smartFilm film("a.mp4")` and `film.add(page)` record a page as a film, with ffmpeg.
+- `smartRecorder record("a.npy")` and `record.add(now)` save the data of a simulation in the background: 4 % slower than without saving in our test, instead of 2 times. `smartRecording` plays it back, and numpy reads the files. In `smartCuda_record.h`.
+- `examples/record.cu`: waves that are saved, and played forwards and backwards.
+- A pipeline as a picture: `smartSave(p, "process.png")` draws all stages as boxes and arrows, with their layers, shapes and times. `page[0].pipeline(p)` shows it live.
+- `page[0].mouse(i, j)`: the element under the mouse, to draw into the data. `axes("x", "y", x0, x1, y0, y1)`: maps in your own units.
+- The heat, contours, volume, n-body, particles, flow and fluid examples use `smartPage`. n-body shows if the energy stays, particles how fast the balls are, and the flow example the vortices over time. `volumeExample drops.png` now saves one picture instead of three.
+- Blackbook chapter 8, "Graphics".
+- `page.view("details", 2, 2)`: more panels behind a page. `page[0].opens("details")` makes a panel lead there, and the picture grows out of it and goes back into it.
+- `smartTriangles(volume, level)`: the surface in 3D data as triangles.
+- `examples/gallery.cu`: one page with six views that shows all of them.
+- `examples/pi.cu`: pi from random points, live, with a graph of the error and what the theory expects.
+- `smartLaunchBlocks(kernel, shape, block, ...)`: threads in blocks that work together, on the GPU and on the CPU. In the kernel: `smartXlocal()`, `smartXblock()`, `smartXblockSize()` and `smartXglobal()`, also with Y and Z, `smartShared` for memory of the block, and `smartBarrier()`. On the CPU, `smartBarrier()` needs Linux for now, and is slow.
+- `smartTogether { ... };`: a part of a kernel that all threads of a block finish before the next part starts. As fast as a barrier on the GPU, and without its cost on the CPU, on every system. `smartCarry<T>` is a variable that each thread keeps between the parts.
+- Tutorial 13, "Threads that work together", and pages about blocks and parts in every chapter of the blackbook.
+- `examples/blocks.cu`: a histogram that is 7 to 18 times faster with shared memory, and a blur that is 1.8 times faster. On the CPU, the histogram is 13 to 70 times faster.
+- `smartTexture`: reads between the elements of 1D, 2D and 3D data, with blending and four kinds of edges, in kernels and in `smartFor`. On the GPU with its texture hardware, and on the CPU.
+- `examples/map.cu`: a terrain that you turn and zoom, live. Its benchmark: rays through a volume are 2.9 times faster with a texture than with normal code.
+
 ## 0.3.2 (29 December 2026)
 
 Tested on Linux with GCC and CUDA 12.0. Not yet tested on Windows.

@@ -148,6 +148,7 @@ smartLaunch(scale, out.shape(), in, out, 2.0f);
 * `smartLaunch(kernel, n, arguments...)` runs a kernel for each `smartX()` below `n`, and chooses the blocks and threads. Use `{nx, ny}`, `{nx, ny, nz}` or `a.shape()` for `smartY()` and `smartZ()`. It runs on the GPU that holds the arrays.
 * `smartCompute` starts a kernel, and `smartAnywhere` a function that kernels and normal code can call. They stand for `__global__ void` and `__host__ __device__`, which work too. So does `<<<blocks, threads>>>`.
 * **Do not read and write the same array if a thread needs its neighbours.** Write to a second one, then `swap`.
+* Threads can also work together in blocks, with shared memory, and wait for each other between the parts of a kernel: `smartLaunchBlocks`, `smartShared` and `smartTogether { ... };`. [Lesson 13](tutorials/13_blocks.md) explains it.
 * Errors are thrown as `smartError`. Call `smartWait()` to wait for kernels and find out if they failed.
 
 ### A for loop on the GPU
@@ -237,7 +238,7 @@ g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -IsmartCudaTest/smartCudaTest
 With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler, `cmake -B build` builds the CPU versions of the examples and tests, whose names end with `Cpu`.
 
 * Own, keep, borrow, `=`, `smartLaunch`, atomics, pipelines, windows and everything below mean the same on both.
-* `<<<>>>`, `threadIdx`, shared memory and calls to CUDA or Thrust only exist on the GPU. Put them inside `#ifdef SMART_CUDA`. A kernel started with `<<<>>>` must be changed to `smartLaunch`.
+* `<<<>>>`, `threadIdx`, `__shared__` and calls to CUDA or Thrust only exist on the GPU. Put them inside `#ifdef SMART_CUDA`. A kernel started with `<<<>>>` must be changed to `smartLaunch`.
 * "GPU" memory is normal memory here, but the rules stay the same. One mistake is not noticed: borrowing a CPU pointer as GPU memory.
 * All hardware calls are in `smartTarget_cuda.hpp` and `smartTarget_cpu.hpp`. Another kind of accelerator needs one more file like them.
 
@@ -253,6 +254,7 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Fluid](examples/fluid.cu) | `./build/fluidExample`: stir it with the mouse | no cell gains or loses fluid |
 | [Particles](examples/particles.cu) | `./build/particlesExample`: 31 944 balls, G tips the box | the grid finds the same collisions as comparing all pairs |
 | [Mandelbrot](examples/mandelbrot.cu) | `./build/mandelbrotExample`: hold the mouse button to fly in | `benchmark` compares the CPU and the GPU |
+| [Pi](examples/pi.cu) | `./build/piExample`: random points fill a square, and a graph shows how slowly the error shrinks. N tries again | `check` compares it with a normal loop and with the theory |
 | [Heat](examples/heat.cu) | `./build/heatExample`: add heat with the mouse | |
 | [Volume](examples/volume.cu), [contours](examples/contours.cu) | `./build/volumeExample`, `./build/contoursExample` | |
 | [Rivers](examples/rivers.cu) | `./build/riversExample`: build a dam with the mouse, and the rivers find another way | `check` compares every cell with exact methods for one core |
@@ -260,6 +262,10 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Digits](examples/digits.cu) | `./build/digitsExample`: draw a digit, and a neural network reads it | 99.16 % of 10 000 test digits are right, the same as in PyTorch |
 | [Pipeline](examples/pipeline.cu) | `./build/pipelineExample`: outlines of cells in a noisy picture | |
 | [Universes](examples/universes.cu) | `./build/universesExample`: the terrain of an optimization with 17 parameters | `check` compares it with the real terrains |
+| [Gallery](examples/gallery.cu) | `./build/galleryExample`: an overview that you click into: charts, a scan, land with groundwater, flows and moving points. H shows the keys | with a folder, it saves all views as pictures |
+| [Record](examples/record.cu) | `./build/recordExample`: saves waves while they are computed, and plays them forwards and backwards | `check` compares the file with what was computed, `benchmark` shows what saving costs |
+| [Map](examples/map.cu) | `./build/mapExample`: turn and zoom a terrain, with and without blending | `benchmark` compares a texture with normal code |
+| [Blocks](examples/blocks.cu) | `./build/blocksExample`: a histogram and a blur, with and without shared memory | the results must be the same |
 | [Loops](examples/loop.cu), [benchmark](examples/benchmark.cu) | `./build/loopExample`, `./build/benchmarkExample` | |
 
 ### A dam breaks
@@ -318,6 +324,7 @@ The 2D plot is already good for the general shape. The guess is mostly better at
 | **[10. A network that reads digits](tutorials/10_digits.md)** | A neural network as a pipeline: from PyTorch to four kernels |
 | **[11. From terrain to rivers](tutorials/11_rivers.md)** | A pipeline with branches and joins, like GStreamer: where does the rain go? |
 | **[12. A flood in 3D](tutorials/12_flood.md)** | Shallow water on real terrain, exact checks, and drawing it with one ray for each pixel |
+| [13. Threads that work together](tutorials/13_blocks.md) | Blocks, shared memory, and waiting for each other: kernels in parts |
 
 ![Two galaxies before, during and after they meet](docs/nbody.png)
 
@@ -345,6 +352,41 @@ The window lends its graphics memory to CUDA, so data on the GPU that draws the 
 Use `savePicture("picture.png")` for PNG. `compare(before, after)` shows two arrays with a divider you can drag, `overlay(data, effect)` shows an effect in color on top of the data, `label("text")` writes on the window, and `pressed(GLFW_KEY_SPACE)` reads the keyboard.
 
 Run the [heat simulation](examples/heat.cu) with `./build/heatExample`, and hold the left mouse button to add heat.
+
+### Ready-made charts and views, side by side
+![Land with a lake, a block cut open to show groundwater and layers, a map and a chart](docs/page_land.png)
+
+You bring the data, the page draws the rest: axes, round numbers, names, colors, and moving, zooming, turning and flying.
+```C++
+smartPage page(2, 2);
+page[0].title("The land").terrain(land).water(lake);
+page[1].title("Below ground").terrain(land).water(lake).groundwater(table).below(clay).below(rock).cut();
+page[2].title("How deep is the water table?").image(depth);
+page[3].title("Along the middle").axes("x", "height (m)").line(ground, "ground").line(level, "water table");
+
+while (window.isOpen())
+{
+	/* compute */
+	page.update(now, next);             // like swap(now, next), and every panel follows
+	page.update("ground", newGround);   // or other data for one layer
+	window.show(page);
+}
+smartSave(page, "page.png", 1400, 900); // also without a window
+// smartFilm film("page.mp4"); and film.add(page); for each frame record a film
+// smartRecorder record("data.npy"); and record.add(now); save the data in the background, for numpy or to play it back
+```
+There are `scatter`, `line`, `area`, `band`, `bars`, `histogram`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain`, `mesh`, `surface`, `streamlines`, `arrows` and `picture`. A scan needs one line, `page.explore(scan)`:
+
+![Three slices of a made-up head, and a 3D view with one corner cut out](docs/page_scan.png)
+
+A page can have more **views** behind it. Give a panel somewhere to lead, and a click on its title opens it. The picture grows out of the panel, and backspace takes it back:
+```C++
+page[0].opens("details");
+page.view("details", 2, 1)[0].title("All of it").line(flow);
+```
+![An overview with a chart, land, a flow and a scan, and the names of the views at the top](docs/page_overview.png)
+
+H shows all keys, and you can choose your own: `page.key(smartFlyForward, GLFW_KEY_UP);`. More in the [graphics chapter](blackbook/8_graphics.md) of the blackbook. The pictures are from `examples/gallery.cu`, and the data is made up.
 
 ### 3D, contours, axes and labels
 ![The same 3D data as glow, surface and voxels](docs/volume.png)
@@ -412,7 +454,9 @@ window.show(p.layer(map));
 * **Types**: each layer has the type of its kernel's output: numbers, whole numbers, colors. A wrong connection is an error with an explanation, mostly from the compiler.
 * **Order**: a stage starts when the layers it reads are done. `p.sync()` lets the next stage wait for everything before it, and `p.wait()` waits until all is done.
 * **Several GPUs**: `p.useDevice("filled", 1)` moves a stage to GPU 1. Data is copied there when it is needed, and both GPUs work at the same time. Two equal branches of 9 ms ran 1.4 times faster on two GPUs.
-* **The plan**: `p.graph()` and the file `pipeline.dot` from `p.save()` draw the pipeline with Graphviz.
+* **The plan**: `smartSave(p, "process.png")` draws the whole pipeline, with every layer, its shape and its time. `page[0].pipeline(p)` shows it live, and `p.graph()` is text for Graphviz.
+
+![A pipeline with three inputs that makes one rain map, as boxes and arrows](docs/process.png)
 
 The picture is made by the [rivers example](examples/rivers.cu), from real elevation data. Without a file it makes up a terrain. Hold the mouse button to build a dam: a lake grows behind it, and the river finds another way. [Lesson 11](tutorials/11_rivers.md) explains it, with a dictionary for GStreamer users.
 
@@ -582,7 +626,7 @@ CuMetal is a project of others. Check your results, for example against the CPU 
 * **v0.2.1** has the API of 2014, with `smartArray` and `smartArrayWrapper`. It is still included and tested: see [its own page](docs/v0.2.md), and [how to switch to v0.3](blackbook/7_from_v0.2.md).
 * [CHANGELOG.md](CHANGELOG.md) tells what changed in each version.
 
-For NVIDIA GPUs and the CPU. Apple GPUs are [experimental](#use-it-in-your-project). Texture, surface and shared memory have no wrapper, but you can use them in your kernels as usual. It has few users so far, so please report what does not work.
+For NVIDIA GPUs and the CPU. Apple GPUs are [experimental](#use-it-in-your-project). Surface memory has no wrapper, but you can use them in your kernels as usual. It has few users so far, so please report what does not work.
 
 ### Features under consideration for future releases
 - [-] Live visualization of GPU data (heatmaps, contours, 3D points and volumes done; line plots to do)

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0
+ *  SMART CUDA 0.3.2
  *
  *  Copyright (c) 2013-2026 Mark Amo-Boateng. MIT License, see LICENSE.
  *

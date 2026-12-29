@@ -125,6 +125,12 @@ struct Balls
 		}
 	}
 
+	smartMemory<float> howFast() const
+	{
+		auto speed = smartOwn<float>(n);
+		smartFor(i, n, speeds, speed) { speed[i] = sqrtf(speeds[i].x * speeds[i].x + speeds[i].y * speeds[i].y + speeds[i].z * speeds[i].z); };
+		return speed;
+	}
 	smartMemory<float> colors() const
 	{
 		auto c = smartOwn<float>(n);
@@ -183,9 +189,10 @@ try
 		return fine ? 0 : 1;
 	}
 
-	smartWindow window(1000, 850, "Smart CUDA particles");
-	window.axes3D("", "", "");
-	window.camera = camera;
+	smartWindow window(1400, 850, "Smart CUDA particles");
+	smartPage page(3, 1);
+	page[0].span(2).balls(balls.balls, balls.colors(), radius, "balls").camera = camera;
+	page[2].title("How fast are they?").axes("speed", "balls").histogram(balls.howFast(), 50, "speeds");
 	bool paused = false;
 	int direction = 0;
 	while (window.isOpen())
@@ -201,9 +208,10 @@ try
 		smartTimer timer;
 		if (!paused) balls.step(5);
 		char text[100];
-		snprintf(text, sizeof(text), "%lld balls\n%.1f ms for 5 steps", (long long)balls.n, timer.milliseconds());
-		window.label(text);
-		window.showBalls(balls.balls, balls.colors(), radius, 0, 1);
+		snprintf(text, sizeof(text), "%lld balls, %.1f ms for 5 steps", (long long)balls.n, timer.milliseconds());
+		page[0].title(text);
+		page.update("balls", balls.balls, balls.colors()).update("speeds", balls.howFast()); // they are in other arrays after each step
+		window.show(page);
 	}
 }
 catch (const std::exception &e)

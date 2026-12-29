@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.0: sums, sorting and other algorithms on whole arrays
+ *  SMART CUDA 0.3.2: sums, sorting and other algorithms on whole arrays
  *
  *      double total = smartSum(a);
  *      float low = smartLowest(a), high = smartHighest(a);   // NaN is left out
