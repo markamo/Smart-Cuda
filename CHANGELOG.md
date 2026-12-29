@@ -5,6 +5,7 @@
 - The algorithms also work without Thrust. `smartSum`, `smartLowest`, `smartHighest`, `smartSort`, `smartScan` and `smartFilter` have versions of our own, which only use normal Smart CUDA kernels. They are used if Thrust is not there, or with `-DSMART_OWN_ALGORITHMS`. Thrust is faster, above all for sorting.
 - `smartFor` compiles with Clang.
 - Experimental: Apple GPUs with [CuMetal](https://github.com/Lulzx/cuda-metal), a CUDA compiler for the Mac. See the README.
+- The version in `CMakeLists.txt` is right again. In 0.3.0 it still said 0.2.1.
 
 ## 0.3.0 (December 2026)
 
