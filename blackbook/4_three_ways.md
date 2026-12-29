@@ -28,6 +28,11 @@ For everyone who knows one of the three and wants to understand the others. Firs
 | `__global__ void f(...)` | a `struct` with `operator()`, or a lambda | `smartCompute f(...)`, or the body of a `smartFor` |
 | `f<<<blocks, threads>>>(a, n);` | `thrust::for_each_n(thrust::device, first, n, f);` | `smartLaunch(f, n, a);` |
 | `threadIdx.x + blockIdx.x * blockDim.x` | the argument of the function | `smartX()`, or the `i` of the loop |
+| `threadIdx.x`, `blockIdx.x`, `blockDim.x` | nothing | `smartXlocal()`, `smartXblock()`, `smartXblockSize()` |
+| `f<<<blocks, 64>>>(a, n);` | nothing | `smartLaunchBlocks(f, n, 64, a);` |
+| `__shared__ float part[64];` | nothing | `smartShared float part[64];` |
+| `__syncthreads();` between two parts | nothing | `smartTogether { ... };` for each part, or `smartBarrier();` |
+| a variable used after `__syncthreads()` | nothing | `smartCarry<float> v;` |
 | `a[i + w * j]` | `a[k]`, with `i = k % w` and `j = k / w` | `a(i, j)` |
 | `__host__ __device__` | the same | `smartAnywhere` |
 | `cudaDeviceSynchronize();` | most calls wait by themselves | `smartWait();` |

@@ -124,6 +124,7 @@ smartClean(table);
 | `smartCompute name(...)` | starts a kernel. The same as `__global__ void` |
 | `smartAnywhere float name(...)` | starts a function that kernels and normal code can call. The same as `__host__ __device__` |
 | `smartX()`, `smartY()`, `smartZ()` | the position of this thread |
+| `smartXlocal()`, `smartXblock()`, `smartShared`, `smartTogether`, `smartCarry<T>`, `smartBarrier()` | for threads that [work together](#smartlaunchkernel-shape-arguments) in a block |
 | `smartView<T>`, `smartView<T, smartWrite>` | an array to read, and one to write |
 
 A `smartView` is **a reference, not a copy**: the pointer, and the sizes. It is 40 bytes for an array of any size. What a kernel writes through it is in the array. Without a flag it is **read-only**, and with `smartWrite` the kernel can read and write.
@@ -165,10 +166,52 @@ Runs a kernel for every position. The shape is `n`, `{nx, ny}`, `{nx, ny, nz}` o
 
 * It runs on the GPU that holds the arrays. All of them must be on the same one.
 * It returns before the kernel is done. Kernels on the same GPU wait for each other, and `=` waits too.
-* Blocks have 256 threads: 256 in 1D, 16 x 16 in 2D, 8 x 8 x 4 in 3D. For others, use `<<<blocks, threads>>>`, which works with the same kernels.
+* Blocks have 256 threads: 256 in 1D, 16 x 16 in 2D, 8 x 8 x 4 in 3D. For others, use `smartLaunchBlocks`.
 * It rounds up to whole blocks, so a kernel must check its position.
 * The limits are those of CUDA: 65 535 blocks in `y` and `z`.
 * The kernel is a pointer, so a template needs its types: `smartLaunch(twice<float>, n, a)`. With a comma in the types, add parentheses.
+
+`smartLaunchBlocks(kernel, shape, block, arguments...)` also chooses the block: `256`, `{16, 16}` or `{8, 8, 4}`, with at most 1024 threads. The threads of a block can work together:
+
+| In the kernel, also with Y and Z | In CUDA |
+|---|---|
+| `smartX()` or `smartXglobal()`: the position in the whole launch | `blockIdx.x * blockDim.x + threadIdx.x` |
+| `smartXlocal()`: the position in the block | `threadIdx.x` |
+| `smartXblock()`: which block it is | `blockIdx.x` |
+| `smartXblockSize()`: how many threads it has | `blockDim.x` |
+| `smartShared float part[256];`: memory of the block, not zeroed | `__shared__ float part[256];` |
+| `smartBarrier();`: waits for all threads of the block that have not returned | `__syncthreads();` |
+
+Without the parts below, a kernel can use `smartBarrier()` as in CUDA. Better:
+
+```
+smartShared float part[256];                          // for the block
+smartCarry<float> mine;                               // for each thread
+smartTogether { mine = ...; part[smartXlocal()] = mine; };
+smartTogether { ... part[smartXlocal() + 1] ... mine ... };
+```
+**`smartTogether { ... };`** is a part of a kernel. All threads of the block finish it before the next part starts. On the GPU, there is a barrier at its end. On the CPU, it is a loop over the threads of the block.
+
+* `return` in a part skips the rest of this part, for this thread.
+* `smartX()` and `smartXlocal()` must be inside the parts. On the CPU, what is outside runs once for the block. This is checked there, before the first part only without `NDEBUG`.
+* Variables from outside are read-only in a part. `smartShared` memory is not.
+* `smartCarry<T> v;`, declared before the parts, is a variable that each thread keeps from one part to the next. Not zeroed. Use it like a `T`, with `v()` where the type must be exact, and `v->x` for a struct.
+* All threads of a block must reach the same parts: conditions on the position go inside.
+
+`smartBarrier()` also works on the CPU, but only on Linux for now, and it is slow: the blur in `examples/blocks.cu` takes 9 to 13 times longer with it, and no longer with `smartTogether`. A kernel uses one or the other. [Lesson 13](../tutorials/13_blocks.md) explains all of this step by step, and there are [recipes](2_recipes.md#working-in-blocks).
+
+### `smartTexture<T> t(data, edge, how)`
+A copy of 1D, 2D or 3D data, to read between its elements. Freed at the end of the scope. It can be moved, not copied.
+
+| | |
+|---|---|
+| `t = data;` | new data of the same shape |
+| `edge` | outside of the data: `smartEdgeSame` (the default: the last element), `smartEdgeWrap` (the data again), `smartEdgeMirror`, `smartEdgeZero` |
+| `how` | `smartSmooth` (the default) blends, `smartNearest` takes one element, for classes and masks |
+| In a kernel: `smartTextureView<T> t` | `t(x)`, `t(x, y)`, `t(x, y, z)`, `t.sizeX()` to `t.sizeZ()` |
+| `T` | `float`, `float2`, `float4`. `unsigned char` and `unsigned short` become a `float` from 0 to 1, and `uchar4` a `float4` |
+
+The sizes have the limits of CUDA: 131 072 in 1D, 16 384 in each direction in 3D. There is no writing to textures. In a program for the GPU, `smartForOn` with the CPU cannot read them.
 
 <!-- code
 auto a = smartOwn<float>(10);
@@ -284,6 +327,9 @@ smartSave(balls, "balls.png");
 smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.png");
 ```
 
+### `smartTriangles(volume, level)`
+The surface where 3D data crosses a level, as `smartMemory<float3>` with 3 points for each triangle, from -1 to 1 along the longest side. The surface is closed, also at the edges of the data. The order of the triangles can change from run to run. In `smartCuda_page.h` and `smartCuda_window.h`.
+
 ### `smartWindow window(w, h, "title", visible);`
 | Call | |
 |---|---|
@@ -310,6 +356,69 @@ smartSave(smartDrawVolume(volume, 320, 240, camera, smartVoxels, 2000), "volume.
 | `saveWindow("a.png")` | the whole window, with axes and text |
 | `camera` | for 3D. The mouse changes it, and so can you |
 | `device()` | the GPU that draws the window, or -1 if the data goes through the CPU |
+
+### `smartPage page(columns, rows);`
+Charts, maps and 3D views next to each other. `page[0]` is the panel at the top left. In `smartCuda_window.h`, or in `smartCuda_page.h` for programs without a window.
+
+| | |
+|---|---|
+| `window.show(page)` | live, with the mouse and the keys |
+| `smartSave(page, "a.png", w, h)` | as a picture |
+| `page.draw(w, h)` | the picture as `smartMemory<uchar4>`. It belongs to the page |
+| `page.update(now, next)` | exchanges two arrays of the same shape, like `swap`. Layers that show one of them, or a slice of it, show the other |
+| `page.update("name", arrays...)`, `page[0].update("name", arrays...)` | new data for a layer, with as many arrays as in the call that made it, and of the same types. Also `"water"`, `"groundwater"` and `"paint"` of a terrain |
+| `page[0].mouse(i, j)`, `page[0].mouse(i, j, -1)` | true while the left button is held in this panel, or always, with the element under the mouse. With `double`, the place in a chart |
+| `page.explore(volume, level, low, high)` | three slices and a 3D view, on the first 4 panels |
+| `page.choose(x, y, z)`, `chosenX()`... | the point where all slices meet |
+| `page.view("name", columns, rows)` | more panels behind this page. Later, `page.view("name")` finds them. All views share the keys and the point of the slices |
+| `page[0].opens("name")`, `page.open("name")`, `page.opens()` | a click on the title leads there, go there now, and which view is seen |
+| `page.name("overview")`, `page.transition(seconds)` | the name of the first view, and how long it takes from one to the next. 0: at once |
+| `page.showOnly(i)`, `page.reset()` | one panel on the whole page, `-1` for all. Back to the start |
+| `page.key(action, key)`, `page.key(action)`, `page.noKeys()` | your own keys. `0` is none |
+
+What a panel shows. Each returns the panel, so that you can write them in a row:
+
+| | matplotlib has | |
+|---|---|---|
+| `scatter(x, y, "name")`, `scatter(x, y, values, "name")` | `scatter` | more than 20 000 points: brighter where there are more |
+| `line(y, "name")`, `line(x, y, "name")` | `plot` | `NaN` is a gap |
+| `band(x, low, high, "name")` | `fill_between` | `x` must grow |
+| `bars(values, {"a", "b"}, "name")` | `bar` | a second call puts its bars next to the first |
+| `histogram(values, steps, "name", low, high)` | `hist` | up to 256 steps |
+| `level(y, "name")` | `axhline` | |
+| `image(a, "name", colors, low, high)` | `imshow` | a second one covers the first where it is high |
+| `contours(a, levels, "name")` | `contourf` | |
+| `slice(volume, smartAlongZ, "name")` | | or `smartAlongX`, `smartAlongY` |
+| `volume(a, style, level, "name", low, high)` | | styles as in `showVolume` |
+| `points(p, radius)`, `points(p, values, radius)`, `balls(...)` | `scatter` in 3D | `float3` or `float4`, from -1 to 1 |
+| `mesh(points, triangles, values, "name")` | `plot_trisurf` | `triangles` are `int3`. Without them, 3 points for each. `values` give colors |
+| `surface(volume, level, colors, "name")` | | triangles where the data crosses the level, made again for each picture |
+| `streamlines(u, v)`, `arrows(u, v)` | `streamplot`, `quiver` | also on an `image`. The lines run in a window |
+| `streamlines(u, v, w, "name", lines)`, `arrows(u, v, w, "name", across)` | `quiver` in 3D | 500 lines, 12 arrows next to each other |
+| `terrain(heights)` | `plot_surface` | then `water`, `groundwater`, `below`, `paint`, `cells`, `tall` |
+| `picture(p)` | | your own `uchar4` data |
+| `pipeline(p)` | | a pipeline as boxes and arrows. A click shows one layer alone |
+
+How it looks: `title`, `axes("x", "y")`, `axes("x", "y", x0, x1, y0, y1)` for maps in your units, `rangeX(low, high)`, `rangeY(low, high)`, `logX()`, `logY()`, `equal()` (`set_aspect("equal")`), `note(x, y, "text")` (`annotate`), `clearNotes()`, `cut()`, `span(columns, rows)`, `clear()`, `show("name", false)`, `camera`. A new `smartPage page(2, 2)` is like `plt.subplots(2, 2)`. The difference is the data: a page draws from GPU memory, and always what is in it now. For figures in a paper, matplotlib has better text and vector files: `a.toVector()` and a file bring the data there.
+
+* `smartMemory` is borrowed, and must live as long as the page. A `std::vector` is copied at the call. Use `update` when it has changed.
+* Elements can be any number type. They are drawn as `float`.
+* A panel has charts and maps, or 3D, but not both. In 3D, `balls`, `mesh`, `surface`, `streamlines` and `arrows` hide each other where one is nearer, so they can be in one scene. `points`, `volume` and `terrain` are shown alone.
+* A triangle is drawn by one thread. Many small ones are fast, a few that fill the window are not.
+* Eight colors are given to charts in a fixed order, and more layers all get the last one: use another panel then.
+
+The keys, for the panel under the mouse:
+
+| Action | Key | |
+|---|---|---|
+| `smartFlyForward`, `smartFlyBack`, `smartFlyLeft`, `smartFlyRight`, `smartFlyUp`, `smartFlyDown` | W S A D E Q | in 3D |
+| `smartLookAround` | shift | while dragging, in 3D: the eye stays where it is |
+| `smartNextSlice`, `smartLastSlice` | page up, page down | |
+| `smartLookX`, `smartLookY`, `smartLookZ` | X Y Z | |
+| `smartNextStyle`, `smartCut` | V C | |
+| `smartOnePanel`, `smartReset`, `smartHelp` | M R H | |
+| `smartNextView`, `smartMainView` | tab, backspace | or click on the names at the top |
+| `smartLayer1` to `smartLayer9` | 1 to 9 | layers on and off. Or click on their names |
 
 ## Measuring
 
@@ -358,6 +467,7 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 | `wait()` | until all GPUs are done. Throws if a kernel failed |
 | `overview(width, height)` | all layers in one picture |
 | `graph()` | the plan as text for Graphviz |
+| `smartSave(p, "process.png", w, h)`, `smartDrawPipeline(p, w, h)` | the plan as a picture, with the layers, their shapes and times. Without a size, it is large enough for all of it. In `smartCuda_page.h` |
 | `reads(i)` | the numbers of the layers that a stage reads |
 | `milliseconds(i)` | the time of a stage, 0 for all |
 | `save("folder", low, high, colors)` | every layer as a picture, `layers.txt` with values and times, the plan as `pipeline.dot`, and `settings.txt` |

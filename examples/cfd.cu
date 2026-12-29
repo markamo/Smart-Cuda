@@ -240,17 +240,29 @@ try
 		return smartMeasure(flow.vx).bad == 0 ? 0 : 1;
 	}
 
-	smartWindow window(1280, 480, "Smart CUDA flow");
+	smartWindow window(1280, 860, "Smart CUDA flow");
+	smartPage page(1, 2);
+	page[0].title("Red turns one way, blue the other. Draw obstacles with the left button").picture(picture);
+	std::vector<float> when, side; // the vortices leave on one side, then on the other
+	page[1].title("The flow up and down behind the obstacle").axes("step", "speed").line(when, side, "speed");
+	int steps = 0;
 	bool paused = false;
 	while (window.isOpen())
 	{
 		if (window.pressed(GLFW_KEY_SPACE)) paused = !paused;
 		if (window.pressed(GLFW_KEY_C)) flow.wall = std::vector<int>(w * h, 0);
 		smartSize i, j;
-		if (window.mouse(i, j) && i > 20) flow.block((float)i, (float)j, 6);
+		if (page[0].mouse(i, j) && i > 20) flow.block((float)i, (float)j, 6);
 		if (!paused) flow.step(30);
 		flow.draw(picture, size);
-		window.show(picture);
+		if (!paused)
+		{
+			when.push_back((float)(steps += 30));
+			side.push_back(flow.vy.get(320, h / 2));
+			if (when.size() > 1500) { when.erase(when.begin()); side.erase(side.begin()); }
+		}
+		page.update("speed", when, side);
+		window.show(page);
 	}
 }
 catch (const std::exception &e)

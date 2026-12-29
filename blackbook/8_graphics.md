@@ -1,0 +1,226 @@
+# 8. Graphics
+
+How to see what your program does: charts, maps, 3D views and whole pipelines, live in a window or as pictures. You bring the data, and the library draws the rest. Short solutions are also in the [recipes](2_recipes.md#seeing), and every name is in the [reference](3_reference.md#smartpage-pagecolumns-rows).
+
+## Which one do I need?
+
+| You want | Use |
+|---|---|
+| a quick look at one array | `smartSave(a, "a.png");` |
+| the same, live | `window.show(a);` |
+| charts, maps and 3D views, with axes and names, one or several | `smartPage` |
+| all steps of a calculation, and what is between them | `smartSave(pipeline, "process.png");` or a page with `pipeline(p)` |
+| a picture that nobody has thought of yet | your own kernel that fills `smartMemory<uchar4>`, and `page[0].picture(p)` around it |
+| a figure for a paper | matplotlib. `a.toVector()` and a file bring the data there |
+
+Everything is drawn by normal kernels, straight from GPU memory. So pictures need no window and no screen, and it also works in the CPU version, only slower.
+
+## A live program from start to end
+![A plate with two flames, and the heat along its middle](../docs/page_heat.png)
+
+First make the page, once. Then compute and call `update` in the loop:
+<!-- code: window -->
+```C++
+smartCompute spread(smartView<float> now, smartView<float, smartWrite> next)
+{
+	smartSize i = smartX(), j = smartY();
+	if (i < 1 || j < 1 || i >= now.sizeX() - 1 || j >= now.sizeY() - 1) return;
+	next(i, j) = now(i, j) + 0.24f * (now(i - 1, j) + now(i + 1, j) + now(i, j - 1) + now(i, j + 1) - 4 * now(i, j));
+}
+
+int main()
+{
+	const int n = 256;
+	auto now = smartOwn<float>(n, n), next = smartOwn<float>(n, n);
+	smartFor2D(i, j, n, n, now, next) { now(i, j) = next(i, j) = i < 20 ? 1 : 0; }; // a hot edge
+
+	smartWindow window(1300, 720, "Heat");
+	smartPage page(2, 1);                                                      // 2 columns, 1 row
+	page[0].title("The plate").image(now, "heat", smartHeat, 0, 1);
+	page[1].title("Along the middle").line(now.slice(n / 2, 1), "middle").rangeY(0, 1);
+
+	while (window.isOpen())
+	{
+		for (int step = 0; step < 20; step++)
+		{
+			smartLaunch(spread, now.shape(), now, next);
+			page.update(now, next);                                            // swaps them, and the page follows
+		}
+		window.show(page);
+	}
+	smartSave(page, "heat.png", 1300, 720);                                    // the same page as a picture
+}
+```
+The whole program is [examples/heat.cu](../examples/heat.cu), with flames that you hold yourself.
+
+## New data
+A page borrows `smartMemory`: it draws what is in the array at that moment. So there are three cases:
+
+| What happens in your loop | What the page needs |
+|---|---|
+| A kernel writes into an array that the page shows | nothing |
+| Two arrays take turns: `now` and `next` | `page.update(now, next);` instead of `swap(now, next);` |
+| The data is in another array, or in a `std::vector` | `page.update("name", data);` |
+
+* `page.update(now, next)` exchanges the two like `swap`. What showed `now` shows the new `now`, also if it only showed a slice of it. It costs almost nothing, so call it for every step.
+* `page.update("name", ...)` takes the same arrays as the call that made the layer, in the same order and of the same types. The colors, the range and the place of the camera stay.
+
+<!-- code
+std::vector<float> steps, errors;
+auto points = smartOwn<float3>(100);
+auto speed = smartOwn<float>(100);
+---
+CHECK(page[0].isShown("error") && page[1].isShown("cloud"));
+-->
+```C++
+smartPage page(2, 1);
+page[0].title("Is it getting better?").axes("step", "error").line(steps, errors, "error"); // still empty
+page[1].points(points, speed, 0.02f, "cloud");
+
+for (int k = 0; k < 100; k++)
+{
+	steps.push_back(k);
+	errors.push_back(1.0f / (k + 1));
+	page.update("error", steps, errors);     // a vector is copied: give it again when it has changed
+}
+page.update("cloud", points, speed);         // two arrays, like in points() above
+smartSave(page, "error.png", 1000, 500);
+```
+Two panels can have layers with the same name. Then say which one you mean: `page[0].update("error", steps, errors);`. With the normal `swap(now, next)`, a page keeps showing the memory that it was given, which is now `next`.
+
+## Charts
+![Charts next to each other](../docs/page_charts.png)
+
+`scatter`, `line`, `band`, `bars`, `histogram` and `level`. They can be mixed in one panel, and each gets the next color and its name at the top.
+<!-- code
+std::vector<float> day, measured, model, low, high;
+for (int d = 0; d < 100; d++) { day.push_back(d); model.push_back(20 + 10 * sinf(d * 0.1f)); measured.push_back(model[d] + d % 3 - 1); low.push_back(model[d] - 3); high.push_back(model[d] + 3); }
+---
+CHECK(page[0].isShown("limit"));
+-->
+```C++
+smartPage page(3, 1);
+page[0].span(2).title("River").axes("day", "flow (m3/s)")   // two columns wide. so the next panel is page[2]
+	.band(day, low, high, "uncertain").line(day, model, "model").scatter(day, measured, "measured").level(28, "limit");
+page[2].title("How often?").histogram(measured, 20);
+smartSave(page, "river.png", 1400, 500);
+```
+* A number that is missing is `NaN`. A line has a gap there.
+* `logX()` and `logY()` for values over many powers of ten, `equal()` when both directions are the same thing.
+* More than 20 000 points become a map of how many there are. A million points are no problem.
+* One question for each panel. Two quantities with different units belong in two panels, not on two axes.
+
+## Maps
+`image` shows 2D data as colors, with row 0 at the top. `contours` adds lines between levels. Your own units are the last four numbers of `axes`:
+<!-- code
+auto height = smartOwn<float>(200, 120);
+smartFor2D(i, j, 200, 120, height) { height(i, j) = sinf(i * 0.1f) * cosf(j * 0.1f); };
+---
+CHECK(page.size() == 1);
+-->
+```C++
+smartPage page;
+page[0].title("A pond").axes("east (m)", "south (m)", 0, 20, 0, 12)  // 200 x 120 elements are 20 x 12 meters
+	.contours(height, 8, "height", smartHeat, -1, 1)
+	.note(50, 40, "a stone");                                         // at an element, not in meters
+smartSave(page, "pond.png", 900, 600);
+```
+Without a range, the colors go from the lowest to the highest value of each picture. In a film or a live program, give the range, or the colors change their meaning all the time.
+
+For 3D data: `slice(volume, smartAlongZ)`. Or all at once with `page.explore(volume)`:
+
+![Three slices of a made-up head, and a 3D view with one corner cut out](../docs/page_scan.png)
+
+## 3D
+| Data | Call |
+|---|---|
+| a value at each place of a 3D grid | `volume(a, smartGlow)`, `smartSurface` or `smartVoxels`, or `surface(a, level)` |
+| points or balls | `points(p, radius)`, `balls(p, values, radius)` |
+| triangles | `mesh(points, triangles)` |
+| heights | `terrain(heights)`, then `.water()`, `.groundwater()`, `.below()`, `.paint()` |
+| a flow | `streamlines(u, v, w)`, `arrows(u, v, w)`. In 2D with `u` and `v` |
+
+![Land with a lake, a block cut open to show groundwater and layers, a map and a chart](../docs/page_land.png)
+
+Points, balls and meshes are in a scene from -1 to 1. If yours is larger, set `page[0].camera.radius`. `balls`, `mesh`, `surface`, `streamlines` and `arrows` can be together in one scene. The [recipes](2_recipes.md#show-a-flow-a-mesh-or-the-surface-of-a-volume) have an example of each.
+
+## A pipeline as a picture
+![A pipeline with three inputs that makes one rain map, as boxes and arrows](../docs/process.png)
+
+One line shows the whole process: what each stage reads, what comes out, its shape and its time.
+<!-- code
+auto image = smartOwn<float>(64, 48);
+smartFor2D(i, j, 64, 48, image) { image(i, j) = (float)(i * j); };
+---
+CHECK(boxes.sizeX() == 800 && page.size() == 2);
+-->
+```C++
+smartPipeline<float> p;
+auto factor = p.knob("factor", 2.0f, 0, 5);
+auto bright = p.add("bright", smartOps::scale, p.input(), factor, 0.0f);
+auto change = p.add("change", smartOps::difference, bright, p.input());
+p.add("both", smartOps::average, bright, change);
+
+smartSave(p, "plan.png");                       // before the first run: only names and arrows
+p.run(image);
+smartSave(p, "process.png");                    // now with the layers. the size fits by itself
+
+auto boxes = smartDrawPipeline(p, 800, 600);    // or as smartMemory<uchar4>, in a size of your own
+smartPage page(2, 1);
+page[0].title("The process").pipeline(p);       // live, next to other panels
+page[1].title("The result").image(p.layer("both"));
+```
+* A click on a box in a window shows this layer alone, and another click goes back.
+* The numbers of the knobs and the time of everything are at the bottom. A stage that is switched off is gray.
+* Inputs have a blue edge. Long pipelines continue in the next row.
+* 3D layers are shown with all their planes, 1D layers as a line, and single numbers as text. Other types only have a name.
+* For a drawing that you want to change by hand, `p.graph()` gives the same plan as text for Graphviz.
+
+[examples/pipeline.cu](../examples/pipeline.cu) shows it live with the key W, and [examples/fusion.cu](../examples/fusion.cu) made the picture above.
+
+## The mouse and the keys
+Dragging moves, scrolling zooms, and H shows all keys. You can [choose your own](2_recipes.md#use-other-keys). To let the user draw into the data, ask the panel where the mouse is:
+<!-- code: window -->
+```C++
+int main()
+{
+	auto plate = smartOwn<float>(200, 100);
+	smartWindow window(900, 500, "Draw");
+	smartPage page;
+	page[0].image(plate, "heat", smartHeat, 0, 1);
+	while (window.isOpen())
+	{
+		smartSize x, y;
+		if (page[0].mouse(x, y)) // true while the left button is held, with the element under it
+			smartFor2D(i, j, 200, 100, plate) { if ((i - x) * (i - x) + (j - y) * (j - y) < 25) plate(i, j) = 1; };
+		window.show(page);
+	}
+}
+```
+From the first `mouse(x, y)` on, the left button belongs to your program in this panel, and the right one still moves it. `page[0].mouse(x, y, -1)` needs no button. In a chart, use `double x, y` for the place on the axes. Ask for your keys with `window.pressed('N')` before `window.show(page)`, and the page leaves them alone.
+
+An overview that leads to more pages: [recipe](2_recipes.md#start-with-an-overview-and-click-for-more).
+
+## What goes wrong
+| You see | Because |
+|---|---|
+| the picture does not change, or it flickers | the arrays were exchanged with `swap`. Use `page.update(now, next)` |
+| "page[1] cannot be seen" | `page[0].span(2)` covers its place. Numbers count places, so the next panel is `page[2]` |
+| "update needs as many arrays..." | the layer was made with other arrays, for example `line(y)` and then `update("line", x, y)` |
+| garbage, or a crash | the array was freed before the page. Declare the arrays first, and then the page |
+| the colors jump | no range was given: `image(a, "heat", smartHeat, 0, 1)` |
+| nothing in 3D | the points are not between -1 and 1. Set `camera.radius` |
+
+## Examples to start from
+| Example | What it shows |
+|---|---|
+| [gallery.cu](../examples/gallery.cu) | every kind of panel, and views behind an overview |
+| [heat.cu](../examples/heat.cu) | the shortest live simulation, with drawing |
+| [contours.cu](../examples/contours.cu) | a map in meters, and a line across it |
+| [volume.cu](../examples/volume.cu) | the same 3D data in three styles |
+| [nbody.cu](../examples/nbody.cu), [particles.cu](../examples/particles.cu) | a scene with a chart next to it that says if it is right |
+| [cfd.cu](../examples/cfd.cu), [fluid.cu](../examples/fluid.cu) | your own colors on a page |
+| [pi.cu](../examples/pi.cu) | charts with logarithms |
+| [pipeline.cu](../examples/pipeline.cu), [fusion.cu](../examples/fusion.cu), [rivers.cu](../examples/rivers.cu) | whole pipelines |
+
+The [flood](../examples/flood.cu), [ocean](../examples/ocean.cu) and [universes](../examples/universes.cu) examples draw with kernels of their own.

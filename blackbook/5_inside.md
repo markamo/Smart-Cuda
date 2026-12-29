@@ -3,7 +3,7 @@
 You do not need this chapter to use the library. It helps when you want to change it, or to know what it does behind your back.
 
 ## The files
-All are in `smartCudaTest/smartCudaTest/smartCuda_lib/smartCuda_v030`, about 3700 lines:
+All are in `smartCudaTest/smartCudaTest/smartCuda_lib/smartCuda_v030`, about 8900 lines:
 
 | File | |
 |---|---|
@@ -12,7 +12,7 @@ All are in `smartCudaTest/smartCudaTest/smartCuda_lib/smartCuda_v030`, about 370
 | `smartMemory.hpp` | own, keep, borrow and `=` |
 | `smartLaunch.hpp`, `smartFor.hpp` | kernels and loops |
 | `smartAlgorithms.hpp` | sums, sorting, scans |
-| `smartImage.hpp`, `smartDraw.hpp`, `smartWindow.hpp` | pictures, 3D and windows |
+| `smartImage.hpp`, `smartDraw.hpp`, `smartPage.hpp`, `smartWindow.hpp` | pictures, 3D, pages of charts, and windows |
 | `smartTimer.hpp`, `smartPipeline.hpp` | measuring and pipelines |
 
 ## Who frees the memory?
@@ -60,6 +60,22 @@ A kernel has three directions. So in `smartFor4D`, the third one counts through 
 
 `smartGroups` and `smartWave` start one kernel after the other, for the steps that can run together.
 
+## What `smartTogether` turns into
+```
+smartTogether { part[smartXlocal()] = mine; };
+```
+becomes, a little simplified, on the GPU and on the CPU:
+```
+[=] { part[smartXlocal()] = mine; }();  __syncthreads();
+for (every thread of the block) [=] { part[smartXlocal()] = mine; }();
+```
+* On the CPU, the kernel is called **once for each block**, and each part is a loop over the threads. When the loop ends, all threads are done with the part. So the barrier costs nothing.
+* This is why positions must be inside the parts: outside, there is no single thread.
+* `[=]` copies the variables from outside, and copies cannot be changed. Without this rule, `int sum` would belong to one thread on the GPU, and to the whole block on the CPU.
+* A `smartCarry` is a normal variable on the GPU. On the CPU, it is an array with a place for each thread.
+
+`smartBarrier()` can be anywhere in a kernel, so the CPU cannot turn it into loops. Instead, every thread gets its own stack, and the core jumps to the next thread at the barrier. For a block of 1024 threads, these are 1024 jumps at every barrier: the blur in `examples/blocks.cu` is about 10 times slower with it.
+
 ## The version for the CPU
 `smartTarget_cpu.hpp` defines the same names without CUDA. A kernel is a normal function, `smartX()` reads a variable that belongs to the core, and `smartLaunch` calls the kernel for all positions, on all cores with OpenMP. It starts on one core, and wakes the others only if about 1 ms of work is left.
 
@@ -74,7 +90,22 @@ OpenGL makes the buffer, and CUDA borrows it for each frame. So the picture neve
 
 Points add light to pixels with atomics, in whole numbers, so that the picture does not depend on the order. For balls, every pixel keeps the nearest one. For volumes, a ray for each pixel walks through the data.
 
+## The page
+A page is one picture, and every part of it is drawn by kernels, so the same code draws in a window, into a file, and on the CPU. A line launches one thread for each piece, and a scatter chart one for each point. Many threads can want the same pixel. So they do not write a color, but one number of 64 bits: who wins in the high half, the color in the low half. `atomicMax` keeps the largest, and the picture does not depend on which thread was first. A second kernel mixes this into the picture.
+
+Solid things in 3D work the same way, with `atomicMin` and the distance in the high half: the nearest wins, whether it is a ball, a triangle or a line of a flow. `surface` has no list of triangles. A kernel looks at every cube of 8 elements, cuts it into 6 tetrahedra, finds the triangles in them, and draws them at once. This is like marching cubes, but needs no tables. `smartTriangles` runs the same kernel twice: the first time it only counts.
+
+Between two views, a page keeps the last picture and mixes it with the new one. The old one stands still, and the new one is live from the start.
+
+`page.update("name", data)` repeats the call that made the layer, with the settings it had. `page.update(now, next)` compares addresses: every layer that looks into one of the two arrays gets the same place in the other one.
+
+A pipeline is drawn from left to right. A stage is one column after the last layer that it reads, and long arrows look for a free height between the boxes.
+
+Terrain and volumes use one ray for each pixel. For more than 20 000 points, `atomicAdd` counts them on each pixel, and the logarithm of the count becomes the brightness.
+
+The mouse and the keys arrive in one small struct. `tests/tests_page.cu` fills it itself, and so tests moving, zooming and flying without a window.
+
 ## How it is tested
 * Tests for every part, on the GPU and on the CPU, with CUDA 12.0 and 13.1: `ctest --test-dir build`.
 * The examples compare themselves with theory or with published numbers.
-* Every block of code in chapters 1, 2, 3 and 6 is compiled and run by `blackbook/extract.py`. The programs of chapter 4 must all draw the same picture.
+* Every block of code in chapters 1, 2, 3, 6, 7 and 8 is compiled and run by `blackbook/extract.py`. The programs of chapter 4 must all draw the same picture.

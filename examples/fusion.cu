@@ -158,6 +158,7 @@ try
 		p.run(radar);
 		p.save(argv[1]);
 		smartSave(p.overview(1600, 900), (mode + "/overview.png").c_str());
+		smartSave(p, (mode + "/process.png").c_str()); // boxes and arrows
 		return 0;
 	}
 	smartWindow window(960, 720, "Smart CUDA: one rain map from three sources");

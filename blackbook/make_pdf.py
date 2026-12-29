@@ -4,7 +4,7 @@ import glob, os, re, subprocess, tempfile
 
 here = os.path.dirname(os.path.abspath(__file__))
 os.chdir(here)
-WEB = 'https://github.com/markamo/Smart-Cuda/blob/v0.3.0/'
+WEB = 'https://github.com/markamo/Smart-Cuda/blob/v0.3/'
 pages = sorted(glob.glob('[0-9]*.md'))
 title = {p: open(p).readline().strip('# \n') for p in pages}
 slug = lambda text: re.sub(r'[^\w\- ]', '', text.lower()).replace(' ', '-')

@@ -18,8 +18,7 @@
 SMART_BEGIN
 
 // how p.resize() finds the new values. smartSmooth: between the old ones, or their average if the layer gets smaller.
-// smartNearest: one of the old ones, for classes and masks
-enum smartResizing { smartSmooth, smartNearest };
+// smartNearest: one of the old ones, for classes and masks. both are in smartTexture.hpp
 
 namespace smartDetail
 {

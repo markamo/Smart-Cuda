@@ -109,6 +109,28 @@ namespace smartDetail
 	template <typename T> LoopArray<const T, smartHost> loopArray(const std::vector<T> &v) { return LoopArray<const T, smartHost>(smartBorrow(v)); }
 	template <typename T, size_t n> LoopArray<T, smartHost> loopArray(T (&a)[n]) { return LoopArray<T, smartHost>(smartMemory<T, smartHost>(a, (smartSize)n, 1, 1, 1, 0)); }
 
+	// a texture in the list of a loop: only to read, so nothing has to be checked or copied back
+	template <typename T> struct LoopTexture
+	{
+		const smartTexture<T> *texture;
+		void findDevice(int &device) const { smartDetail::findDevice(device, *texture); }
+		smartTextureView<T> view() const { return texture->view(); }
+		void begin(bool onGpu) const
+		{
+#ifdef SMART_CUDA
+			if (!onGpu) smartFail("in a program for the GPU, only loops on the GPU can read a texture");
+#else
+			(void)onGpu;
+#endif
+		}
+		bool finish() const { return false; }
+		void beginTrial() const { begin(false); }
+		void beginBackwards() const {}
+		void compareTrial(int &number) const { number++; }
+		void finishTrial() const {}
+	};
+	template <typename T> LoopTexture<T> loopArray(const smartTexture<T> &t) { return LoopTexture<T>{&t}; }
+
 	// how many steps a loop has in each direction
 	struct Steps { smartSize n[4]; Steps(smartSize x, smartSize y = 1, smartSize z = 1, smartSize w = 1) : n{x, y, z, w} {} };
 

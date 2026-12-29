@@ -35,7 +35,7 @@ Yes, if there is much work for each element, or the data stays on the GPU. No, f
 5. **Fewer, larger kernels.** Two loops over the same data can often be one.
 6. **Go through memory in order:** `x` is the fastest direction. Threads next to each other should read places next to each other.
 7. **Use `float`,** and write `0.5f`, not `0.5`: most GPUs for games and offices are much slower with `double`.
-8. **Then use shared memory** or your own blocks, in the one kernel that takes most of the time.
+8. **Then use shared memory** and [blocks](2_recipes.md#working-in-blocks), in the one kernel that takes most of the time. It helps if many threads change the same elements (counting: 7 to 18 times faster), or read the same ones many times (a blur of 17 x 17: 1.8 times).
 
 Find that kernel first, with `smartTimer`, `smartLabel` and NVIDIA Nsight, or by the times of a pipeline.
 
@@ -71,6 +71,43 @@ smartCompute right(smartView<float, smartWrite> a)
 }
 ```
 In `smartFor`, it is not needed for `i` and `j` themselves, but it is for `i + 1`.
+
+### Reading too early in a block
+What another thread writes to shared memory can be read in the next part, not in the same one.
+<!-- code
+auto a = smartOwn<int>(128), out = smartOwn<int>(128);
+smartFor(i, 128, a) { a[i] = (int)i; };
+smartLaunchBlocks(right, 128, 64, a, out);
+---
+CHECK(out.get(0) == 63 && out.get(1) == 0 && out.get(65) == 64);
+-->
+```C++
+smartCompute right(smartView<int> a, smartView<int, smartWrite> out)
+{
+	smartShared int part[64];
+	smartTogether { part[smartXlocal()] = a[smartX()]; };
+	// wrong: reading part[(smartXlocal() + 63) % 64] above, after writing. has that thread written yet?
+	smartTogether { out[smartX()] = part[(smartXlocal() + 63) % 64]; };
+}
+```
+**The CPU version does not find this mistake.** It runs the threads one after the other, so the thread before has always written. Run it on the GPU too, and compare.
+
+### Asking for the position outside of the parts
+```
+const int t = smartXlocal();                    // wrong: outside of the parts
+smartTogether { part[t] = 1; };
+
+smartTogether { part[smartXlocal()] = 1; };     // right
+```
+On the CPU, what is outside runs once for the whole block. It stops with "smartX() and smartXlocal() have to be inside the parts". With `NDEBUG`, it does not notice a position that was read before the first part. So test without `NDEBUG` first.
+
+### Leaving a kernel in one of its parts
+`return` only ends the part. The next part starts with all threads again, so it needs the check too:
+```
+smartTogether { if (smartX() >= a.size()) return; part[smartXlocal()] = a[smartX()]; };
+smartTogether { if (smartX() >= a.size()) return; out[smartX()] = part[0]; };
+```
+In the first part, think about the threads that leave: their places in shared memory are not zero, but anything.
 
 ### Thinking that a kernel is done
 <!-- code

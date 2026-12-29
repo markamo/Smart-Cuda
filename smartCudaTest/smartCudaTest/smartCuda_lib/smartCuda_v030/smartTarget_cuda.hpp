@@ -15,6 +15,7 @@
 
 #define smartCompute __global__ void          // starts a kernel: smartCompute add(smartView<float, smartWrite> a) { ... }
 #define smartAnywhere __host__ __device__    // starts a function that kernels and normal code can call
+#define smartShared __shared__               // memory that the threads of a block share, in a kernel: smartShared float part[256];
 
 // throws if a CUDA call failed. the description is written like printf
 inline void smartCheck(cudaError_t status, const char *format, ...)
@@ -33,6 +34,50 @@ inline void smartCheck(cudaError_t status, const char *format, ...)
 __device__ inline smartSize smartX() { return threadIdx.x + (smartSize)blockIdx.x * blockDim.x; }
 __device__ inline smartSize smartY() { return threadIdx.y + (smartSize)blockIdx.y * blockDim.y; }
 __device__ inline smartSize smartZ() { return threadIdx.z + (smartSize)blockIdx.z * blockDim.z; }
+
+// for kernels that are started with smartLaunchBlocks: the position in the whole launch (the same as smartX()),
+// the position in the block, which block it is, and how many threads a block has
+__device__ inline smartSize smartXglobal() { return smartX(); }
+__device__ inline smartSize smartYglobal() { return smartY(); }
+__device__ inline smartSize smartZglobal() { return smartZ(); }
+__device__ inline int smartXlocal() { return (int)threadIdx.x; }
+__device__ inline int smartYlocal() { return (int)threadIdx.y; }
+__device__ inline int smartZlocal() { return (int)threadIdx.z; }
+__device__ inline smartSize smartXblock() { return blockIdx.x; }
+__device__ inline smartSize smartYblock() { return blockIdx.y; }
+__device__ inline smartSize smartZblock() { return blockIdx.z; }
+__device__ inline int smartXblockSize() { return (int)blockDim.x; }
+__device__ inline int smartYblockSize() { return (int)blockDim.y; }
+__device__ inline int smartZblockSize() { return (int)blockDim.z; }
+__device__ inline void smartBarrier() { __syncthreads(); } // waits until all threads of the block are here
+
+// a part of a kernel that all threads of the block finish before the next part starts: smartTogether { ... };
+#define smartTogether smartDetail::Together() * [=]()
+namespace smartDetail
+{
+	struct Together { template <typename F> __device__ void operator*(const F &part) const { part(); __syncthreads(); } };
+}
+
+// a variable that each thread keeps from one part to the next: smartCarry<float> sum;
+template <typename T> class smartCarry
+{
+	T value;
+	T *p; // the parts have copies of this object, which must find the same value
+public:
+	__device__ smartCarry() : p(&value) {}
+	__device__ smartCarry(const smartCarry &other) : p(other.p) {}
+	__device__ operator T &() const { return *p; }
+	__device__ T &operator()() const { return *p; } // where a T is needed by name: sum()
+	__device__ T *operator->() const { return &*p; }
+	__device__ T &operator=(const T &v) const { return *p = v; }
+	__device__ T &operator=(const smartCarry &other) const { return *p = other(); }
+	template <typename U> __device__ T &operator+=(const U &v) const { return *p += v; }
+	template <typename U> __device__ T &operator-=(const U &v) const { return *p -= v; }
+	template <typename U> __device__ T &operator*=(const U &v) const { return *p *= v; }
+	template <typename U> __device__ T &operator/=(const U &v) const { return *p /= v; }
+	__device__ T &operator++() const { return ++*p; }
+	__device__ T &operator--() const { return --*p; }
+};
 
 namespace smartDetail
 {
@@ -116,12 +161,17 @@ namespace smartDetail
 		return (unsigned int)blocks;
 	}
 	template <typename Call, typename... P, typename... A>
-	void startKernel(void (*kernel)(P...), const Call &, smartShape shape, const A &...arguments)
+	void startBlocks(void (*kernel)(P...), const Call &, smartShape shape, smartShape block, const A &...arguments)
 	{
-		dim3 threads = shape.z > 1 ? dim3(8, 8, 4) : shape.y > 1 ? dim3(16, 16) : dim3(256);
+		const dim3 threads((unsigned int)block.x, (unsigned int)block.y, (unsigned int)block.z);
 		dim3 blocks(blocksFor(shape.x, threads.x, 2147483647), blocksFor(shape.y, threads.y, 65535), blocksFor(shape.z, threads.z, 65535));
 		kernel<<<blocks, threads>>>(arguments...);
 		checkStarted("starting the kernel");
+	}
+	template <typename Call, typename... P, typename... A>
+	void startKernel(void (*kernel)(P...), const Call &call, smartShape shape, const A &...arguments)
+	{
+		startBlocks(kernel, call, shape, shape.z > 1 ? smartShape(8, 8, 4) : shape.y > 1 ? smartShape(16, 16) : smartShape(256), arguments...);
 	}
 
 	// a moment in the work of the current device

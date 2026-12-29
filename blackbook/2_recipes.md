@@ -329,7 +329,7 @@ smartCompute count(smartView<float> a, smartView<int, smartWrite> counts, float 
 auto counts = smartOwn<int>(bins); // starts with 0
 smartLaunch(count, a.size(), a, counts, 0.0f, 1.0f);
 ```
-`atomicAdd` lets many threads add to the same place. The same idea gives the [mean of each group](../benchmarks/compare/README.md#mean-of-each-group).
+`atomicAdd` lets many threads add to the same place. The same idea gives the [mean of each group](../benchmarks/compare/README.md#mean-of-each-group). For many elements and few counters, [counters for each block](#count-faster-with-counters-for-each-block) are faster.
 
 ### Keep some of the elements
 <!-- code
@@ -643,6 +643,146 @@ smartForOn2D(smartWave(), i, j, w, h, b)
 ```
 Each group and each diagonal is a kernel of its own, so they must be large to be worth it.
 
+## Working in blocks
+Threads of a block can share memory, and wait for each other. [Lesson 13](../tutorials/13_blocks.md) explains it from the beginning.
+
+### Let the threads of a block work together
+Each block of 256 threads adds up its part, in memory that only this block shares.
+<!-- code
+auto a = smartOwn<int>(2560);
+smartFor(i, 2560, a) { a[i] = 1; };
+---
+CHECK(sums.get(0) == 256 && sums.get(9) == 256);
+-->
+```C++
+smartCompute blockSum(smartView<int> a, smartView<int, smartWrite> sums)
+{
+	smartShared int part[256];
+	smartTogether { part[smartXlocal()] = smartX() < a.size() ? a[smartX()] : 0; };
+	for (int half = 128; half > 0; half /= 2)
+		smartTogether                                 // starts when all threads of the block are done with the part before
+		{
+			const int t = smartXlocal();              // the position in the block
+			if (t < half) part[t] += part[t + half];
+		};
+	smartTogether { if (smartXlocal() == 0) sums[smartXblock()] = part[0]; };
+}
+
+auto sums = smartOwn<int>(10);
+smartLaunchBlocks(blockSum, a.size(), 256, a, sums);
+```
+The parts follow each other as they are written. For a value that a thread needs again in a later part, declare `smartCarry<int> sum;` before the parts. Other variables from outside can only be read in a part, and the compiler checks that.
+
+It pays off when many threads want to change the same elements, or read the same ones many times. `examples/blocks.cu` on a TITAN RTX: a histogram is 7 to 18 times faster, and a blur of 17 x 17 is 1.8 times faster. On a CPU with 24 threads, the histogram is 13 to 70 times faster, and the blur as fast as without blocks. For anything else, `smartLaunch` is simpler.
+
+### Count faster, with counters for each block
+Many threads that change the same few counters wait for each other. Here each block has its own counters first, and adds them to the result once.
+<!-- code
+const int n = 100000;
+auto a = smartOwn<int>(n);
+smartFor(i, n, a) { a[i] = (int)(i % 256); };
+---
+CHECK(counts.get(0) == 391 && counts.get(255) == 390);
+-->
+```C++
+const int each = 64;                                  // elements for each thread
+smartCompute countInBlocks(smartView<int> a, smartView<int, smartWrite> counts)
+{
+	smartShared int mine[256];
+	smartTogether { mine[smartXlocal()] = 0; };        // shared memory is not zeroed
+	smartTogether { for (smartSize i = smartX() * each; i < (smartX() + 1) * each && i < a.size(); i++) atomicAdd(&mine[a[i]], 1); };
+	smartTogether { if (mine[smartXlocal()] > 0) atomicAdd(&counts[smartXlocal()], mine[smartXlocal()]); };
+}
+
+auto counts = smartOwn<int>(256);
+smartLaunchBlocks(countInBlocks, (n + each - 1) / each, 256, a, counts); // threads, not elements
+```
+
+### Read many neighbours only once
+In a large blur, neighbouring threads read almost the same elements. A block copies its part of the picture and the edge around it to shared memory, and then all of its threads read there.
+<!-- code
+auto in = smartOwn<float>(100, 70), out = smartOwn<float>(100, 70);
+smartFor2D(i, j, 100, 70, in) { in(i, j) = (float)i; };
+---
+NEAR(out.get(50, 30), 50, 1e-4);
+NEAR(out.get(0, 69), 36.0 / 17, 1e-4);
+-->
+```C++
+const int reach = 8, tile = 32, wide = tile + 2 * reach;
+smartAnywhere smartSize inside(smartSize i, smartSize n) { return i < 0 ? 0 : i >= n ? n - 1 : i; }
+smartCompute blur(smartView<float> in, smartView<float, smartWrite> out)
+{
+	smartShared float near[wide][wide];
+	const smartSize left = smartXblock() * tile - reach, top = smartYblock() * tile - reach; // the same for the whole block
+	smartTogether
+	{
+		for (int k = smartXlocal() + tile * smartYlocal(); k < wide * wide; k += tile * tile) // the threads share the copying
+			near[k / wide][k % wide] = in(inside(left + k % wide, in.sizeX()), inside(top + k / wide, in.sizeY()));
+	};
+	smartTogether
+	{
+		if (smartX() >= out.sizeX() || smartY() >= out.sizeY()) return;
+		float sum = 0;
+		for (int y = 0; y <= 2 * reach; y++)
+			for (int x = 0; x <= 2 * reach; x++) sum += near[smartYlocal() + y][smartXlocal() + x];
+		out(smartX(), smartY()) = sum / ((2 * reach + 1) * (2 * reach + 1));
+	};
+}
+
+smartLaunchBlocks(blur, in.shape(), {tile, tile}, in, out);
+```
+1.8 times faster than without blocks on a TITAN RTX. For a few neighbours, it is not worth it.
+
+### Change a CUDA kernel with `__syncthreads()` into parts
+This kernel moves the numbers of each block by one place, several times:
+<!-- code: gpu -->
+```C++
+__global__ void turn(int *a, int rounds)
+{
+	__shared__ int part[64];
+	const int t = threadIdx.x;
+	int mine = a[blockIdx.x * 64 + t];
+	for (int r = 0; r < rounds; r++)
+	{
+		part[t] = mine;
+		__syncthreads();
+		mine = part[(t + 1) % 64];
+		__syncthreads();
+	}
+	a[blockIdx.x * 64 + t] = mine;
+}
+```
+The same in parts:
+<!-- code
+auto a = smartOwn<int>(128);
+smartFor(i, 128, a) { a[i] = (int)i; };
+---
+CHECK(a.get(0) == 3 && a.get(63) == 2 && a.get(64) == 67);
+-->
+```C++
+smartCompute turn(smartView<int, smartWrite> a, int rounds)
+{
+	smartShared int part[64];
+	smartCarry<int> mine;                              // it is used after a barrier
+	smartTogether { mine = a[smartX()]; };
+	for (int r = 0; r < rounds; r++)                   // the loop stays outside
+	{
+		smartTogether { part[smartXlocal()] = mine; };
+		smartTogether { mine = part[(smartXlocal() + 1) % 64]; };
+	}
+	smartTogether { a[smartX()] = mine; };
+}
+
+smartLaunchBlocks(turn, a.size(), 64, a, 3);           // 128 elements: exactly 2 blocks
+```
+1. Cut the kernel at every `__syncthreads()`. What is between two of them becomes one `smartTogether { ... };`.
+2. A loop or an `if` with a barrier inside stays outside of the parts. It must be the same for all threads of the block.
+3. Variables that are changed, and used again after a barrier, become a `smartCarry`.
+4. Positions, such as `t`, move into the parts.
+5. `return` now only ends a part. If threads left the kernel early, repeat the condition in the parts after it.
+
+No time for that? Replace `__syncthreads()` with `smartBarrier()`, and the rest of the CUDA words with those of the [reference](3_reference.md#smartlaunchkernel-shape-arguments). It is as fast on the GPU. On the CPU it is slow, and only works on Linux. `__shared__`, `threadIdx` and `<<<blocks, threads>>>` also work unchanged, but only on the GPU.
+
 ## Devices
 
 ### Use two GPUs
@@ -668,32 +808,23 @@ for (int g = 0; g < 2; g++) all.slice(g * n / 2, n / 2) = parts[g];
 ```
 If the parts need values from each other, copy the edge between them with `slice` and `=`.
 
-### Use shared memory, or choose the blocks yourself
-A normal kernel works with Smart CUDA memory. This one adds up blocks of 256.
-<!-- code: gpu
-auto a = smartOwn<int>(2560);
-smartFor(i, 2560, a) { a[i] = 1; };
+### Read between the elements: turn, zoom, combine grids
+A texture blends the elements around a position, and knows what to do outside of the data. This reads a coarse grid at every element of a finer one.
+<!-- code
+auto coarse = smartOwn<float>(10, 10); auto fine = smartOwn<float>(37, 37);
+smartFor2D(i, j, 10, 10, coarse) { coarse(i, j) = (float)i; };
 ---
-CHECK(sums.get(0) == 256 && sums.get(9) == 256);
+CHECK(fine.get(0, 0) == 0 && fine.get(36, 5) == 9 && fabs(fine.get(2, 0) - 0.5f) < 0.01f);
 -->
 ```C++
-__global__ void blockSum(smartView<int> a, smartView<int, smartWrite> sums)
-{
-	__shared__ int part[256];
-	const int t = threadIdx.x;
-	part[t] = a[blockIdx.x * 256 + t];
-	for (int half = 128; half > 0; half /= 2)
-	{
-		__syncthreads();
-		if (t < half) part[t] += part[t + half];
-	}
-	if (t == 0) sums[blockIdx.x] = part[0];
-}
-
-auto sums = smartOwn<int>(10);
-blockSum<<<10, 256>>>(a, sums);
-smartWait();
+smartTexture<float> grid(coarse);                       // a copy, made for reading
+smartFor2D(i, j, 37, 37, grid, fine) { fine(i, j) = grid(i * 0.25f, j * 0.25f); };
+grid = coarse;                                          // when the data has changed
 ```
+* `grid(3, 7)` is the element (3, 7), and `grid(3.5f, 7)` is halfway to the next one. In kernels, the parameter is a `smartTextureView<float>`.
+* Outside of the data: `smartTexture<float> grid(coarse, smartEdgeWrap)`. Also `smartEdgeSame` (the default), `smartEdgeMirror` and `smartEdgeZero`.
+* The GPU blends in 256 steps between two elements. That is fine for pictures, but not for exact work. The CPU version blends exactly.
+* On a TITAN RTX, `examples/map.cu benchmark` reads a turned picture 1.3 times faster than normal code, and rays through a volume 2.9 times faster. If the data changes for every kernel, the copy of a picture costs more than the texture saves.
 
 ### Write one program for the GPU and the CPU
 Compile the same file with `nvcc` or with `g++ -x c++`. Put what only exists on the GPU into `#ifdef`:
@@ -705,7 +836,7 @@ CHECK(a.get(9) == 81);
 ```C++
 smartFor(i, a.size(), a) { a[i] = (float)(i * i); }; // on the GPU, or on all cores
 #ifdef SMART_CUDA
-printf("on the GPU\n");                              // <<<>>>, Thrust, threadIdx, shared memory
+printf("on the GPU\n");                              // <<<>>>, Thrust, threadIdx, __shared__
 #else
 printf("on the CPU\n");
 #endif
@@ -814,6 +945,157 @@ while (window.isOpen())
 }
 ```
 Without a window: `smartSave(smartDrawBalls(points, 800, 600), "balls.png");`
+
+### Put several charts and views on one page
+<!-- code
+const int n = 200;
+auto day = smartOwn<float>(n), measured = smartOwn<float>(n), model = smartOwn<float>(n), low = smartOwn<float>(n), high = smartOwn<float>(n);
+smartFor(i, n, day, measured, model, low, high) { day[i] = (float)i; model[i] = 20 + 10 * sinf(i * 0.05f); low[i] = model[i] - 3; high[i] = model[i] + 3; measured[i] = model[i] + 2 * sinf(i * 7.0f); };
+auto errors = smartOwn<float>(n);
+smartFor(i, n, measured, model, errors) { errors[i] = measured[i] - model[i]; };
+---
+CHECK(page.size() == 4 && page[0].isShown("measured"));
+-->
+```C++
+smartPage page(2, 2);
+page[0].span(2).title("Flow").axes("day", "flow (m3/s)")    // two columns wide
+       .band(day, low, high, "uncertain")
+       .line(day, model, "model")
+       .scatter(day, measured, "measured")
+       .level(28, "flood");
+page[2].title("How far off?").histogram(errors, 30).axes("error", "days");
+page[3].title("Measured and model").scatter(model, measured).equal();
+smartSave(page, "flow.png", 1400, 900);
+```
+In a window, write `window.show(page);` in the loop instead of the last line. The page draws what is in the arrays now, so there is nothing to update. Drag, scroll and press H for the keys.
+
+### Look into a scan or another volume
+<!-- code
+const int n = 32;
+auto scan = smartOwn<float>(n, n, n);
+smartFor3D(i, j, k, n, n, n, scan) { const float x = i - 16.0f, y = j - 16.0f, z = k - 16.0f, r = sqrtf(x * x + y * y + z * z); scan(i, j, k) = r < 14 ? (r < 11 ? 0.4f : 1) : 0; };
+---
+CHECK(page.chosenX() == 10 && page.chosenZ() == 16);
+-->
+```C++
+smartPage page(2, 2);
+page.explore(scan, 0.3f);           // three slices, and the surface at 0.3 with a corner cut out
+page.choose(10, 20, 16);            // where the slices meet. in a window: click on a slice
+smartSave(page, "scan.png", 1200, 900);
+```
+In a window, page up and page down go through the slices, and V changes how the volume is drawn. `slice(scan, smartAlongX)` and `volume(scan, smartGlow)` are the parts, to make your own page.
+
+### Show land, water, and what is below ground
+<!-- code
+const int w = 64, h = 48;
+auto land = smartOwn<float>(w, h), lake = smartOwn<float>(w, h), table = smartOwn<float>(w, h), clay = smartOwn<float>(w, h), rock = smartOwn<float>(w, h);
+smartFor2D(i, j, w, h, land, lake, table, clay, rock) { land(i, j) = 30 + 8 * sinf(i * 0.15f) * cosf(j * 0.15f); lake(i, j) = 26; table(i, j) = 24; clay(i, j) = 15; rock(i, j) = 5; };
+---
+CHECK(page.size() == 2);
+-->
+```C++
+smartPage page(2, 1);
+page[0].title("Land").terrain(land).water(lake);
+page[1].title("Below ground").terrain(land).water(lake)
+       .groundwater(table)             // the ground is wet below this
+       .below(clay).below(rock)        // the tops of deeper layers
+       .cut();                         // without one corner
+smartSave(page, "land.png", 1400, 700);
+```
+All of these are heights. Water is only drawn where it is above the ground. `cells(10, 10)` says that an element is 10 by 10 in the unit of the heights, and `tall(3)` makes them three times higher. `paint(values)` colors the surface.
+
+### Show a flow, a mesh, or the surface of a volume
+<!-- code
+const int w = 80, h = 60, n = 24;
+auto u = smartOwn<float>(w, h), v = smartOwn<float>(w, h), speed = smartOwn<float>(w, h);
+smartFor2D(i, j, w, h, u, v, speed) { u(i, j) = 0.5f + sinf(i * 0.1f) * cosf(j * 0.1f); v(i, j) = -cosf(i * 0.1f) * sinf(j * 0.1f); speed(i, j) = sqrtf(u(i, j) * u(i, j) + v(i, j) * v(i, j)); };
+auto density = smartOwn<float>(n, n, n), x = smartOwn<float>(n, n, n), y = smartOwn<float>(n, n, n), z = smartOwn<float>(n, n, n);
+smartFor3D(i, j, k, n, n, n, density, x, y, z) { const float a = i - 11.5f, b = j - 11.5f, c = k - 11.5f; density(i, j, k) = 1 - sqrtf(a * a + b * b + c * c) / 12; x(i, j, k) = -c; y(i, j, k) = 1; z(i, j, k) = a; };
+---
+CHECK(page[1].isShown("surface") && page[1].isShown("flow") && triangles.size() > 0 && triangles.size() % 3 == 0);
+-->
+```C++
+smartPage page(3, 1);
+page[0].title("Wind").image(speed, "speed").streamlines(u, v);        // or arrows(u, v)
+page[1].title("Around a cloud").surface(density, 0.4f).streamlines(x, y, z);
+
+auto points = smartOwn<float3>(4);
+auto corners = smartOwn<int3>(2);
+points = {make_float3(-1, 0, -1), make_float3(1, 0, -1), make_float3(1, 0.5f, 1), make_float3(-1, 0.5f, 1)};
+corners = {make_int3(0, 1, 2), make_int3(0, 2, 3)};                   // the numbers of three points
+page[2].title("A mesh").mesh(points, corners);
+smartSave(page, "flows.png", 1500, 500);
+
+auto triangles = smartTriangles(density, 0.4f);                       // the surface as data: 3 points for each triangle
+```
+Move the points in a kernel, and the mesh moves. `surface` looks for its triangles again in every picture, so a volume that changes needs nothing else. The third argument of `mesh` and `surface` can be values, for colors.
+
+### Start with an overview, and click for more
+<!-- code
+const int n = 100;
+auto day = smartOwn<float>(n), flow = smartOwn<float>(n), rain = smartOwn<float>(n);
+smartFor(i, n, day, flow, rain) { day[i] = (float)i; flow[i] = 10 + 5 * sinf(i * 0.1f); rain[i] = 3 + 2 * cosf(i * 0.1f); };
+---
+CHECK(page.opens() == "river");
+-->
+```C++
+smartPage page(2, 1);
+page.name("overview");
+page[0].title("River").line(day, flow).opens("river");      // a click on the title leads to the view "river"
+page[1].title("Rain").line(day, rain);
+
+smartPage &river = page.view("river", 1, 2);                // more panels, behind the first ones
+river[0].title("Flow").line(day, flow, "flow").axes("day", "m3/s");
+river[1].title("Flow and rain").scatter(rain, flow);
+
+page.open("river");                                         // the same from your program
+smartSave(page, "river.png", 900, 700);                     // the view that is open
+```
+In a window, the new picture grows out of the panel, and backspace takes it back. The names of all views are at the top. If a view needs its own work, ask which one is seen: `if (page.opens() == "river") { ... }`.
+
+### Show new data on a page
+<!-- code
+auto now = smartOwn<float>(32, 32), next = smartOwn<float>(32, 32);
+smartFor(i, 32 * 32, next) { next[i] = 1; };
+std::vector<float> errors = {3, 2};
+---
+CHECK(now.get(0) == 1 && next.get(0) == 0);
+-->
+```C++
+smartPage page(2, 1);
+page[0].image(now, "heat");
+page[1].line(errors, "error");
+
+page.update(now, next);           // instead of swap(now, next): the page shows the new one
+errors.push_back(1);
+page.update("error", errors);     // other data for the layer with this name
+```
+If a kernel writes into an array that the page shows, nothing is needed. More in [chapter 8](8_graphics.md#new-data).
+
+### Save a picture of a whole pipeline
+<!-- code
+auto image = smartOwn<float>(32, 32);
+smartPipeline<float> p;
+p.add("double", smartOps::scale, p.input(), 2.0f, 0.0f);
+-->
+```C++
+p.run(image);
+smartSave(p, "process.png");      // boxes and arrows, with each layer, its shape and its time
+```
+On a page, next to charts: `page[0].pipeline(p)`.
+
+### Use other keys
+<!-- code
+smartPage page;
+---
+CHECK(page.key(smartFlyForward) == 265 && page.key(smartReset) == 0 && page.key(smartHelp) == 'H' && page.key(smartFlyLeft) == 'A');
+-->
+```C++
+page.key(smartFlyForward, GLFW_KEY_UP);  // instead of W
+page.key(smartFlyBack, GLFW_KEY_DOWN);   // instead of S
+page.key(smartReset, 0);                 // no key
+```
+All other actions keep their keys, and H shows the ones that are used. If the key had another action, that one has none now. When your program asks for a key itself, with `window.pressed('N')` before `window.show(page)`, the page does not react to it.
 
 ### Draw a picture with your own colors
 <!-- code

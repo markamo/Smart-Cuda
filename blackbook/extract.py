@@ -26,7 +26,10 @@ def split(lines):
         kind = re.match(r'^(struct|class|template)\b', line)
         starts = re.match(WORDS, line) or re.match(r'^(std::vector|smartMemory)<', line)
         whole = line.rstrip().endswith(('}', '};')) and '{' in line
-        if starts and (kind or (' = ' not in line.split('{')[0] and '(' in line and ';' not in line.split('{')[0])) and (whole or following.startswith('{') or following.startswith(('struct', 'smartCompute', 'smartAnywhere', 'class'))):
+        if line.startswith('const int ') and following.startswith(('smartCompute', 'smartAnywhere')): # a constant for the kernel below
+            outside.append(lines[i])
+            i += 1
+        elif starts and (kind or (' = ' not in line.split('{')[0] and '(' in line and ';' not in line.split('{')[0])) and (whole or following.startswith('{') or following.startswith(('struct', 'smartCompute', 'smartAnywhere', 'class'))):
             while True:
                 outside.append(lines[i])
                 done = (whole and lines[i][1] is line) or lines[i][1].startswith('}')
@@ -108,14 +111,13 @@ static int wrong = 0;
                 o1, i1 = split(before)
                 o2, i2 = split(block)
                 program = any(l.startswith('int main()') for _, l in o2)
-                o2 = [(n, l.replace('int main()', 'int program()')) for n, l in o2]
+                if program: o2 = [(n, l.replace('int main()', 'int program()').replace('return 0;', 'return;').replace('int program()', 'void program()')) for n, l in o2] # main may end without a return, other functions may not
                 text = written(o1 + o2, name)
                 body = written(i1 + i2, name) + ('program();\n' if program else '') + written(after, name)
-                if program: text = text.replace('int program()\n{', 'int program()\n{')
                 # windows would stay open: show a few frames, and not on the screen of whoever runs the tests
                 shown = lambda s: re.sub(r'(smartWindow window\(\d+, \d+, "[^"]*")\)', r'\1, false)', s.replace('window.isOpen()', '(framesShown++ < 3 && window.isOpen())'))
                 frame = 'static int framesShown = 0; (void)framesShown;\n'
-                if 'window.isOpen()' in text: text = re.sub(r'(int program\(\)\n(?:#line.*\n)?\{)', lambda m: m.group(1) + (' ' + frame.strip()), shown(text))
+                if 'window.isOpen()' in text: text = re.sub(r'(void program\(\)\n(?:#line.*\n)?\{)', lambda m: m.group(1) + (' ' + frame.strip()), shown(text))
                 if 'window.isOpen()' in body: body = frame + shown(body)
                 throws = re.search(r'throws=(.*)', options)
                 if throws:

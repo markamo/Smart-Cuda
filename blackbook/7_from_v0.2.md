@@ -87,6 +87,7 @@ std::vector<int> b = db.toVector();
 | a wrapper as a parameter | `smartView<T, smartWrite>` |
 | `__global_index()`, `__global_index(1)` | `smartX()`, `smartY()` |
 | `for (i = __global_index(); i < n; i += __stride())` | `smartSize i = smartX(); if (i >= a.size()) return;` |
+| `__shared__`, `__syncthreads()` | `smartShared`, and [kernels in parts](2_recipes.md#change-a-cuda-kernel-with-__syncthreads-into-parts) with `smartLaunchBlocks`. The old words work too, but only on the GPU |
 | `f<<<blocks, threads>>>(...)`, `smartConfig` | `smartLaunch(f, n, ...)`, or `smartFor` without a kernel |
 
 ### The rest

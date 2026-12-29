@@ -1,7 +1,7 @@
 // Pi from random points. A quarter of a circle covers pi / 4 of its square, so the share of the points that land
 // inside it is about pi / 4. The graph shows how far off it is: 100 times more points give one more digit.
 //
-//     piExample                        live. space pauses, R starts again with other points, and keeps the old line
+//     piExample                        live. space pauses, N starts again with new points, and keeps the old line. H shows how to move and zoom
 //     piExample pictures               saves 4 pictures to a folder, without a window
 //     piExample check                  compares the counts with a normal loop, and the error with the theory
 #include "smartCuda_lib/smartCuda_window.h"
@@ -46,116 +46,66 @@ static void addPoints(smartMemory<Count> &inside, Count first, Count count, Coun
 	smartLaunch(countInside, (smartSize)((count + perThread - 1) / perThread), inside, first, count, seed);
 }
 
-// ---- the picture
+// ---- one estimate after the other, and its page: the points, and how far off it is
 
-const int side = 640, squareX = 30, squareY = 40;                                  // the square with the points
-const int graphX = 760, graphY = 40, graphW = 530, graphH = 600;                   // the graph
-const int width = 1320, height = 710, runs = 24;
-const float mostDigits = 13, highest = 1, lowest = -7;                             // the graph: 1 to 10^13 points, and an error of 10 to 10^-7
-
-// new points are bright. more than 0: inside the circle, less: outside
-smartCompute addDots(smartView<float, smartWrite> dots, Count first, Count seed, int count, int radius)
+const int shownPoints = 20000;                      // the last ones are drawn
+smartCompute placePoints(smartView<float, smartWrite> x, smartView<float, smartWrite> in, smartView<float, smartWrite> out, Count first, int from, int count, Count seed)
 {
 	if (smartX() >= count) return;
 	const Point p = pointAt(first + smartX(), seed);
-	const int x = (int)((p.x * side) >> 31), y = side - 1 - (int)((p.y * side) >> 31);
-	for (int j = y - radius; j <= y + radius; j++)
-		for (int i = x - radius; i <= x + radius; i++)
-			if (i >= 0 && j >= 0 && i < side && j < side && (i - x) * (i - x) + (j - y) * (j - y) <= radius * radius)
-				dots(i, j) = isInside(p) ? 1.0f : -1.0f; // two points in one place: one of them wins
+	const smartSize i = (from + smartX()) % shownPoints;
+	x[i] = p.x / 2147483648.0f;
+	const float y = p.y / 2147483648.0f;
+	in[i] = isInside(p) ? y : NAN;                  // NaN is not drawn
+	out[i] = isInside(p) ? NAN : y;
 }
-smartCompute fade(smartView<float, smartWrite> dots)
-{
-	const smartSize i = smartX();
-	if (i >= dots.size() || dots[i] == 0) return;
-	const float v = fabsf(dots[i]), next = 0.6f + (v - 0.6f) * 0.9f;
-	dots[i] = dots[i] > 0 ? next : -next;
-}
-
-smartAnywhere uchar4 gray(float v) { return make_uchar4((unsigned char)v, (unsigned char)v, (unsigned char)(v + 6), 255); }
-smartAnywhere float rowOf(float digits) { return graphY + (highest - digits) / (highest - lowest) * graphH; }
-
-smartCompute paint(smartView<float> dots, smartView<float> lines, smartView<uchar4, smartWrite> picture, int run)
-{
-	const int i = (int)smartX(), j = (int)smartY();
-	if (i >= picture.sizeX() || j >= picture.sizeY()) return;
-	uchar4 c = gray(14);
-
-	const int x = i - squareX, y = j - squareY;
-	if (x >= 0 && y >= 0 && x < side && y < side)
-	{
-		const float v = dots(x, y), far = sqrtf((x + 0.5f) * (x + 0.5f) + (side - y - 0.5f) * (side - y - 0.5f)) - side;
-		c = v > 0 ? make_uchar4((unsigned char)(255 * v), (unsigned char)(165 * v), (unsigned char)(40 * v), 255)
-			: v < 0 ? make_uchar4((unsigned char)(-40 * v), (unsigned char)(-130 * v), (unsigned char)(-230 * v), 255) : gray(26);
-		if (fabsf(far) < 0.9f) c = gray(235);
-	}
-
-	const int column = i - graphX;
-	if (column >= 0 && j >= graphY && column < graphW && j < graphY + graphH)
-	{
-		// how far off the theory expects it: 68 of 100 runs are in the lighter area, 95 in both
-		const float points = column * mostDigits / graphW, usual = rowOf(log10f((float)spread) - points / 2), twice = rowOf(log10f(2 * (float)spread) - points / 2);
-		c = gray(j > usual ? 52 : j > twice ? 38 : 24);
-		const float line = points - floorf(points), step = mostDigits / graphW;
-		for (int d = (int)lowest; d <= (int)highest; d++) if ((int)rowOf((float)d) == j) c = gray(75);
-		if (line < step) c = gray(75);
-		for (int r = 0; r < runs; r++) // the one of now is last, on top
-		{
-			const int row = (run + 1 + r) % runs;
-			const float now = lines(column, row), before = column > 0 ? lines(column - 1, row) : now;
-			if (isnan(now)) continue;
-			const float a = rowOf(now), b = isnan(before) ? a : rowOf(before), thick = row == run ? 1.5f : 0.6f;
-			if (j + 0.5f >= (a < b ? a : b) - thick && j + 0.5f <= (a < b ? b : a) + thick) c = row == run ? make_uchar4(255, 190, 60, 255) : make_uchar4(90, 125, 160, 255);
-		}
-	}
-	picture(i, j) = c;
-}
-
-// ---- one estimate after the other
+static std::string withSpaces(Count n);
 
 struct Estimate
 {
 	smartMemory<Count> inside = smartOwn<Count>(1);
-	smartMemory<float> dots = smartOwn<float>(side, side), lines = smartOwn<float>(graphW, runs);
-	smartMemory<uchar4> picture = smartOwn<uchar4>(width, height);
-	std::vector<float> history = std::vector<float>(graphW * runs, NAN); // the digits of the error, for each column of the graph
+	smartMemory<float> x = smartOwn<float>(shownPoints), in = smartOwn<float>(shownPoints), out = smartOwn<float>(shownPoints);
+	std::vector<double> points, errors, oldPoints, oldErrors;
+	smartPage page = smartPage(2, 1);
 	Count total = 0;
 	double value = 0;
-	int run = 0, column = -1;
+	int run = 0;
 
+	Estimate()
+	{
+		std::vector<double> cx, cy, n, usual, twice;
+		for (int k = 0; k <= 100; k++) { cx.push_back(sin(k * pi / 200)); cy.push_back(cos(k * pi / 200)); }
+		for (int d = 0; d <= 13; d++) { n.push_back(pow(10, d)); usual.push_back(spread / sqrt(n[d])); twice.push_back(2 * usual[d]); }
+		page[0].equal().rangeX(0, 1).rangeY(0, 1).line(cx, cy, "circle");
+		page[1].logX().logY().rangeX(1, 1e13).rangeY(1e-7, 10).axes("points", "error").band(n, std::vector<double>(n.size(), 0), usual, "68 of 100 tries").line(n, twice, "95 of 100");
+	}
 	void again()
 	{
 		run++;
-		total = 0; value = 0; column = -1;
+		oldPoints.insert(oldPoints.end(), points.begin(), points.end()); oldPoints.push_back(NAN); // a gap between two tries
+		oldErrors.insert(oldErrors.end(), errors.begin(), errors.end()); oldErrors.push_back(NAN);
+		points.clear(); errors.clear();
+		total = 0; value = 0;
 		inside = std::vector<Count>(1, 0);
-		dots = std::vector<float>(side * side, 0.0f);
-		for (int c = 0; c < graphW; c++) history[c + graphW * (run % runs)] = NAN;
 	}
 	void add(Count count)
 	{
 		addPoints(inside, total, count, run);
-		// of many new points, only some are drawn. at first they are large, to see each of them
-		const int shown = (int)(count < 20000 ? count : 20000), radius = total < 300 ? 4 : total < 2000 ? 3 : total < 10000 ? 2 : total < 50000 ? 1 : 0;
-		smartLaunch(addDots, shown, dots, total, (Count)run, shown, radius);
+		const int fresh = (int)(count < shownPoints ? count : shownPoints);
+		smartLaunch(placePoints, fresh, x, in, out, total, (int)(total % shownPoints), fresh, (Count)run);
 		total += count;
 		value = 4.0 * inside.get(0) / total;
-
-		float *line = &history[graphW * (run % runs)];
-		const double off = fabs(value - pi);
-		float now = (float)log10(off < 1e-9 ? 1e-9 : off);
-		if (now < lowest) now = lowest;
-		int next = (int)(log10((double)total) * graphW / mostDigits);
-		if (next >= graphW) next = graphW - 1;
-		const float before = column >= 0 ? line[column] : now;
-		for (int c = column + 1; c <= next; c++) line[c] = before + (now - before) * (c - column) / (next - column);
-		line[next] = now;
-		column = next;
+		points.push_back((double)total); errors.push_back(fmax(fabs(value - pi), 1e-9));
 	}
-	void draw()
+	smartPage &draw()
 	{
-		lines = history;
-		smartLaunch(paint, picture.shape(), dots, lines, picture, run % runs);
-		smartLaunch(fade, dots.size(), dots);
+		const smartSize n = total < (Count)shownPoints ? (smartSize)total : shownPoints;
+		char text[100];
+		snprintf(text, sizeof(text), "pi is about %.8f", value);
+		page[0].title(text).scatter(x.slice(0, n), in.slice(0, n), "inside").scatter(x.slice(0, n), out.slice(0, n), "outside");
+		snprintf(text, sizeof(text), "%s points, off by %.2g", withSpaces(total).c_str(), fabs(value - pi));
+		page[1].title(text).line(oldPoints, oldErrors, "before").line(points, errors, "now");
+		return page;
 	}
 	// more and more in each frame: every point at first, and twice as many about every second
 	Count nextCount() const { const Count n = total / 80 + 1; return n < mostPerFrame ? n : mostPerFrame; }
@@ -166,27 +116,6 @@ static std::string withSpaces(Count n) // 1234567 becomes 1 234 567
 	std::string s = std::to_string(n);
 	for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, " ");
 	return s;
-}
-
-static void writeLabels(smartWindow &window, const Estimate &e, double perSecond)
-{
-	char text[64]; // the longest that a label can be
-	window.clearLabels();
-	snprintf(text, sizeof(text), "pi is about %.8f    %s points", e.value, withSpaces(e.total).c_str());
-	window.label(squareX, 12, text);
-	snprintf(text, sizeof(text), "off by %.2g, expected: about %.2g", fabs(e.value - pi), spread / sqrt((double)e.total));
-	window.label(graphX, 12, text);
-	for (int d = 0; d < (int)mostDigits; d += 3)
-		window.label(graphX + d * graphW / mostDigits, graphY + graphH + 8, d == 0 ? "1" : d == 3 ? "thousand" : d == 6 ? "million" : d == 9 ? "billion" : "10^12");
-	for (int d = (int)lowest; d <= (int)highest; d++)
-	{
-		if (d < -3) snprintf(text, sizeof(text), "10^%d", d);
-		else snprintf(text, sizeof(text), "%.*f", d < 0 ? -d : 0, pow(10, d));
-		window.label(graphX - 62, rowOf((float)d) - 6, text);
-	}
-	window.label(graphX + 10, graphY + graphH - 28, "light: 68 of 100 tries end here");
-	snprintf(text, sizeof(text), "points. %s in a second", withSpaces((Count)perSecond).c_str());
-	window.label(graphX, graphY + graphH + 32, text);
 }
 
 // ---- is it right?
@@ -240,37 +169,27 @@ try
 {
 	if (argc > 1 && strcmp(argv[1], "check") == 0) return check();
 	Estimate e;
-	e.again();
 	if (argc > 1)
 	{
 		for (Count until : {100ull, 3000ull, 100000ull, 10000000ull})
 		{
-			while (e.total < until) { const Count left = until - e.total, n = e.nextCount(); e.add(n < left ? n : left); e.draw(); }
+			while (e.total < until) { const Count left = until - e.total, n = e.nextCount(); e.add(n < left ? n : left); }
 			char path[1024];
 			snprintf(path, sizeof(path), "%s/pi_%llu.png", argv[1], until);
-			smartSave(e.picture, path);
+			smartSave(e.draw(), path, 1320, 710);
 			printf("%14s points: %.6f\n", withSpaces(until).c_str(), e.value);
 		}
 		return 0;
 	}
 
-	smartWindow window(width, height, "Smart CUDA pi");
+	smartWindow window(1320, 710, "Smart CUDA pi");
 	bool paused = false;
-	double perSecond = 0;
 	while (window.isOpen())
 	{
 		if (window.pressed(GLFW_KEY_SPACE)) paused = !paused;
-		if (window.pressed(GLFW_KEY_R)) { e.again(); perSecond = 0; }
-		if (!paused)
-		{
-			const Count before = e.total;
-			smartTimer timer;
-			e.add(e.nextCount()); // it waits for the count
-			perSecond += ((e.total - before) / timer.milliseconds() * 1000 - perSecond) * 0.1;
-		}
-		e.draw();
-		writeLabels(window, e, perSecond);
-		window.show(e.picture);
+		if (window.pressed('N')) e.again();
+		if (!paused) e.add(e.nextCount());
+		window.show(e.draw());
 	}
 }
 catch (const std::exception &e)

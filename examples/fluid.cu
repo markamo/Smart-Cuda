@@ -168,18 +168,20 @@ try
 	}
 
 	smartWindow window(1152, 768, "Smart CUDA fluid");
+	smartPage page;
+	page[0].picture(picture);
 	smartSize i, j, lastI = 0, lastJ = 0;
 	bool held = false, paused = false;
 	for (int step = 0; window.isOpen();)
 	{
 		if (window.pressed(GLFW_KEY_SPACE)) paused = !paused;
 		if (window.pressed(GLFW_KEY_C)) fluid = Fluid(w, h);
-		const bool now = window.mouse(i, j);
+		const bool now = page[0].mouse(i, j);
 		if (now && held) fluid.stir((float)i, (float)j, 0.6f * (i - lastI), 0.6f * (j - lastJ), rainbow(step * 0.03f));
 		held = now; lastI = i; lastJ = j;
 		if (!paused) { nozzles(fluid, step++); fluid.step(); }
 		fluid.draw(picture);
-		window.show(picture);
+		window.show(page);
 	}
 }
 catch (const std::exception &e)

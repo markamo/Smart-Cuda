@@ -130,6 +130,20 @@ int main()
 		CHECK_ERROR(window.showContours(cube));
 
 		// 3D, from every location and GPU, with axes and labels
+		{ // a page of charts fills the window
+			smartPage page(2, 1);
+			page[0].line(std::vector<float>{1, 3, 2});
+			page[1].volume(cube);
+			page.key(smartFlyForward, GLFW_KEY_UP);
+			window.show(page);
+			window.show(page);
+			image = window.image();
+			CHECK(image.size() >= 320 * 200);
+			double x, y;
+			page[0].pixelOf(1, 3, x, y);
+			const size_t wide = image.size() / 200 == 320 ? 320 : 0; // not on screens with small pixels
+			if (wide > 0) CHECK(same(image[(size_t)x + wide * (size_t)(y + 1)], smartDetail::seriesColor(0)));
+		}
 		window.axes3D("x", "y", "z");
 		window.label(2, 2, 2, "middle");
 		std::vector<float> c(64, 0.0f);

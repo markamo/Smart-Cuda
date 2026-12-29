@@ -1,6 +1,6 @@
 # Tutorials
 
-Each one is a short text and a complete program. Do them in order, or start with 4 if you want to see something first. Lessons 8 to 12 are about complete programs.
+Each one is a short text and a complete program. Do them in order, or start with 4 if you want to see something first. Lessons 8 to 12 are about complete programs. Lesson 13 is about faster kernels, and you can read it any time after lesson 3.
 
 | | You learn |
 |---|---|
@@ -16,6 +16,7 @@ Each one is a short text and a complete program. Do them in order, or start with
 | [10. A network that reads digits](10_digits.md) | A neural network as a pipeline: from PyTorch to four kernels |
 | [11. From terrain to rivers](11_rivers.md) | A pipeline with branches and joins, and a dictionary for GStreamer users |
 | [12. A flood in 3D](12_flood.md) | Shallow water on real terrain, exact checks, and drawing it with one ray for each pixel |
+| [13. Threads that work together](13_blocks.md) | Blocks, shared memory, and waiting for each other: kernels in parts |
 
 You have a program for v0.2? Read [how to switch](../blackbook/7_from_v0.2.md).
 
