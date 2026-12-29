@@ -65,6 +65,7 @@ def main():
     out = ['''// made by blackbook/extract.py. do not change it here
 #include "smartCuda_lib/smartCuda_window.h"
 #include "smartCuda_lib/smartCuda_algorithms.h"
+#include "smartCuda_lib/smartCuda_record.h"
 #include <algorithm>
 #include <cmath>
 #include <functional>

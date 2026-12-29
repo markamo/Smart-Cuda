@@ -378,6 +378,17 @@ Charts, maps and 3D views next to each other. `page[0]` is the panel at the top 
 
 `smartFilm film("a.mp4", w, h, picturesPerSecond)` records a film: `add(page)` or `add(picture)` for each picture, then `finish()`. Without a size it is 1280 x 720, with 30 pictures in a second. `size()` and `seconds()` are how long it is. Needs ffmpeg.
 
+Saving data, with `smartCuda_record.h` and `-pthread`:
+
+| | |
+|---|---|
+| `smartRecorder record("a.npy", whenFull, queue);` | saves steps in the background. `smartWaitIfFull` or `smartSkipIfFull`, and how many arrays can be on their way: 4 |
+| `record.add(a)`, `record.add(number)` | the next step, always with the same shape and type. `false` if it was skipped |
+| `record.finish()` | waits until all is written. Throws if it failed, for example if the disk is full |
+| `record.size()`, `record.skipped()` | how many steps |
+| `smartRecording<float> saved("a.npy");` | opens a file. The first direction of numpy are the steps, then z, y, x |
+| `saved.step(k)` | reads step k, always into the same memory. `saved.size()`, `saved.sizeX()`... |
+
 What a panel shows. Each returns the panel, so that you can write them in a row:
 
 | | matplotlib has | |

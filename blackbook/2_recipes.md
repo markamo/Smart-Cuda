@@ -1132,6 +1132,33 @@ film.finish();
 ```
 Slow and fast motion, and recording a live window: [chapter 8](8_graphics.md#films-slow-and-fast-motion).
 
+### Save the data of a simulation, and play it back
+<!-- code
+auto now = smartOwn<float>(64, 48);
+---
+CHECK(saved.size() == 10 && record.skipped() == 0 && saved.step(9).get(0) == 9 && saved.step(2).get(5) == 2);
+-->
+```C++
+// #include "smartCuda_lib/smartCuda_record.h", and link with -pthread
+smartRecorder record("heat.npy");
+for (int step = 0; step < 1000; step++)
+{
+	smartFor(i, now.size(), now) { now[i] = step / 100; }; // your simulation
+	if (step % 100 == 0) record.add(now);                  // returns while the disk still works
+}
+record.finish();                                               // waits until all is written
+
+smartRecording<float> saved("heat.npy");
+smartPage page;
+page[0].image(saved.step(0), "heat");
+for (long long k = 0; k < saved.size(); k++)
+{
+	saved.step(k);                                         // reads step k. the page follows
+	smartSave(page, "step.png", 400, 300);                 // or window.show(page), or film.add(page)
+}
+```
+In Python: `np.load("heat.npy", mmap_mode="r")[step, y, x]`. More in [chapter 8](8_graphics.md#save-the-data-not-only-the-picture).
+
 ## Checking and measuring
 
 ### Compare the GPU with a normal loop

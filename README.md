@@ -263,6 +263,7 @@ With CMake, use `smartCudaCpuExecutable(name file.cu)`. Without a CUDA compiler,
 | [Pipeline](examples/pipeline.cu) | `./build/pipelineExample`: outlines of cells in a noisy picture | |
 | [Universes](examples/universes.cu) | `./build/universesExample`: the terrain of an optimization with 17 parameters | `check` compares it with the real terrains |
 | [Gallery](examples/gallery.cu) | `./build/galleryExample`: an overview that you click into: charts, a scan, land with groundwater, flows and moving points. H shows the keys | with a folder, it saves all views as pictures |
+| [Record](examples/record.cu) | `./build/recordExample`: saves waves while they are computed, and plays them forwards and backwards | `check` compares the file with what was computed, `benchmark` shows what saving costs |
 | [Map](examples/map.cu) | `./build/mapExample`: turn and zoom a terrain, with and without blending | `benchmark` compares a texture with normal code |
 | [Blocks](examples/blocks.cu) | `./build/blocksExample`: a histogram and a blur, with and without shared memory | the results must be the same |
 | [Loops](examples/loop.cu), [benchmark](examples/benchmark.cu) | `./build/loopExample`, `./build/benchmarkExample` | |
@@ -372,6 +373,7 @@ while (window.isOpen())
 }
 smartSave(page, "page.png", 1400, 900); // also without a window
 // smartFilm film("page.mp4"); and film.add(page); for each frame record a film
+// smartRecorder record("data.npy"); and record.add(now); save the data in the background, for numpy or to play it back
 ```
 There are `scatter`, `line`, `area`, `band`, `bars`, `histogram`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain`, `mesh`, `surface`, `streamlines`, `arrows` and `picture`. A scan needs one line, `page.explore(scan)`:
 

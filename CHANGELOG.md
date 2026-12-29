@@ -6,6 +6,8 @@
 - `page.update(now, next)` swaps two arrays, and everything on the page that shows them follows. `page.update("name", data)` gives one layer new data. So a page is declared once, before the loop.
 - `area(x, y)` shades the area under a line. `.opacity(0.2f)`, `.sameColor()` and `.color(...)` right after any chart. The pi example shows with three shades how far off an estimate usually is.
 - `smartFilm film("a.mp4")` and `film.add(page)` record a page as a film, with ffmpeg.
+- `smartRecorder record("a.npy")` and `record.add(now)` save the data of a simulation in the background: 4 % slower than without saving in our test, instead of 2 times. `smartRecording` plays it back, and numpy reads the files. In `smartCuda_record.h`.
+- `examples/record.cu`: waves that are saved, and played forwards and backwards.
 - A pipeline as a picture: `smartSave(p, "process.png")` draws all stages as boxes and arrows, with their layers, shapes and times. `page[0].pipeline(p)` shows it live.
 - `page[0].mouse(i, j)`: the element under the mouse, to draw into the data. `axes("x", "y", x0, x1, y0, y1)`: maps in your own units.
 - The heat, contours, volume, n-body, particles, flow and fluid examples use `smartPage`. n-body shows if the energy stays, particles how fast the balls are, and the flow example the vortices over time. `volumeExample drops.png` now saves one picture instead of three.

@@ -411,10 +411,14 @@ namespace smartDetail
 	{
 		double time = 0;
 	public:
+		Mark() {}
+		explicit Mark(bool) {}
+		void wait() const {}
 		void record() { time = seconds(); }
 		void hold() const {}
 		static float milliseconds(const Mark &first, const Mark &last) { return (float)((last.time - first.time) * 1000); }
 	};
+	inline void sendToCpu(void *to, void *, const void *from, size_t bytes, Mark &, Mark &) { memcpy(to, from, bytes); }
 	inline void copyFromDevice(void *to, const void *from, int, size_t bytes, const Mark &, Mark &) { memcpy(to, from, bytes); }
 
 	inline void beginLabel(const char *) {}

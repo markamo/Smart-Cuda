@@ -180,6 +180,8 @@ namespace smartDetail
 		cudaEvent_t event = NULL;
 	public:
 		Mark() { smartCheck(cudaEventCreate(&event), "preparing the timing"); }
+		explicit Mark(bool) { smartCheck(cudaEventCreateWithFlags(&event, cudaEventBlockingSync | cudaEventDisableTiming), "preparing a copy"); } // the CPU sleeps in wait()
+		void wait() const { smartCheck(cudaEventSynchronize(event), "copying data from the GPU"); }
 		~Mark() { if (event != NULL) cudaEventDestroy(event); }
 		Mark(Mark &&other) noexcept : event(other.event) { other.event = NULL; }
 		Mark(const Mark &) = delete;
@@ -199,20 +201,39 @@ namespace smartDetail
 		}
 	};
 
-	// from another GPU to the current one, after "ready" on the other GPU and after the work so far on this one.
-	// "arrived" marks the end. on the default stream, the copy would wait for everything on both GPUs,
-	// so that they could not work at the same time. the copies have a stream of their own, which only waits for marks
-	inline void copyFromDevice(void *to, const void *from, int device, size_t bytes, const Mark &ready, Mark &arrived)
+	// for copies next to the kernels, on the current GPU. it does not wait for the default stream
+	inline cudaStream_t copyStream()
 	{
 		static thread_local std::vector<cudaStream_t> streams; // one for each GPU, kept until the program ends
 		const int here = currentDevice();
 		if ((int)streams.size() <= here) streams.resize(here + 1, NULL);
 		if (streams[here] == NULL) smartCheck(cudaStreamCreateWithFlags(&streams[here], cudaStreamNonBlocking), "preparing copies to GPU %d", here);
+		return streams[here];
+	}
+
+	// from this GPU to pinned memory, while later kernels already run: first quickly to other memory of the GPU, and from there in the background
+	inline void sendToCpu(void *to, void *between, const void *from, size_t bytes, Mark &copied, Mark &arrived)
+	{
+		const cudaStream_t stream = copyStream();
+		smartCheck(cudaMemcpyAsync(between, from, bytes, cudaMemcpyDeviceToDevice), "copying data");
+		copied.record();
+		copied.hold(stream);
+		smartCheck(cudaMemcpyAsync(to, between, bytes, cudaMemcpyDeviceToHost, stream), "copying data from the GPU");
+		arrived.record(stream);
+	}
+
+	// from another GPU to the current one, after "ready" on the other GPU and after the work so far on this one.
+	// "arrived" marks the end. on the default stream, the copy would wait for everything on both GPUs,
+	// so that they could not work at the same time. the copies have a stream of their own, which only waits for marks
+	inline void copyFromDevice(void *to, const void *from, int device, size_t bytes, const Mark &ready, Mark &arrived)
+	{
+		const int here = currentDevice();
+		const cudaStream_t stream = copyStream();
 		arrived.record();              // earlier kernels here may still read the old copy
-		arrived.hold(streams[here]);
-		ready.hold(streams[here]);
-		smartCheck(cudaMemcpyPeerAsync(to, here, from, device, bytes, streams[here]), "copying data from GPU %d", device);
-		arrived.record(streams[here]);
+		arrived.hold(stream);
+		ready.hold(stream);
+		smartCheck(cudaMemcpyPeerAsync(to, here, from, device, bytes, stream), "copying data from GPU %d", device);
+		arrived.record(stream);
 		arrived.hold();                // later kernels here wait for the copy
 	}
 

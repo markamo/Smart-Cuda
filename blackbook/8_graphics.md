@@ -10,6 +10,7 @@ How to see what your program does: charts, maps, 3D views and whole pipelines, l
 | the same, live | `window.show(a);` |
 | charts, maps and 3D views, with axes and names, one or several | `smartPage` |
 | all steps of a calculation, and what is between them | `smartSave(pipeline, "process.png");` or a page with `pipeline(p)` |
+| to save the data itself, and look at it later | `smartRecorder` and `smartRecording` |
 | a picture that nobody has thought of yet | your own kernel that fills `smartMemory<uchar4>`, and `page[0].picture(p)` around it |
 | a figure for a paper | matplotlib. `a.toVector()` and a file bring the data there |
 
@@ -168,6 +169,47 @@ film.finish();                              // 60 pictures: 2 seconds
 
 It needs the program [ffmpeg](https://ffmpeg.org) (`sudo apt install ffmpeg`), and also writes `.mov`, `.mkv`, `.webm` and `.gif`. `heatExample 300 heat.mp4` records the heat example.
 
+### Save the data, not only the picture
+A film shows what you chose to see. With the data you can choose again: other colors, another view, another question, without computing for hours.
+<!-- code
+auto now = smartOwn<float>(64, 48);
+---
+CHECK(record.size() == 5 && times.size() == 5);
+CHECK(smartRecording<double>("times.npy").step(4).get(0) == 2);
+-->
+```C++
+smartRecorder record("water.npy"), times("times.npy");
+for (int step = 0; step < 5; step++)
+{
+	record.add(now);        // a snapshot: the next kernel can change the array right away
+	times.add(step * 0.5);  // one number for each step
+}
+record.finish();
+times.finish();
+```
+`add` copies the array to other memory of the GPU, which is quick. From there it goes to the CPU while your kernels already run, and a thread writes it to the disk. Saving 100 times 4 MB, during 10 000 steps with 1024 x 1024 cells on a TITAN RTX:
+
+| | Time of the simulation | |
+|---|---|---|
+| without saving | 263 ms | |
+| `a.toVector()` and `fwrite` | 561 to 675 ms | 2 times slower |
+| `smartRecorder` | about 273 ms | 4 % slower |
+
+Measure it on your computer with `recordExample benchmark folder`. The operating system can still be busy with the disk for a while after that.
+
+**Can the disk keep up?** The size of an array times how often you save it each second. A fast SSD writes 2 to 3 GB in a second, an older one 0.5. 1024 x 1024 floats are 4 MB. If it is too much, save every 100th step, or only a part: `record.add(now.slice(100, 50))`.
+
+| If the queue is full | |
+|---|---|
+| `smartRecorder record("a.npy");` | `add` waits. Nothing is lost, and the simulation slows down |
+| `smartRecorder record("a.npy", smartSkipIfFull);` | `add` returns `false`, and this step is not saved. Then save the time of each step that is: `if (record.add(now)) times.add(t);` |
+
+The third argument is how many arrays can be on their way, 4 if you do not say. Each needs its size on the GPU and on the CPU, and more only help if the disk is sometimes slow.
+
+To play it back, `smartRecording<float> saved("water.npy")` reads any step, in any order, always into the same memory. So a page only needs it once: `page[0].image(saved.step(0))`, and then `saved.step(k)`. [examples/record.cu](../examples/record.cu) plays forwards, backwards and step by step.
+
+The files are those of numpy, and files from `np.save` can be read too: `np.load("water.npy", mmap_mode="r")` does not load all of it. If your program is stopped, all but about the last second can still be read.
+
 ## Charts
 ![Charts next to each other](../docs/page_charts.png)
 
@@ -325,6 +367,7 @@ An overview that leads to more pages: [recipe](2_recipes.md#start-with-an-overvi
 | [nbody.cu](../examples/nbody.cu), [particles.cu](../examples/particles.cu) | a scene with a chart next to it that says if it is right |
 | [cfd.cu](../examples/cfd.cu), [fluid.cu](../examples/fluid.cu) | your own colors on a page |
 | [pi.cu](../examples/pi.cu) | charts with logarithms |
+| [record.cu](../examples/record.cu) | saving a simulation, and playing it back |
 | [pipeline.cu](../examples/pipeline.cu), [fusion.cu](../examples/fusion.cu), [rivers.cu](../examples/rivers.cu) | whole pipelines |
 
 The [flood](../examples/flood.cu), [ocean](../examples/ocean.cu) and [universes](../examples/universes.cu) examples draw with kernels of their own.
