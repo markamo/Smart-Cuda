@@ -20,6 +20,7 @@
 #include "smartPipeline.hpp"
 #include "smartDraw.hpp"
 #include "smartPage.hpp"
+#include "smartFilm.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX

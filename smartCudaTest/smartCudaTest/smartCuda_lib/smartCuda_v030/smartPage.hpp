@@ -2607,6 +2607,7 @@ class smartPage
 {
 	typedef smartDetail::Rect Rect;
 	int columns, rows, only = -1;
+	bool live = false; // a window moves the time
 	bool help = false, wasLeft = false, wasRight = false;
 	double lastX = 0, lastY = 0;
 	int grabbed = -1; // the panel where a mouse button was pressed
@@ -2781,6 +2782,18 @@ public:
 	// for windows: with everything that moves by itself
 	smartMemory<uchar4> drawMoving(smartSize w, smartSize h) { return paint(w, h, input.seconds > 0 ? input.seconds : 1e-6); }
 
+	// for films: the next picture, this many seconds after the last one. what a window shows at the same time stays as it is
+	smartMemory<uchar4> drawFrame(smartSize w, smartSize h, double seconds)
+	{
+		if (!live) { painter.time += seconds; passed += seconds; return paint(w, h, seconds); }
+		live = false;
+		const Passing before = passing;
+		passing = still;
+		auto picture = paint(w, h, 1e-6);
+		passing = before;
+		return picture;
+	}
+
 	// for windows: moves, zooms and switches what is under the mouse
 	void react(const smartDetail::PageInput &in)
 	{
@@ -2791,6 +2804,7 @@ public:
 		const int target = grabbed >= 0 ? grabbed : in.left || in.right ? -1 : f.under(in.x, in.y);
 		const double dx = began ? 0 : in.x - lastX, dy = began ? 0 : in.y - lastY;
 		painter.time += in.seconds;
+		live = true;
 		for (auto &p : f.panels) { p->over = false; if (!in.left) p->held = false; }
 		passed += in.seconds;
 		if (target >= 0 && f.panels[target]->react(in, dx, dy, began && in.left)) pass(fading, {0, 0, 0, 0});

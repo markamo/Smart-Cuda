@@ -9,3 +9,4 @@
 
 #include "smartCuda_030.h"
 #include "smartCuda_v030/smartPage.hpp"
+#include "smartCuda_v030/smartFilm.hpp"

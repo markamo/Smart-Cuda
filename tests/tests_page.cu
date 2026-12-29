@@ -587,6 +587,58 @@ void testAreas()
 	CHECK(fails([&] { wrong[1].clear().line(x, y).sameColor(); }));
 }
 
+void testFilm()
+{
+	auto fails = [](auto what) { try { what(); return false; } catch (const smartError &) { return true; } };
+	CHECK(fails([] { smartFilm film("a.mp4", 100, 100, 0); }));
+	if (system("ffmpeg -version > /dev/null 2>&1") != 0) { printf("no ffmpeg: films are not tested\n"); return; }
+	const int w = 161, h = 90; // an odd size becomes one wider
+	char folder[] = "/tmp/smartFilmXXXXXX";
+	if (mkdtemp(folder) == NULL) { CHECK(false); return; }
+	const std::string path = std::string(folder) + "/it's a film.mp4";
+	{
+		smartFilm film(path, w, h, 25);
+		auto picture = smartOwn<uchar4>(w, h);
+		for (int k = 0; k < 10; k++)
+		{
+			const unsigned char gray = (unsigned char)(20 * k);
+			smartFor2D(i, j, w, h, picture) { picture(i, j) = make_uchar4(gray, gray, gray, 255); };
+			film.add(picture);
+		}
+		smartPage page;
+		page[0].line(std::vector<float>{1, 2, 3});
+		film.add(page);
+		CHECK(film.size() == 11 && near(film.seconds(), 0.44));
+		CHECK(fails([&] { film.add(smartOwn<uchar4>(10, 10)); }));
+		film.finish();
+		CHECK(fails([&] { film.add(picture); }));
+	}
+	// read it back
+	FILE *in = popen(("ffmpeg -loglevel error -i \"" + path + "\" -f rawvideo -pix_fmt rgba -").c_str(), "r");
+	std::vector<unsigned char> frame((w + 1) * h * 4);
+	int count = 0;
+	while (fread(frame.data(), 1, frame.size(), in) == frame.size())
+	{
+		if (count < 10) CHECK(abs(frame[4 * (40 * (w + 1) + 80)] - 20 * count) <= 4);
+		count++;
+	}
+	CHECK(pclose(in) == 0 && count == 11);
+	remove(path.c_str());
+	CHECK(remove(folder) == 0);
+	CHECK(fails([&] { smartFilm film(std::string(folder) + "/no/such.mp4", 64, 64); auto p = smartOwn<uchar4>(64, 64); for (int k = 0; k < 500; k++) film.add(p); film.finish(); }));
+
+	// without a window the film moves the time, and a view opens in it
+	smartPage page;
+	page.view("more")[0].line(std::vector<float>{3, 1, 2});
+	page[0].line(std::vector<float>{1, 2, 3});
+	const Picture first(page, 300, 200);
+	page.open("more");
+	const auto between = page.drawFrame(300, 200, 0.1).toVector(), after = page.drawFrame(300, 200, 1).toVector();
+	const Picture end(page, 300, 200);
+	CHECK(memcmp(between.data(), after.data(), after.size() * 4) != 0 && memcmp(between.data(), first.pixels.data(), after.size() * 4) != 0);
+	CHECK(memcmp(after.data(), end.pixels.data(), after.size() * 4) == 0);
+}
+
 void testCovered()
 {
 	const std::vector<float> y = {1, 2, 3};
@@ -667,6 +719,7 @@ try
 	testUpdate();
 	testCovered();
 	testAreas();
+	testFilm();
 	testPipelinePictures();
 	testMouse();
 	testOther();

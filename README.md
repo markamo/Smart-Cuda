@@ -371,6 +371,7 @@ while (window.isOpen())
 	window.show(page);
 }
 smartSave(page, "page.png", 1400, 900); // also without a window
+// smartFilm film("page.mp4"); and film.add(page); for each frame record a film
 ```
 There are `scatter`, `line`, `area`, `band`, `bars`, `histogram`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain`, `mesh`, `surface`, `streamlines`, `arrows` and `picture`. A scan needs one line, `page.explore(scan)`:
 

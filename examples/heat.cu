@@ -3,6 +3,7 @@
 //
 //     heatExample                      opens the window. Escape closes it
 //     heatExample 300 picture.png      runs 300 frames without a window and saves the last one
+//     heatExample 300 film.mp4         records them all as a film of 10 seconds. needs ffmpeg
 #include "smartCuda_lib/smartCuda_window.h"
 
 // each cell moves towards the average of its neighbours. the edges stay cold
@@ -35,6 +36,10 @@ try
 	page[0].title("The plate").image(now, "heat", smartHeat, 0, 1);
 	page[1].title("Along the middle").axes("place", "heat").rangeY(0, 1).line(now.slice(n / 2, 1), "middle");
 
+	const std::string file = argc > 2 ? argv[2] : "";
+	const bool filmed = file.size() > 4 && file.substr(file.size() - 4) == ".mp4";
+	smartFilm film(file, 1300, 720);
+
 	for (int frame = 0; window.isOpen() && (frames == 0 || frame < frames); frame++)
 	{
 		float angle = frame * 0.02f; // two flames, circling
@@ -49,9 +54,11 @@ try
 			smartLaunch(spread, now.shape(), now, next);
 			page.update(now, next); // swaps them, and the page shows the new one
 		}
+		if (filmed) film.add(page);
 		window.show(page);
 	}
-	if (argc > 2) smartSave(page, argv[2], 1300, 720);
+	if (filmed) film.finish();
+	else if (argc > 2) smartSave(page, argv[2], 1300, 720);
 }
 catch (const std::exception &e)
 {

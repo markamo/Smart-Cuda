@@ -54,13 +54,22 @@ int main()
 The whole program is [examples/heat.cu](../examples/heat.cu), with flames that you hold yourself.
 
 ## New data
-A page borrows `smartMemory`: it draws what is in the array at that moment. So there are three cases:
+`page.update` says which data to show, and draws nothing. `window.show(page)` draws, and reads the mouse and the keys.
+
+| | When |
+|---|---|
+| `window.show(page)` | once for each frame, at the end of the loop. Also if nothing has changed or your program is paused, or the window freezes |
+| `smartSave(page, "a.png")` | for a picture. It needs no window |
+| `page.update(...)` | only if the data is somewhere else than before, see below |
+
+A page borrows `smartMemory`: it draws what is in the array at that moment. A `std::vector` is copied. So:
 
 | What happens in your loop | What the page needs |
 |---|---|
 | A kernel writes into an array that the page shows | nothing |
-| Two arrays take turns: `now` and `next` | `page.update(now, next);` instead of `swap(now, next);` |
-| The data is in another array, or in a `std::vector` | `page.update("name", data);` |
+| Two arrays take turns: `now` and `next` | `page.update(now, next);` instead of `swap(now, next);`, after every step |
+| A `std::vector` has changed | `page.update("name", data);`, once for each frame |
+| The result is in another array | `page.update("name", other);` |
 
 * `page.update(now, next)` exchanges the two like `swap`. What showed `now` shows the new `now`, also if it only showed a slice of it. It costs almost nothing, so call it for every step.
 * `page.update("name", ...)` takes the same arrays as the call that made the layer, in the same order and of the same types. The colors, the range and the place of the camera stay.
@@ -87,6 +96,77 @@ page.update("cloud", points, speed);         // two arrays, like in points() abo
 smartSave(page, "error.png", 1000, 500);
 ```
 Two panels can have layers with the same name. Then say which one you mean: `page[0].update("error", steps, errors);`. With the normal `swap(now, next)`, a page keeps showing the memory that it was given, which is now `next`.
+
+### How many steps for each frame?
+The window only shows what is there when you call `window.show(page)`. With 20 steps in the inner loop you see every 20th step. The ones between are computed, but never drawn, and they do not wait in a queue. That is what you want for most simulations: one step changes too little to see, and drawing each one would slow the program down.
+
+| You want | Do |
+|---|---|
+| to see every step | one step for each `window.show(page)` |
+| a faster film | more steps for each frame |
+| a window that reacts well, on every GPU | as many steps as fit into about 10 ms |
+
+While the steps are running, the window does not react to the mouse. If one frame takes longer than about 50 ms, it feels slow: do fewer steps. The last row, as code:
+<!-- code: window
+smartCompute grow(smartView<float> now, smartView<float, smartWrite> next) { if (smartX() < now.size()) next[smartX()] = now[smartX()] + 1; }
+auto now = smartOwn<float>(64, 64), next = smartOwn<float>(64, 64);
+smartWindow window(400, 400, "Steps");
+smartPage page;
+page[0].image(now, "heat");
+---
+CHECK(now.get(0) >= 60 && next.get(0) == now.get(0) - 1);
+-->
+```C++
+while (window.isOpen())
+{
+	smartTimer timer;
+	do
+	{
+		for (int step = 0; step < 20; step++)
+		{
+			smartLaunch(grow, now.size(), now, next);
+			page.update(now, next);
+		}
+	}
+	while (timer.milliseconds() < 10); // waits for the kernels, so do not ask after every step
+	window.show(page);
+}
+```
+
+### Films, slow and fast motion
+`smartFilm` records a page as `.mp4`. Each `film.add(page)` is one picture, and the film shows 30 of them in a second. How long your program computes for a picture does not matter: also a simulation that needs a minute for each step becomes an even film.
+<!-- code
+smartCompute flow(smartView<float> now, smartView<float, smartWrite> next) { smartSize i = smartX(), j = smartY(); if (i < now.sizeX() && j < now.sizeY()) next(i, j) = now((i + 1) % now.sizeX(), j); }
+auto now = smartOwn<float>(64, 48), next = smartOwn<float>(64, 48);
+smartFor2D(i, j, 64, 48, now) { now(i, j) = i < 32; };
+smartPage page;
+page[0].image(now, "heat", smartHeat, 0, 1);
+---
+CHECK(film.size() == 60 && film.seconds() == 2);
+-->
+```C++
+const int stepsForEachPicture = 2;          // 1 is slow motion with every detail, 100 is fast motion
+smartFilm film("heat.mp4", 1280, 720);      // size, then the pictures for each second: 30
+for (int picture = 0; picture < 60; picture++)
+{
+	for (int step = 0; step < stepsForEachPicture; step++)
+	{
+		smartLaunch(flow, now.shape(), now, next);
+		page.update(now, next);
+	}
+	film.add(page);                         // instead of window.show(page), or together with it
+}
+film.finish();                              // 60 pictures: 2 seconds
+```
+| You want | Do |
+|---|---|
+| fast motion | more steps for each picture |
+| slow motion, with every step | one step for each picture |
+| even slower | smaller time steps in the simulation, or fewer pictures for each second: `smartFilm film("a.mp4", 1280, 720, 10)` |
+| to record what you do in a window | `film.add(page);` before `window.show(page);`. Zooming and turning are in the film, and it runs faster or slower than you saw it if the window does not show 30 pictures in a second |
+| a film of your own pictures | `film.add(p)` with `smartMemory<uchar4>` in the size of the film |
+
+It needs the program [ffmpeg](https://ffmpeg.org) (`sudo apt install ffmpeg`), and also writes `.mov`, `.mkv`, `.webm` and `.gif`. `heatExample 300 heat.mp4` records the heat example.
 
 ## Charts
 ![Charts next to each other](../docs/page_charts.png)

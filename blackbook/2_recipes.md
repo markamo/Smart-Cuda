@@ -1116,19 +1116,21 @@ smartSave(picture, "map.png");       // or window.show(picture)
 ### Make a film
 <!-- code
 auto a = smartOwn<float>(64, 48);
+---
+CHECK(film.size() == 30 && film.seconds() == 1);
 -->
 ```C++
-for (int frame = 0; frame < 3; frame++)
+smartPage page;
+page[0].image(a, "waves", smartHeat, -1, 1);
+smartFilm film("waves.mp4", 640, 480); // 30 pictures for each second. needs the program ffmpeg
+for (int frame = 0; frame < 30; frame++)
 {
-	smartFor2D(i, j, 64, 48, a) { a(i, j) = sinf(i * 0.2f + frame); };
-	char name[50];
-	snprintf(name, sizeof(name), "frame_%04d.png", frame);
-	smartSave(a, name, -1, 1);
+	smartFor2D(i, j, 64, 48, a) { a(i, j) = sinf(i * 0.2f + frame * 0.1f); };
+	film.add(page);
 }
+film.finish();
 ```
-```
-ffmpeg -framerate 30 -i frame_%04d.png -pix_fmt yuv420p film.mp4
-```
+Slow and fast motion, and recording a live window: [chapter 8](8_graphics.md#films-slow-and-fast-motion).
 
 ## Checking and measuring
 

@@ -376,6 +376,8 @@ Charts, maps and 3D views next to each other. `page[0]` is the panel at the top 
 | `page.showOnly(i)`, `page.reset()` | one panel on the whole page, `-1` for all. Back to the start |
 | `page.key(action, key)`, `page.key(action)`, `page.noKeys()` | your own keys. `0` is none |
 
+`smartFilm film("a.mp4", w, h, picturesPerSecond)` records a film: `add(page)` or `add(picture)` for each picture, then `finish()`. Without a size it is 1280 x 720, with 30 pictures in a second. `size()` and `seconds()` are how long it is. Needs ffmpeg.
+
 What a panel shows. Each returns the panel, so that you can write them in a row:
 
 | | matplotlib has | |
