@@ -101,7 +101,7 @@ smartSort(a);                                    // the array itself, smallest f
 smartScan(a, out);                               // running total: a[0], a[0] + a[1]... out can be a
 auto big = smartFilter(a, Above{0.5f});          // new array with the elements for which it is true, in order
 ```
-They take a `smartMemory` in any location, also a `slice`, and run where the data is. For anything else on the GPU, use Thrust with the pointers: `thrust::reduce(thrust::device, a.data(), a.data() + a.size())`.
+They take a `smartMemory` in any location, also a `slice`, and run where the data is. On the GPU they use Thrust, or slower versions of our own if it is missing or with `-DSMART_OWN_ALGORITHMS` for the whole program. For anything else on the GPU, use Thrust with the pointers: `thrust::reduce(thrust::device, a.data(), a.data() + a.size())`.
 
 ## Several GPUs
 `smartDeviceCount()` is the number of GPUs. Memory made inside `{ smartOnDevice gpu(1); ... }` is on GPU 1. All arrays of one kernel must be on the same GPU.

@@ -23,7 +23,9 @@ static void testTimer()
 	smartTimer timer;
 	busy(20);
 	double first = timer.milliseconds();
-	CHECK(first >= 20 && timer.milliseconds() > first);
+	CHECK(first >= 20);
+	busy(0.1); // some clocks only move once in a microsecond
+	CHECK(timer.milliseconds() > first);
 	timer.restart();
 	CHECK(timer.milliseconds() < first);
 

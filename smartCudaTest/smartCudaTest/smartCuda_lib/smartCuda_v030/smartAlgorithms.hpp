@@ -10,15 +10,22 @@
  *      struct Above { float level; smartAnywhere bool operator()(float v) const { return v > level; } };
  *
  *  They run where the data is: with Thrust on the GPU, and on all cores (with OpenMP) for CPU memory.
+ *  Without Thrust, or with -DSMART_OWN_ALGORITHMS for the whole program, the GPU uses smartOwnAlgorithms.hpp.
  */
 
 #pragma once
 
 #include "smartMemory.hpp"
 #include "smartLaunch.hpp"
+#include "smartOwnAlgorithms.hpp"
 #include <algorithm>
 #include <limits>
-#ifdef SMART_CUDA
+#if defined(SMART_CUDA) && !defined(SMART_OWN_ALGORITHMS)
+#if __has_include(<thrust/copy.h>) && __has_include(<thrust/count.h>) && __has_include(<thrust/transform_reduce.h>) && __has_include(<thrust/transform_scan.h>)
+#define SMART_THRUST
+#endif
+#endif
+#ifdef SMART_THRUST
 #include <thrust/copy.h>
 #include <thrust/count.h>
 #include <thrust/execution_policy.h>
@@ -27,7 +34,7 @@
 #include <thrust/sort.h>
 #include <thrust/transform_reduce.h>
 #include <thrust/transform_scan.h>
-#elif defined(_OPENMP) && defined(__GLIBCXX__)
+#elif !defined(SMART_CUDA) && defined(_OPENMP) && defined(__GLIBCXX__)
 #include <parallel/algorithm>
 #define SMART_PARALLEL_SORT
 #endif
@@ -71,7 +78,7 @@ namespace smartDetail
 		return all;
 	}
 
-#ifdef SMART_CUDA
+#ifdef SMART_THRUST
 	// runs work on the GPU of the data, and reports problems as a smartError
 	template <typename F> auto withThrust(int device, const char *doing, const F &work) -> decltype(work())
 	{
@@ -94,7 +101,11 @@ namespace smartDetail
 		const typename std::remove_const<T>::type *p = data.data();
 #ifdef SMART_CUDA
 		if constexpr (location == smartDevice)
+#ifdef SMART_THRUST
 			return withThrust(data.device(), doing, [&] { return thrust::transform_reduce(thrust::device, p, p + data.size(), change, start, join); });
+#else
+			return ownReduce(data, start, change, join);
+#endif
 		else
 #endif
 		{
@@ -151,7 +162,11 @@ void smartSort(const smartMemory<T, location> &data)
 	{
 		// Thrust sorts by the bits, which puts negative NaN first
 		if constexpr (std::is_floating_point<T>::value) smartLaunch(smartDetail::sameNan<T>, n, data, std::numeric_limits<T>::quiet_NaN());
+#ifdef SMART_THRUST
 		smartDetail::withThrust(data.device(), "sorting", [&] { thrust::sort(thrust::device, p, p + n); });
+#else
+		smartDetail::ownSort(data);
+#endif
 	}
 	else
 #endif
@@ -184,9 +199,13 @@ void smartScan(const smartMemory<T, location> &data, const smartMemory<U, locati
 	if (location == smartDevice && data.device() != out.device()) smartFail("the running total is on another GPU than its input. copy one of them with =");
 #ifdef SMART_CUDA
 	if constexpr (location == smartDevice)
+#ifdef SMART_THRUST
 		smartDetail::withThrust(data.device(), "adding", [&] {
 			thrust::transform_inclusive_scan(thrust::device, p, p + n, q, smartDetail::Cast<Value, U>(), smartDetail::Add<U>());
 		});
+#else
+		smartDetail::ownScan(data, out);
+#endif
 	else
 #endif
 	{
@@ -225,11 +244,15 @@ template <typename T, int location, typename Wanted>
 	const smartSize n = data.size();
 #ifdef SMART_CUDA
 	if constexpr (location == smartDevice)
+#ifdef SMART_THRUST
 		return smartDetail::withThrust(data.device(), "filtering", [&] {
 			auto result = smartOwn<Value>(n == 0 ? 0 : (smartSize)thrust::count_if(thrust::device, p, p + n, wanted));
 			if (result.size() > 0) thrust::copy_if(thrust::device, p, p + n, result.data(), wanted);
 			return result;
 		});
+#else
+		return smartDetail::ownFilter(data, wanted);
+#endif
 	else
 #endif
 	{
