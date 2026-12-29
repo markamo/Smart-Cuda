@@ -60,7 +60,8 @@ namespace smartDetail
 	}
 
 	// the same for two pictures
-	smartCompute dividePictures(smartView<uchar4> before, smartView<uchar4> now, smartView<uchar4, smartWrite> out, smartSize divider)
+	template <typename Pixel> // always uchar4. a template, so that several files can include it
+	smartCompute dividePictures(smartView<Pixel> before, smartView<Pixel> now, smartView<Pixel, smartWrite> out, smartSize divider)
 	{
 		const smartSize i = smartX(), j = smartY();
 		if (i >= out.sizeX() || j >= out.sizeY()) return;
@@ -349,7 +350,7 @@ class smartWindow
 			smartSize i, j;
 			if (dataX == now.sizeX() && mouse(i, j)) divider = (i + 0.5f) / dataX;
 			auto both = smartOwn<uchar4>(now.sizeX(), now.sizeY());
-			smartLaunch(smartDetail::dividePictures, both.shape(), before, now, both, (smartSize)(divider * now.sizeX()));
+			smartLaunch(smartDetail::dividePictures<uchar4>, both.shape(), before, now, both, (smartSize)(divider * now.sizeX()));
 			show(both);
 			return;
 		}

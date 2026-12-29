@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2 (29 December 2026)
+
+Tested on Linux with GCC and CUDA 12.0. Not yet tested on Windows.
+
+- Fixed: a program of two or more files that include Smart CUDA did not link ("multiple definition of `apart`", or of `dividePictures` with `smartCuda_window.h`). This was wrong in 0.3.1 and in 0.3.0.
+- A test with two files, for the GPU and for the CPU.
+
 ## 0.3.1 (28 December 2026)
 
 Tested on Linux with GCC and CUDA 12.0. The parts for the Mac were tested on a Mac mini with an M4. Not yet tested on Windows.
