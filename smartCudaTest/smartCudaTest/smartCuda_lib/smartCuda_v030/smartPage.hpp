@@ -141,14 +141,15 @@ namespace smartDetail
 	}
 	// how many points are on each pixel. more points are brighter, up to white
 	template <typename Pixel>
-	smartCompute useCounts(smartView<Ink, smartWrite> ink, smartView<Pixel, smartWrite> picture, Rect r, uchar4 color, float most)
+	smartCompute useCounts(smartView<Ink, smartWrite> ink, smartView<Pixel, smartWrite> picture, Rect r, uchar4 color, float most, float strength)
 	{
 		if (smartX() >= r.w || smartY() >= r.h) return;
 		const smartSize i = r.x + smartX(), j = r.y + smartY();
 		const Ink v = ink(i, j);
 		if (v == 0) return;
 		const float t = most > 1 ? logf((float)v) / logf(most) : 1;
-		picture(i, j) = t < 0.6f ? mixColors(picture(i, j), color, 0.35f + 0.65f * t / 0.6f) : mixColors(color, make_uchar4(255, 255, 255, 255), (t - 0.6f) * 2);
+		const uchar4 dot = t < 0.6f ? mixColors(picture(i, j), color, 0.35f + 0.65f * t / 0.6f) : mixColors(color, make_uchar4(255, 255, 255, 255), (t - 0.6f) * 2);
+		picture(i, j) = mixColors(picture(i, j), dot, strength);
 		ink(i, j) = 0;
 	}
 
@@ -238,11 +239,12 @@ namespace smartDetail
 	smartCompute inkBand(smartView<Number> x, smartView<Number> low, smartView<Number> high, smartView<Ink, smartWrite> ink, Plane plane, uchar4 color)
 	{
 		const smartSize n = smartX();
-		if (n + 1 >= x.size()) return;
+		if (n + 1 >= high.size()) return;
 		const Rect &r = plane.r;
-		double x0 = plane.px(x[n]), x1 = plane.px(x[n + 1]);
+		const bool numbered = x.size() == 0, down = low.size() == 0; // without x, the position in the array. without low, 0
+		double x0 = plane.px(numbered ? (Number)n : x[n]), x1 = plane.px(numbered ? (Number)(n + 1) : x[n + 1]);
 		if (!(x1 > x0) || x1 < r.x || x0 > r.x + r.w) return;
-		double a0 = plane.py(high[n]), a1 = plane.py(high[n + 1]), b0 = plane.py(low[n]), b1 = plane.py(low[n + 1]);
+		double a0 = plane.py(high[n]), a1 = plane.py(high[n + 1]), b0 = plane.py(down ? (Number)0 : low[n]), b1 = plane.py(down ? (Number)0 : low[n + 1]);
 		if (b0 != b0) b0 = r.y + r.h; // 0 on a scale with logarithms
 		if (b1 != b1) b1 = r.y + r.h;
 		for (int i = (int)ceil((x0 < r.x ? r.x : x0) - 0.5); i + 0.5 < x1 && i < r.x + r.w; i++)
@@ -1372,6 +1374,10 @@ class smartPanel
 		smartDetail::LayerKind kind;
 		bool shown = true, drawn = false;
 		int slot = 0; // of its color
+		bool painted = false; uchar4 paint = {}; // a color from the user
+		float opacity = -1;                      // -1: the usual one
+		uchar4 color() const { return painted ? paint : smartDetail::seriesColor(slot); }
+		float strength(float usual) const { return opacity < 0 ? usual : opacity; }
 		std::function<void(Extent &)> measure;
 		std::function<void(Painter &, const Plane &, const Layer &)> draw;
 		std::function<bool(double, double, double &)> value; // at a place in a map
@@ -1449,7 +1455,7 @@ class smartPanel
 		for (Layer &l : layers)
 		{
 			if (l.name == called && l.kind == kind && l.drawn) { l.drawn = false; l.measure = nullptr; l.draw = nullptr; l.value = nullptr; l.follow.clear(); newest = (int)(&l - layers.data()); return l; }
-			if (l.kind <= smartDetail::histogramLayer) slot++;
+			if (l.kind <= smartDetail::histogramLayer && l.slot >= slot) slot = l.slot + 1;
 		}
 		Layer fresh;
 		fresh.name = called; fresh.kind = kind; fresh.slot = slot;
@@ -1703,7 +1709,7 @@ class smartPanel
 				if (l.kind == levelLayer) continue;
 				const int wide = 18 + textWide(l.name);
 				if (x + wide > r.x + r.w - 8 && x > r.x + 10) { x = r.x + 10; top += lineHigh; }
-				if (l.kind <= histogramLayer) p.keys.push_back({{x, top + 2, 10, 10}, seriesColor(l.slot), l.shown ? 1.0f : 0.25f});
+				if (l.kind <= histogramLayer) p.keys.push_back({{x, top + 2, 10, 10}, l.color(), !l.shown ? 0.25f : l.opacity < 0 ? 1.0f : sqrtf(l.opacity)});
 				else p.strokes.push_back({x + 1.0f, top + 7.0f, x + 9.0f, top + 7.0f, l.shown ? 6.0f : 1.5f, weakText()});
 				p.write(x + 16, top, fitted(l.name, r.x + r.w - 8 - x - 16), l.shown ? strongText() : make_uchar4(100, 100, 108, 255));
 				keys.push_back({{x - 4, top - 4, wide + 4, lineHigh}, i});
@@ -2055,6 +2061,21 @@ public:
 		addLine(std::move(a), std::move(b), name);
 		return again<X, Y>([this](const char *n, auto &&c, auto &&d) { this->line(std::move(c), std::move(d), n); });
 	}
+	// a line, and the area between it and 0 shaded. x must grow. for a part of it, give slices
+	template <typename Y, typename = smartDetail::NeedsData<Y>>
+	smartPanel &area(Y &&y, const char *name = "")
+	{
+		addArea(Numbers(), Numbers(std::forward<Y>(y)), name);
+		return again<Y>([this](const char *n, auto &&a) { this->area(std::move(a), n); });
+	}
+	template <typename X, typename Y, typename = smartDetail::NeedsData<X>, typename = smartDetail::NeedsData<Y>>
+	smartPanel &area(X &&x, Y &&y, const char *name = "")
+	{
+		Numbers a(std::forward<X>(x)), b(std::forward<Y>(y));
+		sameSize(a.size(), b.size(), "x and y of an area");
+		addArea(std::move(a), std::move(b), name);
+		return again<X, Y>([this](const char *n, auto &&c, auto &&d) { this->area(std::move(c), std::move(d), n); });
+	}
 	// the area between two lines, for what is uncertain. x must grow
 	template <typename X, typename L, typename H, typename = smartDetail::NeedsData<X>, typename = smartDetail::NeedsData<L>, typename = smartDetail::NeedsData<H>>
 	smartPanel &band(X &&x, L &&low, H &&high, const char *name = "")
@@ -2066,8 +2087,8 @@ public:
 		follows(l, a, b, c);
 		l.measure = [this, a, b, c](Extent &e) { a->range(logsX, e.x0, e.x1); b->range(logsY, e.y0, e.y1); c->range(logsY, e.y0, e.y1); };
 		l.draw = [a, b, c](Painter &p, const Plane &plane, const Layer &me) {
-			smartLaunch(smartDetail::inkBand<float>, a->size(), a->here(), b->here(), c->here(), p.ink, plane, smartDetail::seriesColor(me.slot));
-			p.apply(plane.r, 0.3f);
+			smartLaunch(smartDetail::inkBand<float>, c->size(), a->here(), b->here(), c->here(), p.ink, plane, me.color());
+			p.apply(plane.r, me.strength(0.3f));
 		};
 		return again<X, L, H>([this](const char *n, auto &&d, auto &&f, auto &&g) { this->band(std::move(d), std::move(f), std::move(g), n); });
 	}
@@ -2091,9 +2112,9 @@ public:
 			float wide = (float)(slot * 0.8 / count);
 			if (wide > 48) wide = 48;
 			const float gap = wide > 6 ? 2 : 0;
-			smartDetail::BarLook look = {plane, 0, 1, (mine - count * 0.5f) * wide + gap / 2, wide - gap, false, smartDetail::seriesColor(me.slot)};
+			smartDetail::BarLook look = {plane, 0, 1, (mine - count * 0.5f) * wide + gap / 2, wide - gap, false, me.color()};
 			smartLaunch(smartDetail::inkBars<float>, v->size(), v->here(), p.ink, look);
-			p.apply(plane.r);
+			p.apply(plane.r, me.strength(1));
 			if (count > 1 || v->size() > 40) return;
 			const std::vector<float> numbers = v->here().toVector(); // few enough to write them down
 			for (size_t i = 0; i < numbers.size(); i++)
@@ -2138,9 +2159,9 @@ public:
 		};
 		l.draw = [s](Painter &p, const Plane &plane, const Layer &me) {
 			if (s->heights.size() == 0) return;
-			smartDetail::BarLook look = {plane, s->low, s->step, 0, 0, true, smartDetail::seriesColor(me.slot)};
+			smartDetail::BarLook look = {plane, s->low, s->step, 0, 0, true, me.color()};
 			smartLaunch(smartDetail::inkBars<float>, s->heights.size(), s->heights, p.ink, look);
-			p.apply(plane.r, 0.85f);
+			p.apply(plane.r, me.strength(0.85f));
 		};
 		return again<V>([this, steps, low, high](const char *n, auto &&a) { this->histogram(std::move(a), steps, n, low, high); });
 	}
@@ -2372,6 +2393,23 @@ public:
 
 	// ---- how it looks. everything has a usual value
 
+	// for the last chart that was added: .band(x, low, high).opacity(0.2f). from 0 to 1. an area keeps its line
+	smartPanel &opacity(float o)
+	{
+		if (!(o >= 0 && o <= 1)) smartFail("opacity goes from 0 to 1, not %g", o);
+		chart("opacity()").opacity = o;
+		return *this;
+	}
+	smartPanel &color(uchar4 c) { Layer &l = chart("color()"); l.painted = true; l.paint = c; return *this; }
+	// the color of the chart before it, for shades that belong together
+	smartPanel &sameColor()
+	{
+		Layer &l = chart("sameColor()");
+		for (int i = newest - 1; i >= 0; i--)
+			if (layers[i].kind <= smartDetail::histogramLayer) { l.slot = layers[i].slot; l.painted = layers[i].painted; l.paint = layers[i].paint; return *this; }
+		smartFail("sameColor() needs another chart before this one");
+	}
+
 	smartPanel &title(const std::string &text) { heading = text; return *this; }
 	smartPanel &opens(const std::string &view) { further = view; return *this; } // a click on the title opens this view of the page
 	smartPanel &axes(const std::string &x, const std::string &y) { nameX = x; nameY = y; return *this; }
@@ -2391,7 +2429,7 @@ public:
 	smartPanel &note(double x, double y, const std::string &text) { notes.push_back({x, y, text}); return *this; } // text at a place in a chart
 	smartPanel &clearNotes() { notes.clear(); return *this; }
 	smartPanel &span(int columns, int rows = 1) { if (columns < 1 || rows < 1) smartFail("a panel covers at least one place"); spanX = columns; spanY = rows; return *this; }
-	smartPanel &clear() { layers.clear(); notes.clear(); names.clear(); land.reset(); pictured = false; stageAt = nullptr; stage = -1; return *this; } // without its data. the looks stay
+	smartPanel &clear() { layers.clear(); newest = -1; notes.clear(); names.clear(); land.reset(); pictured = false; stageAt = nullptr; stage = -1; return *this; } // without its data. the looks stay
 
 	// for drawing on a map or in a chart: true while the left button is held in this panel, with the element (or the place) under it.
 	// from then on, only the right button moves this panel. button -1: always, for what is under the mouse. it is from the last window.show(page)
@@ -2476,13 +2514,13 @@ private:
 		l.measure = [this, a, b](Extent &e) { a->range(logsX, e.x0, e.x1); b->range(logsY, e.y0, e.y1); };
 		l.draw = [a, b, c](Painter &p, const Plane &plane, const Layer &me) {
 			const smartSize n = a->size();
-			const uchar4 color = smartDetail::seriesColor(me.slot);
+			const uchar4 color = me.color();
 			if (n == 0) return;
 			if (n > 20000 && c->size() == 0)
 			{
 				smartLaunch(smartDetail::countPoints<float>, n, a->here(), b->here(), p.ink, plane);
 				const smartStats s = smartMeasure(p.ink.slice(plane.r.y, plane.r.h));
-				smartLaunch(smartDetail::useCounts<uchar4>, {plane.r.w, plane.r.h}, p.ink, p.picture, plane.r, color, (float)s.high);
+				smartLaunch(smartDetail::useCounts<uchar4>, {plane.r.w, plane.r.h}, p.ink, p.picture, plane.r, color, (float)s.high, me.strength(1));
 				return;
 			}
 			const float radius = n > 20000 ? 1.0f : n > 3000 ? 1.5f : n > 500 ? 2.5f : 4;
@@ -2490,9 +2528,35 @@ private:
 			smartDetail::PointLook look = {plane, radius, color, c->size() > 0 ? smartDetail::rangeOf(v, NAN, NAN) : smartDetail::Range{0, 1}, c->size() > 0};
 			smartLaunch(smartDetail::inkPoints<float>, n, a->here(), b->here(), v, p.ink, look);
 			const_cast<Layer &>(me).range = look.range;
-			p.apply(plane.r);
+			p.apply(plane.r, me.strength(1));
 		};
 		return *this;
+	}
+	Layer &chart(const char *what)
+	{
+		if (newest < 0 || newest >= (int)layers.size() || layers[newest].kind > smartDetail::histogramLayer) smartFail("%s comes right after a chart: page[0].line(y).%s", what, what);
+		return layers[newest];
+	}
+	void addArea(Numbers x, Numbers y, const char *name)
+	{
+		auto a = std::make_shared<Numbers>(std::move(x)), b = std::make_shared<Numbers>(std::move(y));
+		Layer &l = add(name, "area", smartDetail::bandLayer);
+		follows(l, a, b);
+		l.measure = [this, a, b](Extent &e) {
+			if (a->size() > 0) a->range(logsX, e.x0, e.x1);
+			else if (b->size() > 0) { e.x0 = fmin(e.x0, 0); e.x1 = fmax(e.x1, logsX ? log10((double)b->size()) : b->size() - 1.0); }
+			b->range(logsY, e.y0, e.y1);
+			if (!logsY && b->size() > 0) { e.y0 = fmin(e.y0, 0); e.y1 = fmax(e.y1, 0); }
+		};
+		l.draw = [a, b](Painter &p, const Plane &plane, const Layer &me) {
+			if (b->size() < 2) return;
+			const auto x = a->here(), y = b->here();
+			const smartMemory<const float> none(NULL, 0, 1, 1, 1, y.device());
+			smartLaunch(smartDetail::inkBand<float>, y.size(), x, none, y, p.ink, plane, me.color());
+			p.apply(plane.r, me.strength(0.3f));
+			smartLaunch(smartDetail::inkLines<float>, y.size() - 1, x, y, p.ink, plane, 2.0f, me.color());
+			p.apply(plane.r);
+		};
 	}
 	smartPanel &addLine(Numbers x, Numbers y, const char *name)
 	{
@@ -2506,8 +2570,8 @@ private:
 		};
 		l.draw = [a, b](Painter &p, const Plane &plane, const Layer &me) {
 			if (b->size() < 2) return;
-			smartLaunch(smartDetail::inkLines<float>, b->size() - 1, a->here(), b->here(), p.ink, plane, 2.0f, smartDetail::seriesColor(me.slot));
-			p.apply(plane.r);
+			smartLaunch(smartDetail::inkLines<float>, b->size() - 1, a->here(), b->here(), p.ink, plane, 2.0f, me.color());
+			p.apply(plane.r, me.strength(1));
 		};
 		return *this;
 	}

@@ -91,7 +91,7 @@ Two panels can have layers with the same name. Then say which one you mean: `pag
 ## Charts
 ![Charts next to each other](../docs/page_charts.png)
 
-`scatter`, `line`, `band`, `bars`, `histogram` and `level`. They can be mixed in one panel, and each gets the next color and its name at the top.
+`scatter`, `line`, `area`, `band`, `bars`, `histogram` and `level`. They can be mixed in one panel, and each gets the next color and its name at the top.
 <!-- code
 std::vector<float> day, measured, model, low, high;
 for (int d = 0; d < 100; d++) { day.push_back(d); model.push_back(20 + 10 * sinf(d * 0.1f)); measured.push_back(model[d] + d % 3 - 1); low.push_back(model[d] - 3); high.push_back(model[d] + 3); }
@@ -109,6 +109,30 @@ smartSave(page, "river.png", 1400, 500);
 * `logX()` and `logY()` for values over many powers of ten, `equal()` when both directions are the same thing.
 * More than 20 000 points become a map of how many there are. A million points are no problem.
 * One question for each panel. Two quantities with different units belong in two panels, not on two axes.
+
+### Shaded areas
+![Points in a quarter circle that is shaded, and three shades of blue for how far off an estimate of pi usually is](../docs/page_pi.png)
+
+`area` shades between a line and 0, and `band` between two lines. `opacity`, from 0 to 1, says how strong. Several shades of one color show how likely something is:
+<!-- code
+std::vector<float> x, y, zero, one, two;
+for (int k = 0; k <= 60; k++) { x.push_back(k * 0.1f - 3); y.push_back(expf(-x[k] * x[k] / 2)); zero.push_back(0); one.push_back(1 + k * 0.05f); two.push_back(2 + k * 0.1f); }
+auto curveX = smartOwn<float>(61), curve = smartOwn<float>(61);
+curveX = x; curve = y;
+---
+CHECK(page[0].isShown("the middle") && page[1].isShown("68 of 100"));
+-->
+```C++
+smartPage page(2, 1);
+page[0].title("Area under a curve").area(curveX, curve, "all").opacity(0.15f)
+	.area(curveX.slice(20, 21), curve.slice(20, 21), "the middle").sameColor().opacity(0.5f); // only from -1 to 1
+
+page[1].title("How far off?")
+	.band(x, zero, two, "95 of 100").opacity(0.2f)
+	.band(x, zero, one, "68 of 100").sameColor().opacity(0.4f);   // on top of the first, so it looks stronger
+smartSave(page, "shades.png", 1200, 500);
+```
+`opacity`, `sameColor` and `color(make_uchar4(250, 200, 40, 255))` belong to the chart right before them, and work for every kind of chart. An area keeps its line at full strength. The [pi example](../examples/pi.cu) made the picture.
 
 ## Maps
 `image` shows 2D data as colors, with row 0 at the top. `contours` adds lines between levels. Your own units are the last four numbers of `axes`:

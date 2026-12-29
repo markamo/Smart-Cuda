@@ -382,6 +382,7 @@ What a panel shows. Each returns the panel, so that you can write them in a row:
 |---|---|---|
 | `scatter(x, y, "name")`, `scatter(x, y, values, "name")` | `scatter` | more than 20 000 points: brighter where there are more |
 | `line(y, "name")`, `line(x, y, "name")` | `plot` | `NaN` is a gap |
+| `area(y, "name")`, `area(x, y, "name")` | `fill_between` and `plot` | a line, shaded down (or up) to 0. `x` must grow. With `logY()`, to the bottom |
 | `band(x, low, high, "name")` | `fill_between` | `x` must grow |
 | `bars(values, {"a", "b"}, "name")` | `bar` | a second call puts its bars next to the first |
 | `histogram(values, steps, "name", low, high)` | `hist` | up to 256 steps |
@@ -398,6 +399,8 @@ What a panel shows. Each returns the panel, so that you can write them in a row:
 | `terrain(heights)` | `plot_surface` | then `water`, `groundwater`, `below`, `paint`, `cells`, `tall` |
 | `picture(p)` | | your own `uchar4` data |
 | `pipeline(p)` | | a pipeline as boxes and arrows. A click shows one layer alone |
+
+Right after a chart: `opacity(0.3f)` (`alpha`), `sameColor()` (as the chart before it), `color(uchar4)`. They stay after `update`.
 
 How it looks: `title`, `axes("x", "y")`, `axes("x", "y", x0, x1, y0, y1)` for maps in your units, `rangeX(low, high)`, `rangeY(low, high)`, `logX()`, `logY()`, `equal()` (`set_aspect("equal")`), `note(x, y, "text")` (`annotate`), `clearNotes()`, `cut()`, `span(columns, rows)`, `clear()`, `show("name", false)`, `camera`. A new `smartPage page(2, 2)` is like `plt.subplots(2, 2)`. The difference is the data: a page draws from GPU memory, and always what is in it now. For figures in a paper, matplotlib has better text and vector files: `a.toVector()` and a file bring the data there.
 

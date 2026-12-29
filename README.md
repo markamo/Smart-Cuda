@@ -372,7 +372,7 @@ while (window.isOpen())
 }
 smartSave(page, "page.png", 1400, 900); // also without a window
 ```
-There are `scatter`, `line`, `band`, `bars`, `histogram`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain`, `mesh`, `surface`, `streamlines`, `arrows` and `picture`. A scan needs one line, `page.explore(scan)`:
+There are `scatter`, `line`, `area`, `band`, `bars`, `histogram`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain`, `mesh`, `surface`, `streamlines`, `arrows` and `picture`. A scan needs one line, `page.explore(scan)`:
 
 ![Three slices of a made-up head, and a 3D view with one corner cut out](docs/page_scan.png)
 

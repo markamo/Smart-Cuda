@@ -4,6 +4,7 @@
 
 - `smartPage`: ready-made charts, maps and 3D views, several next to each other, live in a window or saved as a picture. `scatter`, `line`, `band`, `bars`, `histogram`, `level`, `image`, `contours`, `slice`, `volume`, `points`, `balls`, `terrain` with water, groundwater and layers below ground, `mesh`, `surface`, `streamlines`, `arrows`, and `picture` for your own drawing. Moving, zooming, turning and flying are the same everywhere, and every key can be changed with `page.key(...)`. `page.explore(volume)` shows a scan from three sides and in 3D.
 - `page.update(now, next)` swaps two arrays, and everything on the page that shows them follows. `page.update("name", data)` gives one layer new data. So a page is declared once, before the loop.
+- `area(x, y)` shades the area under a line. `.opacity(0.2f)`, `.sameColor()` and `.color(...)` right after any chart. The pi example shows with three shades how far off an estimate usually is.
 - A pipeline as a picture: `smartSave(p, "process.png")` draws all stages as boxes and arrows, with their layers, shapes and times. `page[0].pipeline(p)` shows it live.
 - `page[0].mouse(i, j)`: the element under the mouse, to draw into the data. `axes("x", "y", x0, x1, y0, y1)`: maps in your own units.
 - The heat, contours, volume, n-body, particles, flow and fluid examples use `smartPage`. n-body shows if the energy stays, particles how fast the balls are, and the flow example the vortices over time. `volumeExample drops.png` now saves one picture instead of three.

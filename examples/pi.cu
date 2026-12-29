@@ -73,11 +73,14 @@ struct Estimate
 
 	Estimate()
 	{
-		std::vector<double> cx, cy, n, usual, twice;
+		std::vector<double> cx, cy, n, none, usual, twice, thrice;
 		for (int k = 0; k <= 100; k++) { cx.push_back(sin(k * pi / 200)); cy.push_back(cos(k * pi / 200)); }
-		for (int d = 0; d <= 13; d++) { n.push_back(pow(10, d)); usual.push_back(spread / sqrt(n[d])); twice.push_back(2 * usual[d]); }
-		page[0].equal().rangeX(0, 1).rangeY(0, 1).line(cx, cy, "circle");
-		page[1].logX().logY().rangeX(1, 1e13).rangeY(1e-7, 10).axes("points", "error").band(n, std::vector<double>(n.size(), 0), usual, "68 of 100 tries").line(n, twice, "95 of 100");
+		for (int d = 0; d <= 13; d++) { n.push_back(pow(10, d)); usual.push_back(spread / sqrt(n[d])); twice.push_back(2 * usual[d]); thrice.push_back(3 * usual[d]); none.push_back(0); }
+		page[0].equal().rangeX(0, 1).rangeY(0, 1).area(cx, cy, "circle").opacity(0.15f); // pi / 4 is this area
+		page[1].logX().logY().rangeX(1, 1e13).rangeY(1e-7, 10).axes("points", "error")
+			.band(n, none, thrice, "997 of 1000 tries").opacity(0.12f)       // three shades of one color, the strongest is the most likely
+			.band(n, none, twice, "95 of 100").sameColor().opacity(0.2f)
+			.band(n, none, usual, "68 of 100").sameColor().opacity(0.4f);
 	}
 	void again()
 	{

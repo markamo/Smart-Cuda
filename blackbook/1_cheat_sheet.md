@@ -165,7 +165,7 @@ CHECK(page.key(smartFlyForward) == 'I' && page.key(smartFlyBack) == 'S' && page[
 ```C++
 smartPage page(2, 2);                                  // 2 columns, 2 rows
 page[0].title("Flow").axes("day", "m3/s").line(day, flow, "flow");
-page[1].histogram(flow, 20);                           // or scatter, band, bars, image, contours, slice
+page[1].histogram(flow, 20);                           // or scatter, area, band, bars, image, contours, slice
 page[2].volume(density, smartSurface, 0.5f);           // or points, balls
 page[3].terrain(land).water(lake);                     // or groundwater, below, paint
 page.update("flow", day, flow);                        // new data. page.update(now, next) swaps, and the page follows

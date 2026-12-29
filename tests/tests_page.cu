@@ -543,6 +543,50 @@ void testUpdate()
 	CHECK(Picture(all, 1000, 700) == whole);
 }
 
+void testAreas()
+{
+	const std::vector<float> x = {0, 1, 2, 3}, y = {2, 2, -2, -2}, tops = {4, 4, 4, 4}, half = {2, 2, 2, 2}, none = {0, 0, 0, 0};
+	auto mixed = [](uchar4 c, float t) { return smartDetail::mixColors(empty, c, t); };
+	smartPage page;
+	page[0].area(x, y, "a").rangeX(0, 3).rangeY(-3, 3);
+	const Picture p(page, 700, 500);
+	CHECK(same(p.in(page[0], 0.3, 1.3), mixed(color(0), 0.3f)) && same(p.in(page[0], 0.3, 2.6), empty) && same(p.in(page[0], 0.3, -1.3), empty)); // from 0 up
+	CHECK(same(p.in(page[0], 2.6, -1.3), mixed(color(0), 0.3f)) && same(p.in(page[0], 2.6, 1.3), empty)); // and down
+	CHECK(same(p.in(page[0], 0.3, 2), color(0)));                // its line
+	page[0].opacity(0.8f);
+	const Picture strong(page, 700, 500);
+	CHECK(same(strong.in(page[0], 0.3, 1.3), mixed(color(0), 0.8f)) && same(strong.in(page[0], 0.3, 2), color(0)));
+	page.update("a", x, y);
+	CHECK(Picture(page, 700, 500) == strong);                    // new data keeps the looks
+
+	smartPage numbered;                                          // without x: the position
+	numbered[0].area(y, "a").opacity(0.8f).rangeX(0, 3).rangeY(-3, 3);
+	CHECK(Picture(numbered, 700, 500) == strong);
+
+	smartPage nested;                                            // two shades of one color, and the next color after it
+	nested[0].band(x, none, tops, "wide").opacity(0.2f).band(x, none, half, "narrow").sameColor().opacity(0.4f).line(x, std::vector<float>{3, 3, 3, 3}, "line").rangeY(-1, 5);
+	const Picture q(nested, 700, 500);
+	const uchar4 outer = mixed(color(0), 0.2f);
+	CHECK(same(q.in(nested[0], 1.3, 3.6), outer) && same(q.in(nested[0], 1.3, 1.3), smartDetail::mixColors(outer, color(0), 0.4f)) && same(q.in(nested[0], 1.3, 3), color(1)));
+
+	smartPage own;
+	own[0].line(x, half, "mine").color(make_uchar4(250, 250, 10, 255)).rangeY(0, 4);
+	CHECK(same(Picture(own, 700, 500).in(own[0], 1.3, 2), make_uchar4(250, 250, 10, 255)));
+
+	smartPage logs;                                              // with logarithms, down to the bottom
+	logs[0].area(std::vector<float>{1, 10, 100}, std::vector<float>{100, 100, 100}).logX().logY().rangeY(1, 1000);
+	const Picture l(logs, 700, 500);
+	CHECK(same(l.in(logs[0], 5, 2), mixed(color(0), 0.3f)) && same(l.in(logs[0], 5, 500), empty));
+
+	auto fails = [](auto what) { try { what(); return false; } catch (const smartError &) { return true; } };
+	auto map = smartOwn<float>(8, 8);
+	smartPage wrong(2, 1);
+	CHECK(fails([&] { wrong[0].opacity(0.5f); }));
+	CHECK(fails([&] { wrong[0].image(map).opacity(0.5f); }));
+	CHECK(fails([&] { wrong[1].line(x, y).opacity(2); }));
+	CHECK(fails([&] { wrong[1].clear().line(x, y).sameColor(); }));
+}
+
 void testCovered()
 {
 	const std::vector<float> y = {1, 2, 3};
@@ -622,6 +666,7 @@ try
 	testViews();
 	testUpdate();
 	testCovered();
+	testAreas();
 	testPipelinePictures();
 	testMouse();
 	testOther();
