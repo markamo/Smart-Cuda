@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.2: measuring time
+ *  SMART CUDA 0.3.3: measuring time
  *
  *      smartTimer timer;                    // starts now
  *      ...any work, on the CPU or the GPU...
@@ -21,8 +21,94 @@
 #include "smartMemory.hpp"
 #include <math.h>
 #include <time.h>
+#include <type_traits>
 
 SMART_BEGIN
+
+namespace smartDetail
+{
+	// how far apart are two values of one type? 0 only if they are the same, or both NaN. NaN if one of them is.
+	// whole numbers are not converted first: as double, 2^53 and 2^53 + 1 would be the same
+	template <typename T> smartAnywhere double apart(T a, T b)
+	{
+		if constexpr (std::is_integral<T>::value) return (double)(a > b ? (unsigned long long)a - (unsigned long long)b : (unsigned long long)b - (unsigned long long)a);
+		else if constexpr (sizeof(T) > sizeof(double)) // long double, on the CPU
+		{
+			if (a == b || (a != a && b != b)) return 0;
+			const double d = (double)(a > b ? a - b : b - a);
+			return d == 0 ? 4.9406564584124654e-324 : d; // it has smaller ones than double
+		}
+		else return a == b || (a != a && b != b) ? 0 : fabs((double)a - (double)b);
+	}
+
+	// the sum of a few numbers, without losing anything on the way (Shewchuk 1997). its sign is exact.
+	// Real is double, or long double if one of the numbers is
+	template <typename Real> struct ExactSum
+	{
+		Real parts[12];
+		int count = 0;
+		void addPart(Real x)
+		{
+			int kept = 0;
+			for (int i = 0; i < count; i++)
+			{
+				const Real sum = x + parts[i], back = sum - x, rest = (x - (sum - back)) + (parts[i] - back);
+				if (rest != 0) parts[kept++] = rest;
+				x = sum;
+			}
+			if (x != 0) parts[kept++] = x;
+			count = kept;
+		}
+		// any number that is not NaN or infinite. a 64-bit one does not fit into one double, but into two
+		template <typename T> void add(T value, int sign)
+		{
+			if constexpr (std::is_integral<T>::value)
+			{
+				typedef typename std::conditional<std::is_signed<T>::value, long long, unsigned long long>::type Wide;
+				const Wide wide = (Wide)value, low = (Wide)((unsigned long long)wide & 0xffffffffULL);
+				addPart(sign * (Real)(wide - low));
+				addPart(sign * (Real)low);
+			}
+			else addPart(sign * (Real)value);
+		}
+		int sign() const { return count == 0 ? 0 : parts[count - 1] > 0 ? 1 : -1; } // the last part is larger than all others together
+		Real total() const { Real t = 0; for (int i = 0; i < count; i++) t += parts[i]; return t; } // from small to large
+	};
+	// two results of any types: are they the same, up to the tolerance? decided before anything is rounded.
+	// gap is how far they are apart, to show it: 0 only if they are the same, infinite if only one is NaN or infinite, or if it is too large for double
+	template <typename T, typename U> bool closeEnough(T a, U b, double tolerance, double &gap)
+	{
+		typedef typename std::conditional<(std::is_floating_point<T>::value && sizeof(T) > sizeof(double)) || (std::is_floating_point<U>::value && sizeof(U) > sizeof(double)), long double, double>::type Real;
+		const Real x = (Real)a, y = (Real)b;
+		gap = 0;
+		if (x != x && y != y) return true;
+		const Real d = x > y ? x - y : y - x;
+		if (!(d < INFINITY)) // NaN, infinite, or too far apart for this type
+		{
+			if (x == y) return true;
+			gap = INFINITY;
+			return d == d && tolerance == INFINITY;
+		}
+		constexpr bool small = (!std::is_integral<T>::value || sizeof(T) <= 4) && (!std::is_integral<U>::value || sizeof(U) <= 4) && sizeof(T) <= 8 && sizeof(U) <= 8;
+		if (small) // both are exact as double. only close to the tolerance can the difference be on the wrong side of it
+		{
+			gap = (double)d;
+			if (d == 0) return true;
+			if (d > tolerance * (1 + 1e-15)) return false;
+			if (d < tolerance * (1 - 1e-15)) return true;
+		}
+		ExactSum<Real> exact;
+		exact.add(a, 1);
+		exact.add(b, -1);
+		if (exact.sign() == 0) return true;
+		if (exact.sign() < 0) for (int i = 0; i < exact.count; i++) exact.parts[i] = -exact.parts[i];
+		gap = (double)exact.total();
+		if (gap == 0) gap = 4.9406564584124654e-324; // long double has smaller ones than double
+		if (!(tolerance >= 0 && tolerance < INFINITY)) return tolerance == INFINITY;
+		exact.add(tolerance, -1); // from a positive gap, so it cannot become too large
+		return exact.sign() <= 0;
+	}
+}
 
 // what the program is running on
 struct smartMachine
@@ -224,17 +310,19 @@ public:
 		if (!ran) smartFail("run the benchmark first, then check the results");
 		auto a = before.toVector();
 		auto b = after.toVector();
+		typedef typename std::remove_const<T>::type First;
+		typedef typename std::remove_const<U>::type Second;
 		bool equal = a.size() == b.size();
+		const bool sameSize = equal;
 		double largest = equal ? 0 : INFINITY;
-		for (size_t i = 0; equal && i < a.size(); i++)
+		for (size_t i = 0; sameSize && i < a.size(); i++)
 		{
-			if (a[i] == b[i] || (a[i] != a[i] && b[i] != b[i])) continue; // two NaN are the same too
-			double d = fabs((double)a[i] - (double)b[i]);
-			if (d != d) d = INFINITY;
+			double d;
+			if (!smartDetail::closeEnough((First)a[i], (Second)b[i], tolerance, d)) equal = false;
 			if (d > largest) largest = d;
 		}
 		checks++;
-		equal = equal && largest <= tolerance;
+		equal = equal && tolerance >= 0;
 		same = same && equal;
 		if (largest > difference) difference = largest;
 		if (tolerance > tolerated) tolerated = tolerance;

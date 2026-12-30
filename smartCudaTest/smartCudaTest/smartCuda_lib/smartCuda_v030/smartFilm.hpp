@@ -18,7 +18,11 @@
 #include <string>
 #include <vector>
 #ifndef _WIN32
+#include <cerrno>
 #include <csignal>
+#include <fcntl.h>
+#include <signal.h>
+#include <time.h>
 #endif
 
 SMART_BEGIN
@@ -45,6 +49,43 @@ class smartFilm
 		return q + "'";
 #endif
 	}
+#if !defined(_WIN32) && !defined(__APPLE__)
+	// if ffmpeg stops, a write is an error here, and not the end of the program. only for this thread, and only during the write.
+	// what the program does with SIGPIPE stays, and signals that are not from this write still arrive
+	class NoPipeSignal
+	{
+		sigset_t pipe, before;
+		bool waiting; // was there one already? it is not ours
+		static void mask(int how, const sigset_t *set, sigset_t *old)
+		{
+#ifdef __linux__
+			sigprocmask(how, set, old); // also only this thread, and it needs no -pthread with an older glibc
+#else
+			pthread_sigmask(how, set, old);
+#endif
+		}
+	public:
+		bool broken = false; // did the write fail with EPIPE? only then there is a signal of ours
+		NoPipeSignal()
+		{
+			sigemptyset(&pipe);
+			sigaddset(&pipe, SIGPIPE);
+			mask(SIG_BLOCK, &pipe, &before);
+			sigset_t now;
+			sigemptyset(&now);
+			sigpending(&now);
+			waiting = sigismember(&now, SIGPIPE) == 1;
+		}
+		~NoPipeSignal()
+		{
+			const timespec none = {0, 0};
+			if (broken && !waiting) while (sigtimedwait(&pipe, NULL, &none) < 0 && errno == EINTR) {}
+			mask(SIG_SETMASK, &before, NULL);
+		}
+		NoPipeSignal(const NoPipeSignal &) = delete;
+		NoPipeSignal &operator=(const NoPipeSignal &) = delete;
+	};
+#endif
 	void open()
 	{
 #ifdef _WIN32
@@ -64,6 +105,11 @@ class smartFilm
 		pipe = popen(command.c_str(), "w");
 #endif
 		if (pipe == NULL) smartFail("ffmpeg could not be started");
+		bool ready = setvbuf(pipe, NULL, _IONBF, 0) == 0; // whole pictures are written anyway. so close() has nothing left to write
+#ifdef __APPLE__
+		ready = ready && fcntl(fileno(pipe), F_SETNOSIGPIPE, 1) != -1; // if ffmpeg stops, a write is an error, and not the end of the program
+#endif
+		if (!ready) { ended = true; close(); smartFail("the connection to ffmpeg could not be prepared"); }
 	}
 	int close()
 	{
@@ -79,13 +125,16 @@ class smartFilm
 	{
 		if (ended) smartFail("%s is finished. make another smartFilm", path.c_str());
 		if (pipe == NULL) open();
-#ifndef _WIN32
-		void (*before)(int) = signal(SIGPIPE, SIG_IGN); // if ffmpeg stops, that is an error here, and not the end of the program
+		bool good;
+		{
+#if !defined(_WIN32) && !defined(__APPLE__)
+			NoPipeSignal quiet; // after open(), because ffmpeg would keep it
 #endif
-		const bool good = fwrite(pixels.data(), sizeof(uchar4), pixels.size(), pipe) == pixels.size() && fflush(pipe) == 0;
-#ifndef _WIN32
-		signal(SIGPIPE, before);
+			good = fwrite(pixels.data(), sizeof(uchar4), pixels.size(), pipe) == pixels.size();
+#if !defined(_WIN32) && !defined(__APPLE__)
+			quiet.broken = !good && errno == EPIPE;
 #endif
+		}
 		if (!good) { ended = true; close(); smartFail("ffmpeg could not write %s. its message is above", path.c_str()); }
 		count++;
 	}

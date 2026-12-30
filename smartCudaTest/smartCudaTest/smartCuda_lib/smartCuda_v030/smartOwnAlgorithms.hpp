@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.2: algorithms without Thrust. Included by smartAlgorithms.hpp
+ *  SMART CUDA 0.3.3: algorithms without Thrust. Included by smartAlgorithms.hpp
  *
  *  They are the backup for places where Thrust does not exist or does not compile. Thrust is faster.
  *  They only use smartLaunch, smartView and smartX(): no shared memory, atomics or barriers, so that they can

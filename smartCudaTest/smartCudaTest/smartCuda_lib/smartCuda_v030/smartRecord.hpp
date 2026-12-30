@@ -293,6 +293,7 @@ class smartRecording
 		typedef smartDetail::NumpyType<T> Type;
 		unsigned char first[12];
 		if (fread(first, 1, 10, file) != 10 || memcmp(first, "\x93NUMPY", 6) != 0) smartFail("%s is not a .npy file", path.c_str());
+		if (first[6] < 1 || first[6] > 3 || first[7] != 0) smartFail("%s has version %d.%d of the .npy format. 1.0, 2.0 and 3.0 can be read here", path.c_str(), first[6], first[7]);
 		size_t length = first[8] + 256 * (size_t)first[9];
 		start = 10;
 		if (first[6] > 1)
@@ -305,26 +306,68 @@ class smartRecording
 		std::string text(length, ' ');
 		if (fread(&text[0], 1, length, file) != length) smartFail("%s is not complete", path.c_str());
 		start += (long long)length;
-		auto after = [&](const char *key) { const size_t at = text.find(key); const size_t colon = at == std::string::npos ? at : text.find(':', at); if (colon == std::string::npos) smartFail("%s has no %s", path.c_str(), key); return colon + 1; };
-		size_t at = text.find('\'', after("'descr'"));
-		const size_t end = at == std::string::npos ? at : text.find('\'', at + 1);
-		if (end == std::string::npos) smartFail("%s has a type that cannot be read here", path.c_str());
-		const std::string found = text.substr(at + 1, end - at - 1);
-		if (found != Type::name()) smartFail("%s has numbers of the type %s, not %s", path.c_str(), found.c_str(), Type::name().c_str());
-		at = text.find_first_not_of(' ', after("'fortran_order'"));
-		if (at != std::string::npos && text.compare(at, 4, "True") == 0) smartFail("%s has its columns first. save it with np.save(name, np.ascontiguousarray(a))", path.c_str());
-		at = text.find('(', after("'shape'"));
+		// the header is a dictionary of Python with just three entries: {'descr': '<f4', 'fortran_order': False, 'shape': (3, 2, 4), }
+		const char *c = text.c_str();
+		auto skip = [&] { c += strspn(c, " \t\r\n"); };
+		auto is = [&](char what) { skip(); if (*c != what) return false; c++; return true; };
+		auto quoted = [&](std::string &s) {
+			skip();
+			const char quote = *c;
+			if (quote != '\'' && quote != '"') return false;
+			const char *end = strchr(c + 1, quote);
+			if (end == NULL) return false;
+			s.assign(c + 1, end);
+			c = end + 1;
+			return true;
+		};
+		auto ends = [&] { skip(); return *c == ',' || *c == '}'; }; // the end of a value
+		auto broken = [&] { smartFail("%s has a header that is not complete, or damaged", path.c_str()); };
+		std::string found;
 		std::vector<long long> shape;
-		const char *c = at == std::string::npos ? "" : text.c_str() + at + 1;
-		while (*c != 0 && *c != ')')
+		bool known[3] = {false, false, false}, columnsFirst = false;
+		if (!is('{')) broken();
+		while (!is('}'))
 		{
-			char *next;
-			const long long v = strtoll(c, &next, 10);
-			if (next == c) { c++; continue; }
-			if (v < 0) smartFail("%s has a shape that cannot be read here", path.c_str());
-			shape.push_back(v);
-			c = next;
+			std::string key;
+			if (!quoted(key)) broken();
+			const int which = key == "descr" ? 0 : key == "fortran_order" ? 1 : key == "shape" ? 2 : -1;
+			if (which < 0 || known[which] || !is(':')) broken();
+			known[which] = true;
+			if (which == 0)
+			{
+				if (!quoted(found) || !ends()) smartFail("%s has a type that cannot be read here", path.c_str());
+			}
+			else if (which == 1)
+			{
+				skip();
+				columnsFirst = strncmp(c, "True", 4) == 0;
+				if (!columnsFirst && strncmp(c, "False", 5) != 0) smartFail("%s does not say in which order its numbers are", path.c_str());
+				c += columnsFirst ? 4 : 5;
+				if (!ends()) smartFail("%s does not say in which order its numbers are", path.c_str());
+			}
+			else // (3,) or (3, 2, 4): numbers with commas between them, and one after a single number
+			{
+				bool good = is('('), comma = false;
+				while (good && !is(')'))
+				{
+					char *next;
+					good = *c >= '0' && *c <= '9' && !(*c == '0' && c[1] >= '0' && c[1] <= '9') && (shape.empty() || comma);
+					if (!good) break;
+					errno = 0;
+					shape.push_back(strtoll(c, &next, 10));
+					good = errno == 0;
+					c = next;
+					if (*c == 'L') c++; // Python 2
+					comma = is(',');
+				}
+				if (!good || (shape.size() == 1 && !comma) || !ends()) smartFail("%s has a shape that cannot be read here", path.c_str());
+			}
+			if (!is(',') && *c != '}') broken();
 		}
+		skip();
+		if (c != text.c_str() + text.size() || !known[0] || !known[1] || !known[2]) broken();
+		if (found != Type::name()) smartFail("%s has numbers of the type %s, not %s", path.c_str(), found.c_str(), Type::name().c_str());
+		if (columnsFirst) smartFail("%s has its columns first. save it with np.save(name, np.ascontiguousarray(a))", path.c_str());
 		if (Type::lanes > 1)
 		{
 			if (shape.size() < 2 || shape.back() != Type::lanes) smartFail("%s needs %d numbers in its last direction for this type", path.c_str(), Type::lanes);

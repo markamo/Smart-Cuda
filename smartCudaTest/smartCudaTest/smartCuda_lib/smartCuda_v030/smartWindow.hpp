@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.2: live view of GPU data
+ *  SMART CUDA 0.3.3: live view of GPU data
  *
  *      smartWindow window(800, 800, "heat");
  *      while (window.isOpen()) { ...compute...; window.show(grid); }
@@ -301,6 +301,7 @@ class smartWindow
 		k.value += direction * k.step * (far ? 10 : 1);
 		if (k.value < k.low) k.value = k.low;
 		if (k.value > k.high) k.value = k.high;
+		if (!k.fits(k.value)) k.value = before; // the range can be larger than its type
 		return k.value != before;
 	}
 	// one line for each knob, or only for one

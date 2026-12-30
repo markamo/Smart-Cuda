@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.2: the CPU cannot write to graphics memory, so windows copy the picture. Included by smartWindow.hpp
+ *  SMART CUDA 0.3.3: the CPU cannot write to graphics memory, so windows copy the picture. Included by smartWindow.hpp
  */
 
 #pragma once

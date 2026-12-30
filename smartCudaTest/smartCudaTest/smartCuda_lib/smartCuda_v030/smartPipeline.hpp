@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.2: your own functions, connected
+ *  SMART CUDA 0.3.3: your own functions, connected
  *
  *      smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius);
  *      smartCompute mix(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out, float how);
@@ -39,8 +39,10 @@
 #include "smartOperators.hpp"
 #include "smartTimer.hpp"
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -70,8 +72,38 @@ struct smartLayer
 
 namespace smartDetail
 {
-	struct Knob { std::string name; double value, start, low, high, step; };
+	struct Knob { std::string name; double value, start, low, high, step; bool (*fits)(double); bool whole; };
 	struct AnyLayer;
+
+	// can a knob of this type have this value? converting others is not defined. Real is the type of the value: long double
+	// must not become double before this, because then -2^63 - 1 is -2^63
+	template <typename T, typename Real = double> bool fitsKnob(Real value)
+	{
+		if constexpr (std::is_same<T, bool>::value) return true;
+		else if constexpr (std::is_integral<T>::value) return std::trunc(value) >= (Real)std::numeric_limits<T>::lowest() && value < std::ldexp((Real)1, std::numeric_limits<T>::digits);
+		else return !(value > std::numeric_limits<T>::max() || value < std::numeric_limits<T>::lowest()) || value == INFINITY || value == -INFINITY;
+	}
+	// a knob holds a double. whole numbers above 2^53 may not fit into it exactly: better an error than another number
+	template <typename T> double knobValue(const char *name, T value)
+	{
+		const double v = (double)value;
+		if constexpr (std::is_integral<T>::value && !std::is_same<T, bool>::value)
+			if (!fitsKnob<T>(v) || (T)v != value) smartFail("%s cannot be %s: a knob holds whole numbers exactly up to 9007199254740992, and above only some of them", name, std::to_string(value).c_str());
+		return v;
+	}
+	// the same for a number of another type: it is checked before it is converted
+	template <typename T, typename V> T knobFrom(const char *name, V value)
+	{
+		if constexpr (std::is_same<T, bool>::value) return value != 0;
+		else
+		{
+			bool fits;
+			if constexpr (std::is_floating_point<V>::value) fits = fitsKnob<T>(value);
+			else fits = fitsKnob<T>(knobValue(name, value));
+			if (!fits) smartFail("%s cannot be %.20Lg: this is too large or too small for the type of the knob", name, (long double)value);
+			return (T)value;
+		}
+	}
 }
 
 // a number that can change between two runs, from p.knob(). give it to a stage like a normal argument,
@@ -86,11 +118,16 @@ public:
 	smartKnob() {}
 	T get() const { if (!knob) smartFail("this knob is empty. make it with p.knob()"); return (T)knob->value; }
 	operator T() const { return get(); }
+	template <typename V, typename = typename std::enable_if<std::is_arithmetic<V>::value && !std::is_same<V, T>::value>::type>
+	smartKnob &operator=(V value) { (void)get(); return *this = smartDetail::knobFrom<T>(knob->name.c_str(), value); }
+	template <typename U, typename = typename std::enable_if<!std::is_same<U, T>::value>::type>
+	smartKnob &operator=(const smartKnob<U> &other) { return *this = other.get(); } // its value. from one of the same type: the same knob
 	smartKnob &operator=(T value)
 	{
 		(void)get();
-		if (!((double)value >= knob->low && (double)value <= knob->high)) smartFail("%s goes from %g to %g, not to %g", knob->name.c_str(), knob->low, knob->high, (double)value);
-		knob->value = (double)value;
+		const double v = smartDetail::knobValue(knob->name.c_str(), value);
+		if (!(v >= knob->low && v <= knob->high)) smartFail("%s goes from %g to %g, not to %g", knob->name.c_str(), knob->low, knob->high, v);
+		knob->value = v;
 		return *this;
 	}
 };
@@ -146,22 +183,27 @@ namespace smartDetail
 		if (i < out.size()) out[i] = (float)in[i];
 	}
 
-	inline smartAnywhere double apart(double a, double b) { return a == b || (a != a && b != b) ? 0 : a > b ? a - b : b - a; }
 	inline smartAnywhere double apart(uchar4 a, uchar4 b)
 	{
-		const double x = apart((double)a.x, (double)b.x), y = apart((double)a.y, (double)b.y), z = apart((double)a.z, (double)b.z);
+		const double x = apart(a.x, b.x), y = apart(a.y, b.y), z = apart(a.z, b.z);
 		return x > y ? (x > z ? x : z) : (y > z ? y : z);
 	}
 	template <typename T>
-	smartCompute differenceKernel(smartView<T> before, smartView<T> now, smartView<float, smartWrite> difference, smartView<float, smartWrite> different)
+	smartCompute differenceKernel(smartView<T> before, smartView<T> now, smartView<float, smartWrite> difference, smartView<double, smartWrite> exact)
 	{
 		const smartSize i = smartX();
 		if (i >= now.size()) return;
 		double d;
-		if constexpr (std::is_arithmetic<T>::value) d = apart((double)+before[i], (double)+now[i]); // +: see scanGroup
+		if constexpr (std::is_arithmetic<T>::value) d = apart(+before[i], +now[i]); // +: see scanGroup
 		else d = apart(before[i], now[i]);
-		difference[i] = (float)d;
-		different[i] = d == 0 ? 0.0f : 1.0f;
+		difference[i] = (float)d; // only to look at: float has no 1e-60, and no 1e60
+		exact[i] = d;
+	}
+	template <typename T>
+	smartCompute markDifferent(smartView<T, smartWrite> exact)
+	{
+		const smartSize i = smartX();
+		if (i < exact.size()) exact[i] = exact[i] == 0 ? 0 : 1; // NaN: 1
 	}
 
 	// a moment on one GPU
@@ -288,11 +330,12 @@ namespace smartDetail
 				smartMemory<T> here;
 				if (old.device() != memory.device()) here = old; // a stage that was off can show a layer of another GPU
 				change.difference = smartOwn<float>(memory.sizeX(), memory.sizeY(), memory.sizeZ(), memory.sizeW());
-				auto different = smartOwn<float>(memory.size());
-				smartLaunch(differenceKernel<T>, memory.size(), here.size() > 0 ? here : old, memory, change.difference, different);
-				const smartStats s = smartMeasure(change.difference);
+				auto exact = smartOwn<double>(memory.size());
+				smartLaunch(differenceKernel<T>, memory.size(), here.size() > 0 ? here : old, memory, change.difference, exact);
+				const smartStats s = smartMeasure(exact);
+				smartLaunch(markDifferent<double>, exact.size(), exact);
 				change.count = memory.size();
-				change.different = (smartSize)(smartMeasure(different).sum + 0.5);
+				change.different = (smartSize)(smartMeasure(exact).sum + 0.5);
 				change.largest = s.bad > 0 ? INFINITY : s.high;
 				change.average = s.bad > 0 ? INFINITY : s.mean;
 			}
@@ -621,10 +664,16 @@ class smartPipeline
 	int into = -1;           // the stage that gets another version, while it is added
 	std::vector<std::shared_ptr<smartDetail::Knob>> allKnobs;
 
+	void checkName(const char *name) const
+	{
+		if (strlen(name) >= sizeof(Node::name)) smartFail("the name of a layer can have 63 bytes at most, and this one has %d: %s", (int)strlen(name), name);
+		for (const Node &node : nodes) if (strcmp(node.name, name) == 0) smartFail("this pipeline already has a layer called %s", name);
+	}
 	template <typename U>
 	Node &addNode(const char *name)
 	{
-		for (const Node &node : nodes) if (strcmp(node.name, name) == 0) smartFail("this pipeline already has a layer called %s", name);
+		checkName(name);
+		if (strlen(name) > 50) fprintf(stderr, "Smart CUDA: warning: the name of this layer has %d bytes. more than 63 are an error: %s\n", (int)strlen(name), name);
 		Node node;
 		snprintf(node.name, sizeof(node.name), "%s", name);
 		node.layer.reset(new smartDetail::LayerOf<U>());
@@ -905,13 +954,17 @@ public:
 	template <typename U> std::vector<smartLayer<U>> split(const char *name, const smartLayer<U> &from, int parts)
 	{
 		if (parts < 1) smartFail("%s: split it into 1 part or more", name);
+		const int source = indexOf(from);
+		std::vector<std::string> names; // name itself can be p.name(i), which moves when a layer is added
+		for (int i = 0; i < parts; i++) names.push_back(std::string(name) + " " + std::to_string(i));
+		for (const std::string &n : names) checkName(n.c_str()); // all of them first, so that an error adds none
 		std::vector<smartLayer<U>> result;
 		for (int i = 0; i < parts; i++)
 		{
 			std::unique_ptr<smartDetail::PartStep<U>> step(new smartDetail::PartStep<U>());
 			step->part = i;
 			step->parts = parts;
-			result.push_back(reshaping(connectChecked<U>((std::string(name) + " " + std::to_string(i)).c_str(), NULL, {indexOf(from)}, std::move(step))));
+			result.push_back(reshaping(connectChecked<U>(names[i].c_str(), NULL, {source}, std::move(step))));
 		}
 		return result;
 	}
@@ -939,16 +992,30 @@ public:
 	{
 		static_assert(std::is_arithmetic<V>::value, "Smart CUDA: a knob is a number");
 		for (const auto &k : allKnobs) if (k->name == name) smartFail("this pipeline already has a knob called %s", name);
-		if (!(low < high) || !((double)start >= low && (double)start <= high) || !(step >= 0)) smartFail("knob %s: it needs low < high, and must start between them", name);
+		const double first = smartDetail::knobValue(name, start);
+		if (!(low < high) || !(first >= low && first <= high) || !(step >= 0)) smartFail("knob %s: it needs low < high, and must start between them", name);
 		if (step == 0) step = std::is_integral<V>::value ? 1 : (high - low) / 100;
-		allKnobs.push_back(std::make_shared<smartDetail::Knob>(smartDetail::Knob{name, (double)start, (double)start, low, high, step}));
+		allKnobs.push_back(std::make_shared<smartDetail::Knob>(smartDetail::Knob{name, first, first, low, high, step, smartDetail::fitsKnob<V, double>, std::is_integral<V>::value}));
 		return smartKnob<V>(allKnobs.back());
 	}
 	void turn(const char *name, double value)
 	{
 		smartDetail::Knob &k = findKnob(name);
 		if (!(value >= k.low && value <= k.high)) smartFail("%s goes from %g to %g, not to %g", name, k.low, k.high, value);
+		if (!k.fits(value)) smartFail("%s cannot be %g: this is too large or too small for the type of the knob", name, value);
 		k.value = value;
+	}
+	// other types than double: what gets lost in double is an error for a knob of whole numbers
+	template <typename V, typename = typename std::enable_if<std::is_arithmetic<V>::value && !std::is_same<V, double>::value>::type> void turn(const char *name, V value)
+	{
+		double v = smartDetail::knobValue(name, value);
+		if constexpr (std::is_floating_point<V>::value)
+		{
+			const V whole = std::trunc(value);
+			if (findKnob(name).whole && whole != (V)trunc(v) && whole != 0) v = (double)whole; // the fraction had rounded it up
+			if (!smartDetail::fitsKnob<double>(value) || (findKnob(name).whole && whole != (V)trunc(v))) smartFail("%s cannot be %.20Lg, because a knob cannot hold this number", name, (long double)value);
+		}
+		turn(name, v);
 	}
 	const std::vector<std::shared_ptr<smartDetail::Knob>> &knobs() const { return allKnobs; }
 
@@ -1003,7 +1070,7 @@ public:
 		std::string all;
 		char number[40];
 		auto plain = [](const std::string &name) { if (name.find_first_of("\t\r\n") != std::string::npos) smartFail("a name with a tab or a new line cannot be saved"); return name; };
-		for (const auto &k : s.knobs) { snprintf(number, sizeof(number), "%.17g", k.value); all += "knob\t" + plain(k.name) + "\t" + number + "\n"; }
+		for (const auto &k : s.knobs) { snprintf(number, sizeof(number), k.value == trunc(k.value) && fabs(k.value) < 1e20 ? "%.0f" : "%.17g", k.value); all += "knob\t" + plain(k.name) + "\t" + number + "\n"; }
 		for (const auto &stage : s.stages) all += "stage\t" + plain(stage.name) + "\t" + (stage.on ? "on" : "off") + "\t" + plain(stage.version) + "\n";
 		FILE *file = fopen(path, "w");
 		if (file == NULL) smartFail("cannot write %s", path);
@@ -1034,7 +1101,10 @@ public:
 			char *rest = NULL;
 			if (words.size() == 3 && words[0] == "knob" && !words[2].empty())
 			{
-				s.knobs.push_back({words[1], strtod(words[2].c_str(), &rest)});
+				const double value = strtod(words[2].c_str(), &rest);
+				for (const auto &k : allKnobs)
+					if (k->name == words[1] && k->whole && !exactly(words[2], value)) smartFail("line %d of %s: %s cannot be %s, because a knob cannot hold this number exactly", number, path, words[1].c_str(), words[2].c_str());
+				s.knobs.push_back({words[1], value});
 				if (*rest == 0) continue;
 			}
 			else if (words.size() == 4 && words[0] == "stage" && (words[2] == "on" || words[2] == "off")) { s.stages.push_back({words[1], words[3], words[2] == "on"}); continue; }
@@ -1207,6 +1277,36 @@ private:
 	template <typename U> static void checkResizing(const char *name, smartResizing how)
 	{
 		if (!std::is_arithmetic<U>::value && how != smartNearest) smartFail("stage %s: only numbers can be resized smoothly. use smartNearest", name);
+	}
+	// is value the number that was written, up to its fraction? written as 12, 12.5 or 1.25e1. for knobs of whole numbers
+	static bool exactly(const std::string &written, double value)
+	{
+		const char *c = written.c_str();
+		if (*c == '-' || *c == '+') c++;
+		std::string digits;
+		for (; *c >= '0' && *c <= '9'; c++) digits += *c;
+		long point = (long)digits.size(); // how many digits are before the point
+		if (*c == '.') for (c++; *c >= '0' && *c <= '9'; c++) digits += *c;
+		if (digits.empty()) return false;
+		if (*c == 'e' || *c == 'E')
+		{
+			const char *power = c + 1, *first = power + (*power == '-' || *power == '+');
+			if (*first < '0' || *first > '9') return false;
+			char *end;
+			const long p = strtol(power, &end, 10);
+			point += p < -100000 ? -100000 : p > 100000 ? 100000 : p;
+			c = end;
+		}
+		if (*c != 0 || !(fabs(value) < INFINITY)) return false;
+		std::string whole = digits.substr(0, point < 0 ? 0 : (size_t)point);
+		const size_t first = whole.find_first_not_of('0');
+		whole = first == std::string::npos ? std::string() : whole.substr(first);
+		if (!whole.empty() && point > (long)digits.size()) whole.append((size_t)(point - (long)digits.size()), '0');
+		char number[400];
+		snprintf(number, sizeof(number), "%.0f", trunc(fabs(value)));
+		if ((whole.empty() ? std::string("0") : whole) == number) return true;
+		snprintf(number, sizeof(number), "%.17g", value); // how saveSettings() wrote large numbers until 0.3.2
+		return written == number;
 	}
 	smartDetail::Knob &findKnob(const std::string &name) const
 	{
