@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.2: memory that knows who owns it
+ *  SMART CUDA 0.3.3: memory that knows who owns it
  *
  *  smartOwn     the memory is freed automatically at the end of the scope
  *  smartKeep    the memory lives on until you clean it

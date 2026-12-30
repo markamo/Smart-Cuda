@@ -875,6 +875,216 @@ void testPeekInKernels()
 	}
 }
 
+// comparing must count and measure changes that float, or double for whole numbers, cannot show
+template <typename T> smartCompute addNumber(smartView<T> in, smartView<T, smartWrite> out, T number)
+{
+	const smartSize i = smartX();
+	if (i < out.size()) out[i] = (T)(in[i] + (i == 1 ? number : T(0)));
+}
+template <typename T> static void testExactChange(T start, T number, double expected)
+{
+	auto a = smartOwn<T>(4);
+	a = std::vector<T>(4, start);
+	smartPipeline<T> p;
+	p.add("out", addNumber<T>, T(0));
+	p.addVersion("out", "new", addNumber<T>, number);
+	const smartSettings before = p.settings();
+	p.run(a);
+	p.chooseVersion("out", "new");
+	const smartChange change = p.compare(before, "out");
+	if (change.different != 1 || change.count != 4 || change.largest != expected || fabs(change.average / (expected / 4) - 1) > 1e-12)
+		printf("%lld of %lld are different, the largest by %g, on average %g\n", (long long)change.different, (long long)change.count, change.largest, change.average);
+	CHECK(change.different == 1 && change.count == 4 && change.largest == expected && fabs(change.average / (expected / 4) - 1) <= 1e-12);
+	CHECK(change.difference.size() == 4 && change.difference.get(0) == 0);
+	CHECK(p.compare(p.settings(), "out").different == 0);
+}
+static void testExactChanges()
+{
+	const long long big = 1LL << 53;
+	testExactChange<long long>(big, 1, 1);
+	testExactChange<long long>(-big - 1, 1, 1);
+	testExactChange<unsigned long long>(~0ULL - 1, 1, 1);
+	testExactChange<double>(0, 1e-60, 1e-60);
+	testExactChange<double>(0, 1e60, 1e60);
+	testExactChange<double>(0, -1e60, 1e60);
+	testExactChange<float>(1, 0.5f, 0.5);
+	testExactChange<unsigned char>(250, 5, 5);
+}
+
+// a knob is what it was set to, or it is an error and stays as it was
+static void testExactKnobs()
+{
+	const long long big = 1LL << 53, most = 9223372036854775807LL;
+	smartPipeline<float> p;
+	CHECK_ERROR(p.knob("a", big + 1, 0, 1e16));
+	CHECK_ERROR(p.knob("a", most, 0, 1e19));
+	CHECK(p.knobs().empty());
+	auto large = p.knob("large", big, -1e19, 1e19);
+	CHECK(large.get() == big);
+	large = big * 512;
+	CHECK(large.get() == big * 512);
+	CHECK_ERROR(large = big + 1);
+	CHECK_ERROR(large = most);
+	CHECK_ERROR(p.turn("large", big + 1));
+	CHECK_ERROR(p.turn("large", 9223372036854775808.0));
+	CHECK(large.get() == big * 512);
+	large = -most - 1; // the lowest one is a power of 2
+	CHECK(large.get() == -most - 1);
+
+	auto count = p.knob("count", 1, -1e12, 1e12);
+	p.turn("count", 2147483647);
+	CHECK(count.get() == 2147483647);
+	for (double v : {2147483648.0, 1e11, -1e11}) CHECK_ERROR(p.turn("count", v));
+	CHECK(count.get() == 2147483647);
+	auto positive = p.knob("positive", 3u, -10, 1e12);
+	CHECK_ERROR(p.turn("positive", -1));
+	CHECK_ERROR(p.turn("positive", 4294967296.0));
+	p.turn("positive", 4294967295u);
+	CHECK(positive.get() == 4294967295u);
+	auto small = p.knob("small", 1.0f, 0, 1e300);
+	CHECK_ERROR(p.turn("small", 1e200));
+	CHECK(small.get() == 1);
+	auto yes = p.knob("yes", true, 0, 1);
+	yes = false;
+	CHECK(!yes.get());
+
+	// numbers of other types are checked before they are converted
+	count = 5; positive = 5; small = 1;
+	CHECK_ERROR(count = 4294967297LL);
+	CHECK_ERROR(count = 4294967301u + 0ULL + 4294967296ULL);
+	CHECK_ERROR(count = 3000000000u);
+	CHECK_ERROR(count = 1e11);
+	CHECK_ERROR(count = -1e11f);
+	CHECK_ERROR(count = NAN);
+	CHECK_ERROR(positive = -1);
+	CHECK_ERROR(positive = -1.0);
+	CHECK_ERROR(positive = 4294967296LL);
+	CHECK_ERROR(small = 1e200);
+	CHECK_ERROR(large = 9223372036854775808.0);
+	CHECK_ERROR(large = 9223372036854775807ULL);
+	CHECK_ERROR(count = large); // the value of another knob
+	CHECK(count.get() == 5 && positive.get() == 5 && small.get() == 1 && large.get() == -most - 1);
+	count = 7.9; positive = 8LL; small = 0.5;
+	CHECK(count.get() == 7 && positive.get() == 8 && small.get() == 0.5f);
+	count = positive;
+	CHECK(count.get() == 8);
+	yes = 2;
+	CHECK(yes.get());
+	yes = false;
+	count = 2147483647; positive = 4294967295u;
+
+	// whole numbers that somebody wrote into the file
+	auto real = p.knob("real", 1.0, 0, 1e30);
+	auto written = [&](const std::string &line) { FILE *f = fopen("test_knobs.txt", "w"); fputs((line + "\n").c_str(), f); fclose(f); p.loadSettings("test_knobs.txt"); };
+	for (const char *line : {"knob\tlarge\t9007199254740993", "knob\tlarge\t-9007199254740993", "knob\tlarge\t+009007199254740993", "knob\tcount\t4294967297", "knob\tpositive\t-1",
+		"knob\tlarge\t 9007199254740993", "knob\tlarge\t 5", "knob\tlarge\t5 ", "knob\tlarge\t9007199254740993.0", "knob\tlarge\t9007199254740993e0", "knob\tlarge\t9.007199254740993e15", "knob\tlarge\t90071992547409930E-1",
+		"knob\tlarge\t6.99999999999999999999", "knob\tlarge\t0x20000000000001", "knob\tlarge\tnan", "knob\tlarge\tinf", "knob\tlarge\t1e400", "knob\tlarge\t1e", "knob\tlarge\t.", "knob\tlarge\t-"}) CHECK_ERROR(written(line));
+	CHECK(large.get() == -most - 1 && count.get() == 2147483647 && positive.get() == 4294967295u);
+	written("knob\tlarge\t-009007199254740994");
+	CHECK(large.get() == -big - 2);
+	written("knob\tlarge\t0");
+	CHECK(large.get() == 0);
+	const std::pair<const char *, long long> spellings[] = {{"9007199254740994.0", big + 2}, {"9.007199254740994e15", big + 2}, {"+90071992547409940e-1", big + 2}, {"7.9", 7}, {"-7.9", -7}, {".5", 0}, {"5.", 5}, {"1e3", 1000}, {"12e-1", 1}, {"0e999999999999", 0},
+		{"9007199254740992.5", big}, {"1.152921504606847e+18", 1LL << 60}, {"-9.2233720368547758e+18", -most - 1}}; // the last two: as saved by 0.3.2
+	for (const auto &s : spellings) { large = 1; written(std::string("knob\tlarge\t") + s.first); if (large.get() != s.second) printf("%s is %lld\n", s.first, large.get()); CHECK(large.get() == s.second); }
+	large = 3;
+	if (sizeof(long double) > sizeof(double)) CHECK_ERROR(p.turn("large", 9007199254740993.0L));
+	if (std::numeric_limits<long double>::digits >= 64) // these differ from what fits only as long double
+	{
+		const long double edge = ldexpl(1, 63);
+		CHECK_ERROR(large = -edge - 1);
+		CHECK_ERROR(large = edge);
+		CHECK_ERROR(large = edge - 1); // it fits into the type, but not into the knob
+		CHECK_ERROR(large = 9007199254740993.0L);
+		CHECK_ERROR(p.turn("large", -edge - 1));
+		CHECK_ERROR(large = (long double)NAN);
+		CHECK(large.get() == 3);
+		large = -edge;
+		CHECK(large.get() == -most - 1);
+		large = -edge - 0.5L; // the fraction is left out
+		CHECK(large.get() == -most - 1);
+		p.turn("large", 9007199254740989.5L); // as double it would be ...990
+		CHECK(large.get() == big - 3);
+		large = 3;
+	}
+	auto open = p.knob("open", 1.0, -INFINITY, INFINITY);
+	auto openFloat = p.knob("open float", 1.0f, -INFINITY, INFINITY);
+	if (std::numeric_limits<long double>::max_exponent > 1024) // too large is not infinite
+	{
+		CHECK_ERROR(open = ldexpl(1, 1024));
+		CHECK_ERROR(p.turn("open", ldexpl(1, 1024)));
+	}
+	CHECK_ERROR(openFloat = 1e39);
+	CHECK(open.get() == 1 && openFloat.get() == 1);
+	open = (long double)INFINITY;
+	CHECK(open.get() == INFINITY);
+	open = 1;
+	CHECK_ERROR(p.turn("large", 1e30f));
+	CHECK(large.get() == 3);
+	p.turn("large", 9007199254740994.0L);
+	CHECK(large.get() == big + 2);
+	p.turn("real", 0.1L); // rounded, as always
+	p.turn("small", 0.5f);
+	CHECK(real.get() == 0.1 && small.get() == 0.5f);
+	for (long long v : {1LL << 60, -(1LL << 61), (1LL << 56) + 16, big - 1, 123456789012345680LL}) // all that a knob can hold survives a file
+	{
+		large = v;
+		p.saveSettings("test_knobs.txt");
+		large = 1;
+		p.loadSettings("test_knobs.txt");
+		CHECK(large.get() == v && real.get() == 0.1);
+	}
+	written("knob\treal\t9007199254740993"); // not a whole number for the program: the closest one
+	CHECK(real.get() == 9007199254740992.0);
+	large = -most - 1;
+
+	// they survive saving, and settings that do not fit change nothing
+	p.saveSettings("test_knobs.txt");
+	const smartSettings good = p.settings();
+	large = 5; count = 5; positive = 5;
+	p.loadSettings("test_knobs.txt");
+	CHECK(large.get() == -most - 1 && count.get() == 2147483647 && positive.get() == 4294967295u);
+	remove("test_knobs.txt");
+	smartSettings wrong = good;
+	wrong.knobs[0].value = 7;
+	wrong.knobs[1].value = 1e11;
+	CHECK_ERROR(p.useSettings(wrong));
+	CHECK(large.get() == -most - 1 && count.get() == 2147483647);
+}
+
+// two layers never get the same name, and what fails leaves nothing behind
+static void testLayerNames()
+{
+	auto a = smartOwn<float>(4);
+	a = {1, 2, 3, 4};
+	smartPipeline<float> p;
+	const std::string base(62, 'a');
+	for (int length : {50, 51, 63}) p.add(std::string(length, 'n').c_str(), addTo, 1.0f);
+	CHECK(p.size() == 3 && std::string(p.name(3)) == std::string(63, 'n'));
+	CHECK_ERROR(p.add((base + "12").c_str(), addTo, 1.0f));
+	CHECK_ERROR(p.add((base + "13").c_str(), addTo, 1.0f));
+	CHECK_ERROR(p.input<float>(std::string(64, 'i').c_str()));
+	CHECK(p.size() == 3);
+	p.add((base + "1").c_str(), addTo, 1.0f);
+	p.add((base + "2").c_str(), addTo, 1.0f);
+	CHECK(p.run(a).get(0) == 6 && p.layer((base + "1").c_str()).get(0) == 5 && p.layer((base + "2").c_str()).get(0) == 6);
+	p.useSettings(p.settings());
+
+	smartPipeline<float> s;
+	s.add("part 1", addTo, 1.0f);
+	const float before = s.run(a).get(0);
+	CHECK_ERROR(s.split("part", s.input(), 2));                                 // "part 1" is used
+	CHECK_ERROR(s.split(std::string(61, 'q').c_str(), s.input(), 12));          // too long from the 11th part on
+	CHECK(s.size() == 1 && s.hasRun() && s.layer(1).get(0) == before && s.run().get(0) == before);
+	const auto same = s.split(s.name(0), s.input(), 3);                         // the name moves while the parts are added
+	for (int i = 0; i < 3; i++) CHECK(std::string(s.name(2 + i)) == "input " + std::to_string(i) && same[i].index == 2 + i);
+	const auto parts = s.split(std::string(61, 'q').c_str(), s.input(), 2);
+	smartPipeline<float> t;
+	const auto halves = t.split(std::string(61, 'q').c_str(), t.input(), 2);
+	t.run(a);
+	CHECK(s.size() == 6 && parts.size() == 2 && t.size() == 2 && t.layer(halves[0]).get(1) == 2 && t.layer(halves[1]).get(0) == 3);
+}
+
 int main(int argc, char **argv)
 {
 	if (argc > 1) // leaves kept memory behind on purpose: the program must say so
@@ -884,7 +1094,7 @@ int main(int argc, char **argv)
 	}
 	try
 	{
-		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testViews(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testPipelineGraph(); testPipelineTuning(); testUnified(); testWithV02();
+		testOwn(); testKeep(); testBorrow(); testCopy(); testSlice(); testLiveOrSnapshot<smartDevice>(); testLiveOrSnapshot<smartHost>(); testLiveOrSnapshot<smartPinnedHost>(); testLiveOrSnapshot<smartUnified>(); testViews(); testPeekInKernels(); testKernels(); testLaunch(); testDevices(); testMeasure(); testPipeline(); testPipelineShapes(); testPipelineGraph(); testPipelineTuning(); testExactChanges(); testExactKnobs(); testLayerNames(); testUnified(); testWithV02();
 	}
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All v0.3 tests passed\n", failures);

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.2: sharing graphics memory with NVIDIA GPUs. Included by smartWindow.hpp, after OpenGL
+ *  SMART CUDA 0.3.3: sharing graphics memory with NVIDIA GPUs. Included by smartWindow.hpp, after OpenGL
  */
 
 #pragma once

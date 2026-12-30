@@ -1294,6 +1294,14 @@ namespace smartDetail
 		void drawLayer(Painter &to, int i, Rect r) { box(to, i, r); }
 	private:
 		static std::string cut(const std::string &s, int wide) { const int letters = wide / letterWide; return (int)s.size() <= letters ? s : letters < 3 ? std::string() : s.substr(0, letters - 2) + ".."; }
+		// a layer of another GPU has to be copied to the one that draws
+		template <typename U> static smartMemory<U> drawable(smartMemory<U> m)
+		{
+			if (m.size() == 0 || m.device() == smartCurrentDevice()) return m;
+			smartMemory<U> here;
+			here = m;
+			return here;
+		}
 		void box(Painter &to, int i, Rect b)
 		{
 			if (b.w < 6 || b.h < 6) return;
@@ -1307,8 +1315,8 @@ namespace smartDetail
 			const bool number = p.hasRun() && p.isNumber(i), picture = p.hasRun() && p.isPicture(i);
 			smartMemory<float> numbers;
 			smartMemory<uchar4> colors;
-			if (number) { auto m = p.numbers(i); swap(numbers, m); }
-			if (picture) { auto m = p.picture(i); swap(colors, m); }
+			if (number) { auto m = drawable(p.numbers(i)); swap(numbers, m); }
+			if (picture) { auto m = drawable(p.picture(i)); swap(colors, m); }
 			const smartSize shape[4] = {number ? numbers.sizeX() : colors.sizeX(), number ? numbers.sizeY() : colors.sizeY(), number ? numbers.sizeZ() : colors.sizeZ(), number ? numbers.sizeW() : colors.sizeW()};
 			if (number || picture)
 			{
@@ -1403,7 +1411,12 @@ class smartPanel
 	Land &soil(const char *what) { if (!land) smartFail("%s needs a terrain first: page[0].terrain(heights).%s", what, what); return *land; }
 	template <typename M> static Numbers partOf(const Land &l, M &&data, const char *what)
 	{
-		if (data.sizeX() != l.nx || data.sizeY() != l.ny) smartFail("%s needs %lld x %lld elements, like the terrain, not %lld x %lld", what, l.nx, l.ny, data.sizeX(), data.sizeY());
+		if constexpr (smartDetail::IsVector<typename std::decay<M>::type>::value) // it has no shape
+		{
+			if ((smartSize)data.size() != l.nx * l.ny) smartFail("%s needs %lld x %lld elements, like the terrain, not %lld", what, l.nx, l.ny, (smartSize)data.size());
+		}
+		else if (data.sizeX() != l.nx || data.sizeY() != l.ny || data.size() != l.nx * l.ny)
+			smartFail("%s needs %lld x %lld elements, like the terrain, not %lld x %lld x %lld", what, l.nx, l.ny, data.sizeX(), data.sizeY(), data.sizeZ() * data.sizeW());
 		return Numbers(std::forward<M>(data));
 	}
 	bool pictured = false; // only finished pictures: no axes
@@ -1454,7 +1467,7 @@ class smartPanel
 		int slot = 0;
 		for (Layer &l : layers)
 		{
-			if (l.name == called && l.kind == kind && l.drawn) { l.drawn = false; l.measure = nullptr; l.draw = nullptr; l.value = nullptr; l.follow.clear(); newest = (int)(&l - layers.data()); return l; }
+			if (renewed >= 0 ? &l == &layers[renewed] : l.name == called && l.kind == kind && l.drawn) { l.drawn = false; l.measure = nullptr; l.draw = nullptr; l.value = nullptr; l.follow.clear(); newest = (int)(&l - layers.data()); return l; }
 			if (l.kind <= smartDetail::histogramLayer && l.slot >= slot) slot = l.slot + 1;
 		}
 		Layer fresh;
@@ -1493,8 +1506,15 @@ class smartPanel
 	}
 	int partNamed(const std::string &name) const { return !land ? -1 : name == "water" ? smartDetail::waterPart : name == "groundwater" ? smartDetail::wetPart : name == "paint" ? smartDetail::colorPart : -1; }
 	bool has(const std::string &name) const { for (const Layer &l : layers) if (l.name == name) return true; return partNamed(name) >= 0; }
-	int newest = -1; // the layer of the last call
+	int newest = -1;  // the layer of the last call
+	int renewed = -1; // the layer that update() makes again
 	static void sameSize(smartSize a, smartSize b, const char *what) { if (a != b) smartFail("%s: %lld and %lld elements do not fit together", what, a, b); }
+	template <typename A, typename B> static void sameShape(const A &a, const B &b, const char *what) // a vector has no shape, only a size
+	{
+		if constexpr (smartDetail::IsVector<A>::value || smartDetail::IsVector<B>::value) sameSize((smartSize)a.size(), (smartSize)b.size(), what);
+		else if (a.sizeX() != b.sizeX() || a.sizeY() != b.sizeY() || a.sizeZ() != b.sizeZ() || a.sizeW() != b.sizeW())
+			smartFail("%s: %lld x %lld x %lld and %lld x %lld x %lld elements do not fit together", what, a.sizeX(), a.sizeY(), a.sizeZ() * a.sizeW(), b.sizeX(), b.sizeY(), b.sizeZ() * b.sizeW());
+	}
 
 	template <typename M> void addMap(M &&data, const char *name, const char *usual, smartDetail::LayerKind kind, smartAxis along, smartColors colors, float low, float high, int levels, bool smooth)
 	{
@@ -2255,7 +2275,7 @@ public:
 	template <typename M, typename = smartDetail::NeedsData<M>>
 	smartPanel &surface(M &&data, float level = NAN, const char *name = "") { addSurface(std::forward<M>(data), level, std::make_shared<Numbers>(), name); return again<M>([this, level](const char *n, auto &&a) { this->surface(std::move(a), level, n); }); }
 	template <typename M, typename V, typename = smartDetail::NeedsData<M>, typename = smartDetail::NeedsData<V>>
-	smartPanel &surface(M &&data, float level, V &&colors, const char *name = "") { addSurface(std::forward<M>(data), level, std::make_shared<Numbers>(std::forward<V>(colors)), name); return again<M, V>([this, level](const char *n, auto &&a, auto &&b) { this->surface(std::move(a), level, std::move(b), n); }); }
+	smartPanel &surface(M &&data, float level, V &&colors, const char *name = "") { sameShape(data, colors, "a surface and its colors"); addSurface(std::forward<M>(data), level, std::make_shared<Numbers>(std::forward<V>(colors)), name); return again<M, V>([this, level](const char *n, auto &&a, auto &&b) { this->surface(std::move(a), level, std::move(b), n); }); }
 
 	// ---- flows. u, v (and w) are how fast it goes in x, y (and z). 2D also on top of an image, 3D together with surface(), mesh() and balls()
 
@@ -2263,6 +2283,7 @@ public:
 	template <typename U, typename V, typename = smartDetail::NeedsData<U>, typename = smartDetail::NeedsData<V>>
 	smartPanel &streamlines(U &&u, V &&v, const char *name = "")
 	{
+		sameShape(u, v, "the directions of a flow");
 		const smartDetail::Field field = {u.sizeX(), u.sizeY(), u.sizeZ()};
 		addFlow(false, field, Numbers(std::forward<U>(u)), Numbers(std::forward<V>(v)), Numbers(), name, 0);
 		return again<U, V>([this](const char *n, auto &&a, auto &&b) { this->streamlines(std::move(a), std::move(b), n); });
@@ -2271,6 +2292,8 @@ public:
 	smartPanel &streamlines(U &&u, V &&v, W &&w, const char *name = "", int lines = 500)
 	{
 		if (lines < 1) smartFail("a flow needs at least one line");
+		sameShape(u, v, "the directions of a flow");
+		sameShape(u, w, "the directions of a flow");
 		const smartDetail::Field field = {u.sizeX(), u.sizeY(), u.sizeZ()};
 		addFlow(false, field, Numbers(std::forward<U>(u)), Numbers(std::forward<V>(v)), Numbers(std::forward<W>(w)), name, lines);
 		return again<U, V, W>([this, lines](const char *n, auto &&a, auto &&b, auto &&c) { this->streamlines(std::move(a), std::move(b), std::move(c), n, lines); });
@@ -2279,6 +2302,7 @@ public:
 	template <typename U, typename V, typename = smartDetail::NeedsData<U>, typename = smartDetail::NeedsData<V>>
 	smartPanel &arrows(U &&u, V &&v, const char *name = "")
 	{
+		sameShape(u, v, "the directions of a flow");
 		const smartDetail::Field field = {u.sizeX(), u.sizeY(), u.sizeZ()};
 		addFlow(true, field, Numbers(std::forward<U>(u)), Numbers(std::forward<V>(v)), Numbers(), name, 0);
 		return again<U, V>([this](const char *n, auto &&a, auto &&b) { this->arrows(std::move(a), std::move(b), n); });
@@ -2287,6 +2311,8 @@ public:
 	smartPanel &arrows(U &&u, V &&v, W &&w, const char *name = "", int across = 12)
 	{
 		if (across < 1 || across > 200) smartFail("1 to 200 arrows fit next to each other, not %d", across);
+		sameShape(u, v, "the directions of a flow");
+		sameShape(u, w, "the directions of a flow");
 		const smartDetail::Field field = {u.sizeX(), u.sizeY(), u.sizeZ()};
 		addFlow(true, field, Numbers(std::forward<U>(u)), Numbers(std::forward<V>(v)), Numbers(std::forward<W>(w)), name, across);
 		return again<U, V, W>([this, across](const char *n, auto &&a, auto &&b, auto &&c) { this->arrows(std::move(a), std::move(b), std::move(c), n, across); });
@@ -2370,24 +2396,37 @@ public:
 	// ---- new data for a layer that is here already. its looks stay
 
 	// the arrays as in the call that made the layer, and of the same types: line(x, y, "error") needs update("error", x, y).
-	// without a name, layers are called "line", "image", "points" and so on
+	// without a name, layers are called "line", "image", "points" and so on.
+	// a band and its line can have one name: then the arrays say which one is meant. of several that fit, it is the first
 	template <typename... D, typename = typename std::enable_if<(sizeof...(D) > 0)>::type, typename = std::tuple<smartDetail::NeedsData<D>...>>
 	smartPanel &update(const std::string &name, D &&... data)
 	{
 		typedef std::tuple<typename std::decay<D>::type...> Arrays;
-		for (Layer &l : layers)
+		int which = -1;
+		for (int i = 0; i < (int)layers.size(); i++)
 		{
-			if (l.name != name) continue;
+			if (layers[i].name != name) continue;
+			const bool fits = layers[i].renew && layers[i].types == &smartDetail::TypeOf<Arrays>::tag;
+			if (which < 0 || fits) which = i;
+			if (fits) break;
+		}
+		if (which >= 0)
+		{
+			Layer &l = layers[which];
 			if (!l.renew) smartFail("the layer \"%s\" has no arrays to update", name.c_str());
 			if (l.types != &smartDetail::TypeOf<Arrays>::tag) smartFail("update(\"%s\", ...) needs as many arrays as the call that made it, and of the same types", name.c_str());
 			Arrays arrays(given(std::forward<D>(data))...);
 			const auto renew = l.renew; // it replaces itself
+			const bool drawn = l.drawn;
 			l.drawn = true;
-			(*renew)(&arrays);
+			renewed = which;
+			try { (*renew)(&arrays); }
+			catch (...) { renewed = -1; layers[which].drawn = drawn; throw; } // it is checked before anything changes
+			renewed = -1;
 			return *this;
 		}
 		if constexpr (sizeof...(D) == 1 && (smartDetail::HasNumbers<typename std::decay<D>::type>::value && ...))
-			if (partNamed(name) >= 0) { land->parts[partNamed(name)] = Numbers(given(std::forward<D>(data))...); return *this; }
+			if (partNamed(name) >= 0) { land->parts[partNamed(name)] = partOf(*land, given(std::forward<D>(data))..., name.c_str()); return *this; }
 		smartFail("this panel has no layer \"%s\"", name.c_str());
 	}
 

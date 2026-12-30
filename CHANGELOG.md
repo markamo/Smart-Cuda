@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.3 (29 December 2026)
+
+Fixes after a review of 0.3.2 by Codex. Tested on Linux with GCC and CUDA 12.0, on two GPUs. Not yet run on Windows. For macOS, the tests of the page and of films were only compiled.
+
+- Fixed: `bench.check` said that some different whole numbers are the same, such as 2^53 and 2^53 + 1, or -1 and 4294967295u. They are compared exactly now, also with a tolerance, and also with `double` and `long double`.
+- Fixed: `p.compare` missed such changes too, and gave 0 or infinity as the size of very small or very large changes of `double` and `long double` layers.
+- Fixed: a knob for whole numbers could silently become another number above 2^53, or outside of its type, also with `knob = value` and `p.loadSettings`. This is an error now, and the knob stays as it was.
+- Fixed: two long names of layers could become the same one. The name of a layer can have 63 bytes at most, with a warning above 50.
+- Fixed: a `split` that failed left some of its parts in the pipeline.
+- Fixed: `smartSave(p, "a.png")` and `page[0].pipeline(p)` did not work for a pipeline on several GPUs.
+- Fixed: `page.update("water", data)`, also for groundwater and paint, and the directions of `arrows` and `streamlines`, took data of another shape. So did the colors of a `surface`.
+- Fixed: `smartRecording` read files with a damaged header.
+- Fixed: `smartFilm` changed what a program does with SIGPIPE, also in its other threads.
+- `page.update("name", ...)` finds the right layer if several have one name, such as a band and its line.
+- Known limits, as in 0.3.2: a knob without limits can still become infinite, from `1e400` in a settings file or if it is made with a `long double` that is too large for `double`. `p.turn` with a `long double` too small for `double` turns a `bool` knob off.
+
 ## 0.3.2 (29 December 2026)
 
 Tested on Linux with GCC and CUDA 12.0. Not yet tested on Windows. First published with only the fix, and again later on the same day with everything below.

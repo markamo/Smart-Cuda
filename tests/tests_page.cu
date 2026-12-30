@@ -1,7 +1,14 @@
 // Tests for smartPage: what is drawn where, moving and zooming, keys, and errors. Without a window, on the GPU and on the CPU
 #include "smartCuda_lib/smartCuda_page.h"
 #include <array>
+#include <atomic>
 #include <map>
+#include <thread>
+#ifndef _WIN32
+#include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 static int failures = 0;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { failures++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
@@ -704,6 +711,227 @@ void testMouse()
 	CHECK(!page[0].mouse(i, j));                  // it was pressed somewhere else
 }
 
+// what does not fit is refused, and the picture stays as it was
+void testShapes()
+{
+	auto fails = [](auto what) { try { what(); return false; } catch (const smartError &) { return true; } };
+	const int w = 14, h = 20;
+	auto ground = smartOwn<float>(w, h), water = smartOwn<float>(w, h), turned = smartOwn<float>(h, w), small = smartOwn<float>(w, h / 2), flat = smartOwn<float>(w * h), deep = smartOwn<float>(w, h, 2);
+	smartFor2D(i, j, w, h, ground, water) { ground(i, j) = 0.1f * i + 0.05f * j; water(i, j) = 1.2f; };
+	smartFor(i, w * h, turned) { turned[i] = 3; };
+	smartPage land;
+	land[0].terrain(ground).water(water).groundwater(water).paint(ground);
+	const Picture before(land, 300, 240);
+	for (const char *name : {"water", "groundwater", "paint"})
+	{
+		CHECK(fails([&] { land.update(name, turned); }));
+		CHECK(fails([&] { land.update(name, small); }));
+		CHECK(fails([&] { land.update(name, deep); }));
+		CHECK(fails([&] { land.update(name, std::vector<float>(5)); }));
+	}
+	CHECK(fails([&] { land[0].water(turned); }) && fails([&] { land[0].water(deep); }));
+	CHECK(Picture(land, 300, 240) == before);
+	land.update("water", std::vector<float>(w * h, 1.2f)); // a vector has no shape: its size must fit
+	CHECK(Picture(land, 300, 240) == before);
+	land.update("water", ground);
+	CHECK(!(Picture(land, 300, 240) == before));
+
+	auto u = smartOwn<float>(w, h), v = smartOwn<float>(w, h);
+	smartFor(i, w * h, u, v) { u[i] = 1; v[i] = 0.5f; };
+	smartPage flow(2, 1);
+	CHECK(fails([&] { flow[0].arrows(u, turned); }) && fails([&] { flow[0].streamlines(u, turned); }) && fails([&] { flow[0].streamlines(u, flat); }));
+	flow[0].arrows(u, v, "arrows");
+	flow[1].image(ground).streamlines(u, v, "lines");
+	const Picture still(flow, 500, 300);
+	CHECK(fails([&] { flow.update("arrows", u, turned); }) && fails([&] { flow.update("lines", turned, v); }));
+	CHECK(Picture(flow, 500, 300) == still);
+	auto a = smartOwn<float>(4, 6, 8), b = smartOwn<float>(8, 6, 4);
+	smartFor(i, 192, a, b) { a[i] = 1; b[i] = 1; };
+	smartPage solid;
+	CHECK(fails([&] { solid[0].arrows(a, a, b); }) && fails([&] { solid[0].streamlines(a, b, a); }) && fails([&] { solid[0].surface(a, 0.5f, b); }));
+	solid[0].arrows(a, a, a);
+}
+
+// layers with one name: the types of the arrays say which one is meant
+void testSharedNames()
+{
+	const std::vector<float> x = {1, 2, 3}, y = {2, 4, 6}, z = {6, 1, 3}, low = {1, 1, 1};
+	for (int order = 0; order < 2; order++)
+	{
+		auto declare = [&](smartPage &page, const std::vector<float> &line, const std::vector<float> &high) {
+			page[0].rangeX(0, 4).rangeY(0, 8);
+			if (order == 0) page[0].band(x, low, high, "range").line(x, line, "range");
+			else page[0].line(x, line, "range").band(x, low, high, "range");
+		};
+		smartPage page, lineMoved, bothMoved;
+		declare(page, y, y); declare(lineMoved, z, y); declare(bothMoved, z, z);
+		const Picture first(page, 400, 300);
+		page.update("range", x, z);
+		CHECK(Picture(page, 400, 300) == Picture(lineMoved, 400, 300) && !(Picture(page, 400, 300) == first));
+		page.update("range", x, low, z);
+		CHECK(Picture(page, 400, 300) == Picture(bothMoved, 400, 300));
+		bool failed = false;
+		try { page.update("range", x); } catch (const smartError &) { failed = true; }
+		CHECK(failed && Picture(page, 400, 300) == Picture(bothMoved, 400, 300));
+	}
+	// also two of the same kind, which only differ in their arrays
+	auto dots = [&](smartPage &page, const std::vector<float> &colored) { page[0].rangeX(0, 4).rangeY(0, 8).scatter(x, y, "dots").scatter(x, colored, low, "dots"); };
+	smartPage page, moved;
+	dots(page, low); dots(moved, z);
+	page.draw(400, 300);
+	page.update("dots", x, z, low);
+	CHECK(Picture(page, 400, 300) == Picture(moved, 400, 300));
+}
+
+#ifndef _WIN32
+// a film never changes what the program does with SIGPIPE, also if ffmpeg stops, and with several films at the same time
+static std::atomic<int> pipes(0);
+static void onPipe(int) { pipes++; }
+static bool sameAction(const struct sigaction &a, const struct sigaction &b)
+{
+	bool equal = a.sa_handler == b.sa_handler && (a.sa_flags & (SA_RESTART | SA_NODEFER | SA_SIGINFO | SA_RESETHAND)) == (b.sa_flags & (SA_RESTART | SA_NODEFER | SA_SIGINFO | SA_RESETHAND));
+	for (int s = 1; s < 32; s++) equal = equal && sigismember(&a.sa_mask, s) == sigismember(&b.sa_mask, s);
+	return equal;
+}
+void testFilmSignals()
+{
+	if (system("ffmpeg -version > /dev/null 2>&1") != 0) return;
+	char folder[] = "/tmp/smartFilmXXXXXX";
+	if (mkdtemp(folder) == NULL) { CHECK(false); return; }
+	struct sigaction mine = {}, old = {}, now = {};
+	mine.sa_handler = onPipe;
+	sigemptyset(&mine.sa_mask);
+	sigaddset(&mine.sa_mask, SIGUSR1);
+	sigaction(SIGPIPE, &mine, &old);
+	sigset_t masked, maskedNow;
+	pthread_sigmask(SIG_SETMASK, NULL, &masked);
+	auto film = [&](const std::string &name, int pictures) {
+		try
+		{
+			smartFilm f(std::string(folder) + name, 256, 256, 10);
+			auto picture = smartOwn<uchar4, smartHost>(256, 256);
+			for (int k = 0; k < pictures; k++) f.add(picture);
+			f.finish();
+			return true;
+		}
+		catch (const smartError &) { return false; }
+	};
+	auto unchanged = [&] { sigaction(SIGPIPE, NULL, &now); return sameAction(mine, now); };
+	CHECK(film("/a.mp4", 3) && unchanged());
+	CHECK(!film("/no/such.mp4", 200) && unchanged() && pipes == 0);
+	std::atomic<int> good(0), wrong(0);
+	std::vector<std::thread> all;
+	for (int t = 0; t < 4; t++) all.emplace_back([&, t] { for (int k = 0; k < 3; k++) { if (t % 2 == 0) good += film("/" + std::to_string(t) + ".mp4", 5); else good += !film("/no/such.mp4", 200); wrong += !unchanged(); } });
+	for (int k = 0; k < 200; k++) { wrong += !unchanged(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+	for (auto &t : all) t.join();
+	CHECK(good == 12 && wrong == 0 && pipes == 0 && unchanged());
+	pthread_sigmask(SIG_SETMASK, NULL, &maskedNow);
+	CHECK(sigismember(&masked, SIGPIPE) == sigismember(&maskedNow, SIGPIPE));
+	raise(SIGPIPE); // still arrives at the program
+	CHECK(pipes == 1);
+
+	// one that was waiting already stays
+	sigset_t pipe, waiting;
+	sigemptyset(&pipe);
+	sigaddset(&pipe, SIGPIPE);
+	pthread_sigmask(SIG_BLOCK, &pipe, NULL);
+	raise(SIGPIPE);
+	CHECK(!film("/no/such.mp4", 200));
+	sigpending(&waiting);
+	CHECK(sigismember(&waiting, SIGPIPE) == 1 && pipes == 1);
+	pthread_sigmask(SIG_SETMASK, &masked, NULL);
+	CHECK(pipes == 2);
+	sigaction(SIGPIPE, &old, NULL);
+	for (const char *name : {"/a.mp4", "/0.mp4", "/2.mp4"}) remove((std::string(folder) + name).c_str());
+	CHECK(remove(folder) == 0);
+}
+
+// signals that are not from a broken pipe arrive, also while a film is written and closed. a script takes the place of ffmpeg
+static void onPipeWithInfo(int, siginfo_t *, void *) { pipes++; }
+void testOtherSignals()
+{
+	char name[] = "/tmp/smartFilmXXXXXX";
+	if (mkdtemp(name) == NULL) { CHECK(false); return; }
+	const std::string folder = name, program = folder + "/ffmpeg", closed = folder + "/closed", path = getenv("PATH") != NULL ? getenv("PATH") : "";
+	FILE *f = fopen(program.c_str(), "w");
+	fprintf(f, "#!/bin/sh\n[ \"$1\" = -version ] && exit 0\ncat > /dev/null\n: > '%s'\nsleep 0.4\n", closed.c_str());
+	fclose(f);
+	chmod(program.c_str(), 0700);
+	setenv("PATH", (folder + ":" + path).c_str(), 1);
+	struct sigaction mine = {}, old = {};
+	mine.sa_sigaction = onPipeWithInfo;
+	mine.sa_flags = SA_SIGINFO | SA_RESTART;
+	sigemptyset(&mine.sa_mask);
+	sigaction(SIGPIPE, &mine, &old);
+	const pthread_t self = pthread_self();
+	pipes = 0;
+	{
+		smartFilm film(folder + "/a.mp4", 512, 512);
+		auto picture = smartOwn<uchar4, smartHost>(512, 512);
+		film.add(picture);
+		std::atomic<bool> done(false);
+		int sent = 0, arrived = 0;
+		std::thread other([&] {
+			for (; sent < 40; sent++) // one after the other, because two of them at once are one
+			{
+				const int before = pipes;
+				pthread_kill(self, SIGPIPE);
+				for (int wait = 0; wait < 500 && pipes == before; wait++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				arrived += pipes == before + 1;
+			}
+			done = true;
+		});
+		while (!done) film.add(picture);
+		other.join();
+		CHECK(sent == 40 && arrived == 40);
+		pipes = 0;
+		std::thread late([&] { for (int wait = 0; wait < 5000 && access(closed.c_str(), F_OK) != 0; wait++) std::this_thread::sleep_for(std::chrono::milliseconds(1)); pthread_kill(self, SIGPIPE); });
+		film.finish(); // waits for the program, which takes a moment to end
+		late.join();
+		CHECK(pipes == 1);
+	}
+	sigaction(SIGPIPE, &old, NULL);
+	setenv("PATH", path.c_str(), 1);
+	remove(program.c_str()); remove(closed.c_str());
+	CHECK(remove(folder.c_str()) == 0);
+}
+#endif
+
+// layers on several GPUs are drawn like those on one
+template <typename T> smartCompute twiceOf(smartView<T> in, smartView<T, smartWrite> out) { const smartSize i = smartX(), j = smartY(), k = smartZ(); if (i < out.sizeX() && j < out.sizeY() && k < out.sizeZ()) out(i, j, k) = in(i, j, k) * 2; }
+smartCompute toColors(smartView<float> in, smartView<uchar4, smartWrite> out) { const smartSize i = smartX(), j = smartY(); if (i < out.sizeX() && j < out.sizeY()) out(i, j) = make_uchar4((unsigned char)(in(i, j)), 40, 200, 255); }
+void testPicturesOfSeveralGpus()
+{
+	if (smartDeviceCount() < 2) { printf("one GPU: pictures of several are not tested\n"); return; }
+	// the pixels with colors, without the text, because the times are different
+	auto colored = [](const Picture &p) { std::vector<int> c; for (uchar4 v : p.pixels) { const int most = v.x > v.y ? (v.x > v.z ? v.x : v.z) : (v.y > v.z ? v.y : v.z), least = v.x < v.y ? (v.x < v.z ? v.x : v.z) : (v.y < v.z ? v.y : v.z); c.push_back(most - least > 60 ? v.x + 256 * v.y + 65536 * v.z : 0); } return c; };
+	for (int s = 0; s < 3; s++)
+	{
+		std::vector<int> pictures[2];
+		for (int devices = 1; devices <= 2; devices++)
+		{
+			auto a = s == 0 ? smartOwn<float>(32, 32) : s == 1 ? smartOwn<float>(200) : smartOwn<float>(12, 10, 4);
+			smartFor(i, a.size(), a) { a[i] = (float)(i % 37); };
+			smartPipeline<float> p;
+			p.add("a", twiceOf<float>);
+			auto b = p.add("b", twiceOf<float>);
+			if (s == 0) p.add("colors", toColors, b);
+			if (devices == 2) { p.useDevice("b", 1); if (s == 0) p.useDevice("colors", 1); }
+			p.run(a);
+			smartPage page;
+			page[0].pipeline(p);
+			pictures[devices - 1] = colored(Picture(page, 900, 400));
+			smartSave(p, "several_gpus.png", 900, 400);
+			smartSave(page, "several_gpus.png", 900, 400);
+			CHECK(p.layer(2).device() == devices - 1 && smartCurrentDevice() == 0);
+		}
+		size_t drawn = 0;
+		for (int c : pictures[0]) drawn += c != 0;
+		CHECK(drawn > 500 && pictures[0] == pictures[1]);
+	}
+	remove("several_gpus.png");
+}
+
 int main()
 try
 {
@@ -719,8 +947,15 @@ try
 	testUpdate();
 	testCovered();
 	testAreas();
+	testShapes();
+	testSharedNames();
 	testFilm();
+#ifndef _WIN32
+	testFilmSignals();
+	testOtherSignals();
+#endif
 	testPipelinePictures();
+	testPicturesOfSeveralGpus();
 	testMouse();
 	testOther();
 	smartWait();

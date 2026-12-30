@@ -366,7 +366,7 @@ Charts, maps and 3D views next to each other. `page[0]` is the panel at the top 
 | `smartSave(page, "a.png", w, h)` | as a picture |
 | `page.draw(w, h)` | the picture as `smartMemory<uchar4>`. It belongs to the page |
 | `page.update(now, next)` | exchanges two arrays of the same shape, like `swap`. Layers that show one of them, or a slice of it, show the other |
-| `page.update("name", arrays...)`, `page[0].update("name", arrays...)` | new data for a layer, with as many arrays as in the call that made it, and of the same types. Also `"water"`, `"groundwater"` and `"paint"` of a terrain |
+| `page.update("name", arrays...)`, `page[0].update("name", arrays...)` | new data for a layer, with as many arrays as in the call that made it, and of the same types. If several layers of a panel have this name, such as a band and its line, it is the first with such arrays. Also `"water"`, `"groundwater"` and `"paint"` of a terrain |
 | `page[0].mouse(i, j)`, `page[0].mouse(i, j, -1)` | true while the left button is held in this panel, or always, with the element under the mouse. With `double`, the place in a chart |
 | `page.explore(volume, level, low, high)` | three slices and a 3D view, on the first 4 panels |
 | `page.choose(x, y, z)`, `chosenX()`... | the point where all slices meet |
@@ -459,7 +459,7 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 ## Pipelines
 
 ### `smartPipeline<T> p;`
-`T` is the type of the first input, `float` if you leave it out. Other layers can have any type.
+`T` is the type of the first input, `float` if you leave it out. Other layers can have any type. The name of a layer must be unique in its pipeline, and have 63 bytes at most: 63 letters, or fewer with letters such as ä. Above 50 there is a warning.
 
 | Call | |
 |---|---|
@@ -473,7 +473,7 @@ Names a part of the program in NVIDIA Nsight, until the end of the scope. `smart
 | `layer(l)`, `layer<U>("name")`, `layer(i)` | the output of a stage. 0 is the first input. Without `<U>`, the type is `T` |
 | `enable("name", false)` | switches a stage off: it passes its first input on. `enabled(i)` asks. Not for a stage with a shape of its own, or that changes the type: `canDisable(i)` |
 | `useDevice(gpu)`, `useDevice("name", gpu)` | the GPU for all stages, or for one. Else they run where the first input is |
-| `knob("name", start, low, high, step)` | a number that can change between runs, a `smartKnob`. Give it to `add`, or use it in a function. `knob = 5` or `turn("name", 5)`. Outside of the range is an error |
+| `knob("name", start, low, high, step)` | a number that can change between runs, a `smartKnob`. Give it to `add`, or use it in a function. `knob = 5` or `turn("name", 5)`. Outside of the range is an error, and also what its type cannot hold: a knob for whole numbers holds them exactly up to 2^53 |
 | `addVersion("stage", "version", kernel, layers..., arguments...)` | another kernel or function for a stage, with the same type of output. Without layers it reads the same one |
 | `chooseVersion("stage", "version")`, `chooseVersion("stage", 1)` | which version runs. 0 is the first, with the name of the stage |
 | `settings()`, `useSettings(settings)` | all knobs, versions, and what is switched off, as a small `smartSettings`. `useSettings` changes nothing if it fails |

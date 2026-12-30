@@ -114,9 +114,72 @@ static void testBenchmark()
 	CHECK(!counted.check(x, z, 1e30)); // another size
 }
 
+// a difference that a conversion to double would hide must not pass
+template <typename T, typename U> static bool same(smartBenchmark &bench, T a, U b, double tolerance = 0)
+{
+	auto x = smartOwn<T>(3);
+	auto y = smartOwn<U>(3);
+	x = std::vector<T>{T(1), a, T(1)};
+	y = std::vector<U>{U(1), b, U(1)};
+	const bool one = bench.check(x, y, tolerance), other = bench.check(y, x, tolerance);
+	CHECK(one == other); // in both orders
+	return one;
+}
+static void testExactChecks()
+{
+	const long long big = 1LL << 53, lowest = (-9223372036854775807LL - 1);
+	const unsigned long long highest = ~0ULL;
+	smartBenchmark bench("exact", 1, 1);
+	bench.add("nothing", [] {});
+	bench.run();
+	CHECK(same(bench, big + 1, big + 1) && same(bench, -1, -1) && same(bench, 7, 7u) && same(bench, lowest, lowest) && same(bench, highest, highest));
+	CHECK(bench.passed());
+	CHECK(!same(bench, big, big + 1) && same(bench, big, big + 1, 1));
+	CHECK(!bench.passed());
+	CHECK(!same(bench, big, big * 2 + 1, (double)big) && same(bench, big, big * 2, (double)big)); // the tolerance is exact too
+	CHECK(!same(bench, -1, 4294967295u) && !same(bench, -1, 4294967295u, 4294967295.0) && same(bench, -1, 4294967295u, 4294967296.0));
+	CHECK(!same(bench, -1LL, highest) && !same(bench, -1LL, highest, 1e19) && same(bench, -1LL, highest, 1e20));
+	CHECK(!same(bench, lowest, highest) && !same(bench, lowest, 9223372036854775807LL, 1e18));
+	CHECK(!same(bench, (signed char)-1, (unsigned char)255, 255) && same(bench, (signed char)-1, (unsigned char)255, 256));
+	CHECK(!same(bench, big + 1, (double)big) && same(bench, big + 1, (double)big, 1) && same(bench, big, (double)big)); // whole numbers and others
+	CHECK(!same(bench, 3, 3.25f) && same(bench, 3, 3.25f, 0.25) && !same(bench, 3, NAN, 1e30));
+	const double two64 = 18446744073709551616.0;
+	CHECK(!same(bench, highest, two64) && same(bench, highest, two64, 1) && !same(bench, highest, two64, 0.999) && !same(bench, highest, (float)two64));
+	CHECK(!same(bench, big + 1, (double)big - 1, 1) && same(bench, big + 1, (double)big - 1, 2));
+	CHECK(!same(bench, big + 1, 0.0, (double)big) && same(bench, big + 1, 0.0, (double)big + 2));
+	CHECK(!same(bench, -2LL, highest, two64) && same(bench, -2LL, highest, two64 + 4096) && same(bench, -1LL, highest, two64)); // 2^64 + 1, and 2^64
+	CHECK(!same(bench, lowest, highest, two64 * 1.5 - 4096) && same(bench, lowest, highest, two64 * 1.5));
+	CHECK(!same(bench, 9223372036854775807LL, two64 / 2) && same(bench, 9223372036854775807LL, two64 / 2, 1) && same(bench, lowest, -two64 / 2));
+	CHECK(!same(bench, highest, 1e30) && !same(bench, highest, -1e30, 1e30) && same(bench, highest, 1e30, 1e30));
+	CHECK(!same(bench, 1.0, 1e-30, 1.0 - 1e-16) && same(bench, 1.0, 1e-30, 1.0) && !same(bench, 1.0, -1e-30, 1.0)); // 1 + 1e-30 is more than 1
+	const double most = 1.7976931348623157e308;
+	CHECK(same(bench, 1e308, 0.0, 1e308) && same(bench, -1e308, 0.0, 1e308) && same(bench, most, 0.0, most) && same(bench, most, most / 4, most) && same(bench, most, 0LL, most));
+	CHECK(same(bench, most, 1LL, most) && !same(bench, most, -1LL, most) && !same(bench, -most, 1LL, most) && same(bench, most / 2, -most / 2, most) && !same(bench, 1e308, 0.0, 9.9e307));
+	if (sizeof(long double) > sizeof(double)) // on the CPU only
+	{
+		auto x = smartOwn<long double, smartHost>(1), y = smartOwn<long double, smartHost>(1);
+		x(0) = 1; y(0) = 1 + ldexpl(1, -60);
+		CHECK(!bench.check(x, y) && bench.check(x, y, ldexp(1.0, -60)) && bench.check(x, x));
+		x(0) = ldexpl(1, 5000); y(0) = ldexpl(1, 5001);
+		CHECK(!bench.check(x, y) && bench.check(x, x));
+		x(0) = ldexpl(1, -5000); y(0) = 0;
+		CHECK(!bench.check(x, y) && bench.check(x, y, 1e-300));
+		// what long double has and double does not must also count together with a tolerance
+		auto both = [&](long double a, long double b, double tolerance) { x(0) = a; y(0) = b; const bool answer = bench.check(x, y, tolerance); CHECK(bench.check(y, x, tolerance) == answer); return answer; };
+		const long double large = ldexpl(1, 1024), next = nextafterl(large, large * 2), tiny = ldexpl(1, -5000), least = 4.9406564584124654e-324;
+		const double step = (double)(next - large);
+		CHECK(both(large, next, step) && !both(large, next, step / 2) && both(large, most, ldexp(1.0, 971)) && !both(large, most, ldexp(1.0, 970)));
+		CHECK(!both(1, -tiny, 1) && both(1, tiny, 1) && !both(1.25L * least, 0, (double)least) && both(0.75L * least, 0, (double)least));
+		CHECK(!both(large, 0, most) && both(large, 0, INFINITY) && !both(INFINITY, large, most) && both(INFINITY, INFINITY, 0) && both(NAN, NAN, 0) && !both(NAN, large, most));
+		CHECK(smartDetail::apart(1.0L, 1 + ldexpl(1, -60)) == ldexp(1.0, -60) && smartDetail::apart(tiny, 0.0L) > 0 && smartDetail::apart(next, large) == step && smartDetail::apart(large, large) == 0);
+	}
+	CHECK(!same(bench, 1.7e308, -1.7e308, 1.7e308) && same(bench, 1.7e308, -1.7e308, (double)INFINITY));
+	CHECK(!same(bench, 0.0, 1e-300) && same(bench, 0.0, 1e-300, 1e-300) && same(bench, 0.0, -0.0) && same(bench, (double)INFINITY, (double)INFINITY) && !same(bench, 1.0, (double)INFINITY, 1e300));
+}
+
 int main()
 {
-	try { testTimer(); testBenchmark(); smartWait(); }
+	try { testTimer(); testBenchmark(); testExactChecks(); smartWait(); }
 	catch (const std::exception &e) { failures++; printf("FAILED, unexpected error: %s\n", e.what()); }
 	printf(failures ? "%d check(s) FAILED\n" : "All timer tests passed\n", failures);
 	return failures ? 1 : 0;

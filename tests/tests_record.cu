@@ -90,6 +90,48 @@ static void testNumbers()
 	CHECK(saved.size() == 100 && saved.step(7).get(0) == 3.5 && saved.sizeX() == 1);
 }
 
+// a file with 2 x 3 numbers and this header
+static smartSize stepsWithHeader(std::string header, int major = 1, int minor = 0)
+{
+	while ((10 + header.size() + 1) % 64 != 0) header += ' ';
+	header += '\n';
+	FILE *f = fopen(in("header.npy").c_str(), "wb");
+	fwrite("\x93NUMPY", 1, 6, f);
+	const unsigned char rest[6] = {(unsigned char)major, (unsigned char)minor, (unsigned char)(header.size() & 255), (unsigned char)(header.size() >> 8), 0, 0};
+	fwrite(rest, 1, major < 2 ? 4 : 6, f);
+	fwrite(header.data(), 1, header.size(), f);
+	for (int k = 0; k < 6; k++) { const float v = (float)k; fwrite(&v, 4, 1, f); }
+	fclose(f);
+	return smartRecording<float>(in("header.npy")).size();
+}
+static smartSize stepsWith(const std::string &order, const std::string &shape) { return stepsWithHeader("{'descr': '<f4', 'fortran_order': " + order + ", 'shape': " + shape + ", }"); }
+static void testHeaders()
+{
+	const std::string type = "'descr': '<f4'", order = "'fortran_order': False", shape = "'shape': (2, 3)";
+	CHECK(stepsWithHeader("{" + type + ", " + order + ", " + shape + "}") == 2 && stepsWithHeader("{" + shape + "," + type + "," + order + ",}  ") == 2 && stepsWithHeader("{\"shape\": (2L, 3L), " + order + ", \"descr\": \"<f4\"}") == 2);
+	for (const std::string &damaged : {"{" + type + ", " + order + ", " + shape + ", ", type + ", " + order + ", " + shape + ", }", "{" + type + ", " + order + ", " + shape + ", } x", "{" + type + ", " + order + ", " + shape + "}}",
+		"{" + type + ", " + order + ", 'fortran_order': True, " + shape + "}", "{" + type + ", 'fortran_order': True, " + order + ", " + shape + "}", "{" + type + ", " + order + ", " + shape + ", 'shape': (3, 2)}", "{" + type + ", " + type + ", " + order + ", " + shape + "}",
+		"{" + type + ", 'fortran_order', 'other': False, " + shape + "}", "{" + type + ", " + order + ", 'shape', 'other': (2, 3)}", "{" + type + ", " + order + ", " + shape + ", 'other': 1}",
+		"{" + order + ", " + shape + "}", "{" + type + ", " + shape + "}", "{" + type + ", " + order + "}", "{" + type + " " + order + ", " + shape + "}", "{" + type + ",, " + order + ", " + shape + "}", std::string("{}"), std::string("")})
+	{
+		bool refused = false;
+		try { stepsWithHeader(damaged); } catch (const smartError &) { refused = true; }
+		if (!refused) printf("accepted: %s\n", damaged.c_str());
+		CHECK(refused);
+	}
+	const std::string whole = "{" + type + ", " + order + ", " + shape + ", }";
+	for (int major = 1; major <= 3; major++) CHECK(stepsWithHeader(whole, major) == 2);
+	for (const auto &v : {std::make_pair(0, 0), std::make_pair(1, 1), std::make_pair(2, 1), std::make_pair(4, 0), std::make_pair(255, 0)}) CHECK(fails([&] { stepsWithHeader(whole, v.first, v.second); }, "version"));
+	CHECK(fails([] { stepsWithHeader("{'descr': [('x', '<f4')], 'fortran_order': False, 'shape': (2, 3), }"); }, "type that cannot be read"));
+	CHECK(stepsWith("False", "(2, 3)") == 2 && stepsWith("False", "(6,)") == 6 && stepsWith("False", "( 2 , 3 , )") == 2);
+	CHECK(stepsWith("False", "(5, 3)") == 2); // the program was stopped: the steps that are there can be read
+	CHECK(fails([] { stepsWith("True", "(2, 3)"); }, "columns first"));
+	for (const char *order : {"xxxxx", "", "Falsehood", "0"}) CHECK(fails([&] { stepsWith(order, "(2, 3)"); }, "order"));
+	for (const char *shape : {"(2X)", "(2, ", "(2, 3", "(2 3)", "(2,, 3)", "(,2)", "(2)", "2, 3", "(-2, 3)", "(2, 3) 4", "(99999999999999999999,)", "[2, 3]", "(02, 3)", "(2, 03)", "(2_0, 3)", "(2.0, 3)", "(+2, 3)", "(0x2, 3)"})
+		CHECK(fails([&] { stepsWith("False", shape); }, "shape"));
+	remove(in("header.npy").c_str());
+}
+
 static void testErrors()
 {
 	auto a = smartOwn<float>(8, 8), other = smartOwn<float>(8, 9);
@@ -159,6 +201,7 @@ try
 	testType("<u2", "7,", bytes<unsigned short, smartDevice>(7));
 	testNumbers();
 	testNumpyFiles();
+	testHeaders();
 	testErrors();
 	for (const char *file : {"many.npy", "type.npy", "times.npy", "a.npy", "text.npy", "numpy.npy"}) remove(in(file).c_str());
 	CHECK(rmdir(name) == 0);
