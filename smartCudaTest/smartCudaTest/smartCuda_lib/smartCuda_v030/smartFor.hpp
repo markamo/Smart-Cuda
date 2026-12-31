@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: a for loop that runs on the GPU
+ *  SMART CUDA 0.3.5: a for loop that runs on the GPU
  *
  *      std::vector<float> a(n), b(n), c(n);
  *      smartFor(i, n, a, b, c) { c[i] = a[i] * factor + b[i]; };    // note the ; at the end
@@ -65,6 +65,7 @@ namespace smartDetail
 	template <typename T, int location> struct LoopArray
 	{
 		typedef typename std::remove_const<T>::type Value;
+		static constexpr bool shares = location == smartPinnedHost || location == smartUnified; // with other GPUs
 		smartMemory<T, location> memory;
 		smartMemory<Value, location == smartDevice ? smartHost : smartDevice> copy;
 		smartMemory<Value, smartHost> trial, forwards; // for smartOrderCheck
@@ -112,6 +113,7 @@ namespace smartDetail
 	// a texture in the list of a loop: only to read, so nothing has to be checked or copied back
 	template <typename T> struct LoopTexture
 	{
+		static constexpr bool shares = false;
 		const smartTexture<T> *texture;
 		void findDevice(int &device) const { smartDetail::findDevice(device, *texture); }
 		smartTextureView<T> view() const { return texture->view(); }
@@ -240,6 +242,7 @@ namespace smartDetail
 				smartOnDevice on(device >= 0 ? device : smartCurrentDevice());
 
 				const smartWhere where = place.where;
+				if ((Arrays::shares || ...)) smartDetail::waitForOtherDevices(); // one of them may still be writing to these arrays
 
 				if constexpr (anywhere)
 				{

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: smartCuda_030.h, and the most common algorithms
+ *  SMART CUDA 0.3.5: smartCuda_030.h, and the most common algorithms
  *
  *  Copyright (c) 2013-2026 Mark Amo-Boateng. MIT License, see LICENSE.
  *

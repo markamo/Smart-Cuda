@@ -1057,7 +1057,11 @@ namespace smartDetail
 		smartMemory<const T> here()
 		{
 			if constexpr (location == smartDevice || location == smartUnified)
-				if (seen.device() == smartCurrentDevice()) return smartMemory<const T>(seen.data(), seen.sizeX(), seen.sizeY(), seen.sizeZ(), seen.sizeW(), seen.device());
+				if (seen.device() == smartCurrentDevice())
+				{
+					beforeUsing<location>();
+					return smartMemory<const T>(seen.data(), seen.sizeX(), seen.sizeY(), seen.sizeZ(), seen.sizeW(), seen.device());
+				}
 			if (copy.size() > 0 && copy.device() != smartCurrentDevice()) copy.clean();
 			beforeReading<location>();
 			copy = seen;
@@ -2622,9 +2626,9 @@ private:
 template <typename T, int location>
 smartMemory<float3> smartTriangles(const smartMemory<T, location> &volume, float level)
 {
-	(void)smartDetail::volumeStyle(volume, smartSurface, level, 0, 1); // checks it
 	auto watched = smartDetail::watch(volume);
 	const auto here = watched->here();
+	(void)smartDetail::volumeStyle(here, smartSurface, level, 0, 1); // checks it
 	typedef typename std::remove_const<T>::type Plain;
 	typedef smartDetail::KeepTriangles<float3, unsigned long long> Keep;
 	const smartDetail::Field field = {volume.sizeX(), volume.sizeY(), volume.sizeZ()};

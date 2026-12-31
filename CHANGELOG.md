@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.5 (31 December 2026)
+
+Only fixes, most of them for memory that the CPU and several GPUs use together. Found in reviews of 0.3.4 by agy and Claude.
+
+- Fixed: with two GPUs, `smartFor`, `smartForOn`, `smartTexture`, `smartLoad`, `smartSave`, `smartTiles`, pages, and pipelines (their inputs and the extra arguments of their stages) could use pinned or unified memory before a kernel of the other GPU had written it.
+- Fixed: `p.run(...)` and `p.setInput(...)` with a temporary array in unified memory used it after it was freed. The pipeline copies it now.
+- Fixed: pinned or unified memory could be freed while a kernel of the current GPU still used it, if it was made on another GPU.
+- Fixed: `smartDrawPoints` and `smartDrawBalls` without values did not work for points on another GPU than the first.
+- Fixed: `smartTriangles` did not compile for pinned, unified and CPU memory.
+- Fixed: `smartLoad` and `smartSave` did not wait for kernels that use pinned memory, also with one GPU.
+- Fixed: `smartSort` and `smartScan` of unified memory returned before they were done if another GPU was the current one.
+
 ## 0.3.4 (31 December 2026)
 
 - New: `smartLoad<float>("a.npy")` loads a file to the GPU or the CPU, and `smartSave(a, "a.npy")` writes one. Formats: `.npy` of numpy, `.csv`, `.txt`, `.bin` and `.raw`.

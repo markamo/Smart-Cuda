@@ -176,6 +176,46 @@ static smartCompute writeLate(smartView<float, smartWrite> out, float value, int
 	for (int k = 0; k < rounds; k++) x = x * 0.5f + value * 0.5f;
 	out[i] = x;
 }
+static smartCompute addExtra(smartView<float> in, smartView<float, smartWrite> out, smartView<float> extra) { const smartSize i = smartX(); if (i < out.size()) out[i] = in[i] + extra[i]; }
+static smartCompute fillExtra(smartView<float> in, smartView<float, smartWrite> out, smartView<float, smartWrite> extra) { const smartSize i = smartX(); if (i < out.size()) { out[i] = in[i]; extra[i] = -7; } }
+static smartCompute addNumber(smartView<float> in, smartView<float, smartWrite> out, int k) { const smartSize i = smartX(); if (i < out.size()) out[i] = in[i] + k; }
+// reads late: what it reads must not change before
+static smartCompute readLate(smartView<float> in, smartView<float, smartWrite> out, int rounds)
+{
+	const smartSize i = smartX();
+	if (i >= out.size()) return;
+	float x = 0;
+	for (int k = 0; k < rounds; k++) x = x * 0.5f + 0.25f;
+	out[i] = x > 0.25f ? in[i] : -1;
+}
+// work on GPU 1 while GPU 0 is the current one, and the other way around
+template <int location> static void testOtherGpu()
+{
+	const smartSize n = 100000;
+	for (int maker = 0; maker < 2; maker++) for (int user = 0; user < 2; user++)
+	{
+		smartMemory<float, location> shared;
+		{ smartOnDevice gpu(maker); shared = smartOwn<float, location>(n); }
+		smartOnDevice gpu(user);
+		smartLaunch(writeLate, n, shared, 1.0f, 1000000);
+		shared.clean();                                          // waits for the kernel, also if the memory is of the other GPU
+		smartWait();
+	}
+}
+static void testTemporaryOfOtherGpu()
+{
+	auto make = [] { smartOnDevice gpu(1); auto u = smartOwn<float, smartUnified>(100); u = std::vector<float>(100, 5.0f); return u; };
+	auto extra = [] { smartOnDevice gpu(1); auto e = smartOwn<float>(100); e = std::vector<float>(100, 10.0f); return e; }();
+	smartPipeline<float> p;
+	p.add("add", addExtra, extra);
+	auto r = p.run(make());                                      // the copy is on the same GPU
+	CHECK(r.device() == 1 && r.get(99) == 15 && p.layer(0).device() == 1);
+	CHECK(p.run().get(0) == 15 && smartCurrentDevice() == 0);
+	smartOnDevice gpu(1);
+	auto points = smartOwn<float3>(50);
+	CHECK(smartDrawPoints(points, 32, 32).device() == 1);
+	CHECK(smartDrawBalls(points, 32, 32).device() == 1);
+}
 // plain copies, after the other GPU wrote the memory
 template <int location> static void testCopies()
 {
@@ -185,14 +225,59 @@ template <int location> static void testCopies()
 	auto zero = smartOwn<float>(n);
 	auto wrong = [&](const std::vector<float> &a, float v) { long long bad = 0; for (float x : a) bad += x != v; return bad; };
 	float v = 0;
-	auto late = [&] { smartOnDevice gpu(1); smartLaunch(writeLate, n, shared, ++v, 100000); };
+	for (int writer = 1; writer >= 0; writer--)
+	{
+	auto late = [&] { smartOnDevice gpu(writer); smartLaunch(writeLate, n, shared, ++v, 100000); };
 	late(); onCpu = shared; CHECK(wrong(onCpu.toVector(), v) == 0);
 	late(); zero = shared; CHECK(wrong(zero.toVector(), v) == 0);
 	late(); CHECK(wrong(shared.toVector(), v) == 0);
 	late(); CHECK(shared.get(n - 1) == v);
 	late(); { const smartStats s = smartMeasure(shared); CHECK(s.low == v && s.high == v); }
 	late(); { const auto copy = shared.copy(); CHECK(wrong(copy.toVector(), v) == 0); }
-	late(); shared = std::vector<float>((size_t)n, -1.0f); { smartOnDevice gpu(1); smartWait(); } CHECK(wrong(shared.toVector(), -1) == 0); // not written again after this
+	// loops, textures, files and algorithms
+	std::vector<float> out((size_t)n);
+	late(); smartFor(i, n, shared, zero) { zero[i] = shared[i]; }; CHECK(wrong(zero.toVector(), v) == 0);
+	late(); smartForOn(smartCores, i, n, shared, out) { out[i] = shared[i]; }; CHECK(wrong(out, v) == 0);
+	late(); smartForOn(smartInOrder, i, n, shared, out) { out[i] = shared[i]; }; CHECK(wrong(out, v) == 0);
+	{
+		const auto plane = smartBorrow<location>(shared.data(), 1000, 1000);
+		late(); smartTexture<float> t(plane); smartFor2D(i, j, 1000, 1000, t, zero) { zero[i + 1000 * j] = t((float)i, (float)j); }; CHECK(wrong(zero.toVector(), v) == 0);
+		late(); t = plane; smartFor2D(i, j, 1000, 1000, t, zero) { zero[i + 1000 * j] = t((float)i, (float)j); }; CHECK(wrong(zero.toVector(), v) == 0);
+	}
+	// pictures of planes, and pipelines
+	{
+		const auto planes = smartBorrow<location>(shared.data(), 500, 500, 4);
+		late(); { const auto tiles = smartTiles(planes); CHECK(wrong(tiles.toVector(), v) == 0); }
+		zero = std::vector<float>((size_t)n, 0.0f);
+		smartPipeline<float> p;
+		p.add("extra", addExtra, shared);
+		late(); CHECK(wrong(p.run(zero).toVector(), v) == 0);
+		late(); CHECK(wrong(p.run().toVector(), v) == 0);
+		smartPipeline<float> e;
+		e.add("one", smartOps::first, e.input()); e.addVersion("one", "with", addExtra, shared); e.chooseVersion("one", "with");
+		late(); CHECK(wrong(e.run(zero).toVector(), v) == 0);
+		smartPipeline<float> q; // the input is used again
+		auto k = q.knob("k", 0, 0, 10);
+		q.add("add", addNumber, q.input(), k);
+		late(); CHECK(wrong(q.run(shared).toVector(), v) == 0);
+		if (location == smartUnified)
+		{
+			late(); CHECK(wrong(q.run().toVector(), v) == 0);
+			const auto before = q.settings(); k = 2;
+			late(); { const smartChange c = q.compare(before, "add"); CHECK(c.largest == 2 && c.average == 2 && wrong(q.layer("add").toVector(), v + 2) == 0); }
+		}
+		smartPipeline<float> w; // a stage that writes to what the other GPU still reads
+		w.add("fill", fillExtra, shared);
+		late(); { smartOnDevice gpu(writer); smartWait(); }
+		smartMemory<float> seen; { smartOnDevice gpu(writer); seen = smartOwn<float>(n); smartLaunch(readLate, n, shared, seen, 100000); }
+		(void)w.run(zero); CHECK(wrong(seen.toVector(), v) == 0); CHECK(wrong(shared.toVector(), -7) == 0);
+	}
+	const char *path = location == smartUnified ? "copies_unified.bin" : "copies_pinned.bin";
+	late(); smartSave(shared, path); CHECK(wrong(smartLoad<float>(path).toVector(), v) == 0);
+	late(); smartLoad(shared, path); { smartOnDevice gpu(writer); smartWait(); } CHECK(wrong(shared.toVector(), v - 1) == 0); // not written again after this
+	remove(path);
+	late(); shared = std::vector<float>((size_t)n, -1.0f); { smartOnDevice gpu(writer); smartWait(); } CHECK(wrong(shared.toVector(), -1) == 0);
+	}
 	// memory of the other GPU
 	smartMemory<float> one;
 	{ smartOnDevice gpu(1); one = smartOwn<float>(n); smartLaunch(writeLate, n, one, 5.0f, 100000); }
@@ -258,7 +343,8 @@ int main()
 		testAll<float, smartHost>(); testAll<int, smartHost>(); testAll<short, smartUnified>(); testAll<long long, smartPinnedHost>();
 		testMemory<smartDevice>(); testMemory<smartHost>(); testMemory<smartPinnedHost>(); testMemory<smartUnified>();
 		testPlaces(); testGuards();
-		if (smartDeviceCount() > 1) { testShared<smartPinnedHost>(); testShared<smartUnified>(); testCopies<smartPinnedHost>(); testCopies<smartUnified>(); }
+		if (smartDeviceCount() > 1) { testShared<smartPinnedHost>(); testShared<smartUnified>(); testCopies<smartPinnedHost>(); testCopies<smartUnified>();
+			testOtherGpu<smartPinnedHost>(); testOtherGpu<smartUnified>(); testTemporaryOfOtherGpu(); }
 #ifdef SMART_CUDA
 		testNoWaiting();
 #endif

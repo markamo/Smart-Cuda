@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: looking at data without a window
+ *  SMART CUDA 0.3.5: looking at data without a window
  *
  *      smartSave(a, "a.png");          // 1D or 2D data as a picture
  *      smartStats s = smartMeasure(a); // s.low, s.high, s.mean, s.bad
@@ -318,6 +318,7 @@ template <typename T, int location>
 	if (columns > planes) columns = planes;
 	smartOnDevice on(location == smartDevice ? data.device() : smartCurrentDevice());
 	auto tiles = smartOwn<Value, location>(data.sizeX() * columns, data.sizeY() * ((planes + columns - 1) / columns));
+	smartDetail::beforeUsing<location>();
 	smartLaunch(smartDetail::tilesKernel<Value>, tiles.shape(), data, tiles, columns, empty);
 	return tiles;
 }

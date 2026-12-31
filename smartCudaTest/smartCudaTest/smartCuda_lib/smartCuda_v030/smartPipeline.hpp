@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: your own functions, connected
+ *  SMART CUDA 0.3.5: your own functions, connected
  *
  *      smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius);
  *      smartCompute mix(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out, float how);
@@ -160,6 +160,9 @@ namespace smartDetail
 	// and its value when the stage runs
 	template <typename A> const A &current(const A &value) { return value; }
 	template <typename T> T current(const smartKnob<T> &knob) { return knob.get(); }
+	// another GPU may still be using pinned or unified memory
+	template <typename T, int location> const smartMemory<T, location> &current(const smartMemory<T, location> &memory) { beforeUsing<location>(); return memory; }
+	template <typename T, smartAccess access, int location> const smartView<T, access, location> &current(const smartView<T, access, location> &view) { beforeUsing<location>(); return view; }
 
 	template <typename T> struct TypeOf { static const char tag; }; // its address says which type a layer has
 	template <typename T> const char TypeOf<T>::tag = 0;
@@ -224,6 +227,7 @@ namespace smartDetail
 		const void *type;
 		const char *typeName;
 		bool isNumber, isPicture;
+		bool shared = false; // an input in unified memory: another GPU may write to it before each run
 		virtual ~AnyLayer() {}
 		virtual void make(const smartSize *n) = 0;          // memory on the current GPU, if there is none that fits
 		virtual void shape(smartSize *n) const = 0;
@@ -1195,17 +1199,28 @@ public:
 		smartOnDevice on(data.device());
 		auto kept = mine(data) ? copyOf(data) : std::move(data);
 		swap(layer.memory, kept);
+		layer.shared = false;
+	}
+	// unified memory cannot be taken over, so a temporary is copied
+	template <typename U> void setInput(const smartLayer<U> &to, smartMemory<U, smartUnified> &&data)
+	{
+		if (!data.owns()) { setInput(to, static_cast<const smartMemory<U, smartUnified> &>(data)); return; }
+		(void)inputAt(to); // checks it
+		smartOnDevice on(data.device());
+		setInput(to, copyOf(data));
 	}
 
 	// runs all stages. returns the output of the last one, borrowed: it is valid until the next run.
 	// if that has another type than the pipeline, this is empty: use layer()
 	template <typename U, int location> smartMemory<T> run(const smartMemory<U, location> &data) { setInput(input(), data); return run(); }
 	smartMemory<T> run(smartMemory<T> &&data) { setInput(input(), std::move(data)); return run(); }
+	template <typename U> smartMemory<T> run(smartMemory<U, smartUnified> &&data) { setInput(input(), std::move(data)); return run(); }
 	// again, with the same inputs
 	smartMemory<T> run()
 	{
 		if (nodes[0].layer->empty()) smartFail("there is no input to run");
 		for (const Node &node : nodes) if (!node.step && node.layer->empty()) smartFail("the input %s has no data. use setInput() before the run", node.name);
+		for (const Node &node : nodes) if (!node.step && node.layer->shared) { smartOnDevice on(node.layer->device()); smartDetail::waitForOtherDevices(); }
 		ran = false;
 		runs++;
 		const int home = device >= 0 ? device : nodes[0].layer->device();
@@ -1360,9 +1375,11 @@ private:
 		{
 			const auto onGpu = smartDetail::asDevice(data);
 			place(layer, onGpu);
+			layer.shared = true;
 		}
 		else
 		{
+			layer.shared = false;
 			smartOnDevice on(location == smartDevice ? data.device() : device >= 0 ? device : smartCurrentDevice());
 			if (data.size() == 0) { smartMemory<U> none; swap(layer.memory, none); return; }
 			if (mine(data)) // the next lines could free or overwrite it

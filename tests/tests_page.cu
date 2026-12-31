@@ -371,6 +371,12 @@ void testFlowsAndMeshes()
 	for (const auto &e : edges) open += e.second % 2;
 	CHECK(wrong < 0.01 && fabs(area / (4 * 3.14159265 * 64 / 144) - 1) < 0.02 && open == 0);
 	CHECK(smartTriangles(ball, 100).size() == 0);
+	{
+		auto unified = smartOwn<float, smartUnified>(ball.sizeX(), ball.sizeY(), ball.sizeZ());
+		auto pinned = smartOwn<float, smartPinnedHost>(ball.sizeX(), ball.sizeY(), ball.sizeZ());
+		unified = ball; pinned = ball;
+		CHECK(smartTriangles(unified, 0).size() == (smartSize)t.size() && smartTriangles(pinned, 0).size() == (smartSize)t.size());
+	}
 	CHECK(smartTriangles(ball, -100).size() > 0); // all of it is inside: a closed box
 
 	// the surface from these triangles covers the same pixels as the ball that it is, and a nearer thing covers it
@@ -943,10 +949,34 @@ static void testMapEdge()
 	CHECK(smartDetail::mapValue(one, look, last, last) == 7 && smartDetail::mapValue(one, look, -0.5, -0.5) == 7 && smartDetail::mapValue(one, look, 0.5, 0) == INFINITY);
 }
 
+// a page waits for the GPU that still writes what it shows
+static smartCompute writeLate(smartView<float, smartWrite> out, int rounds)
+{
+	if (smartX() >= out.size()) return;
+	float x = (float)(smartX() % 7);
+	for (int k = 0; k < rounds; k++) x = x * 0.999f + 0.001f;
+	out[smartX()] = x > 0.5f ? 1.0f : 0.0f;
+}
+static void testOtherGpu()
+{
+	if (smartDeviceCount() < 2) return;
+	auto u = smartOwn<float, smartUnified>(1000, 1000);
+	auto p = smartOwn<float, smartPinnedHost>(1000, 1000);
+	auto pixels = [](auto &a) { smartPage page(1, 1); page[0].image(a, "", smartHeat, 0, 1); (void)page.draw(600, 400).toVector(); { smartOnDevice gpu(1); smartLaunch(writeLate, a.size(), a, 100000); } return page.draw(600, 400).toVector(); };
+	auto same = [](const std::vector<uchar4> &a, const std::vector<uchar4> &b) { return a.size() == b.size() && memcmp(a.data(), b.data(), a.size() * sizeof(uchar4)) == 0; };
+	const auto one = pixels(u), two = pixels(p);
+	{ smartOnDevice gpu(1); smartWait(); }
+	auto ready = smartOwn<float>(1000, 1000); smartFor(i, ready.size(), ready) { ready[i] = 1; };
+	smartPage page(1, 1); page[0].image(ready, "", smartHeat, 0, 1);
+	const auto want = page.draw(600, 400).toVector();
+	CHECK(same(one, want));
+	CHECK(same(two, want));
+}
+
 int main()
 try
 {
-	testMapEdge(); testCharts();
+	testMapEdge(); testOtherGpu(); testCharts();
 	testManyAndLogs();
 	testLayers();
 	testMoving();

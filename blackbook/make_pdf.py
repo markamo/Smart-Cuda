@@ -62,7 +62,7 @@ cover = r'''
 \node[anchor=north,inner sep=0] at ([yshift=-13.2cm]current page.north) {\includegraphics[width=\paperwidth]{../docs/compare.png}};
 \node[anchor=north west,text=white,font=\sffamily\bfseries\fontsize{46}{52}\selectfont,align=left] at ([xshift=2cm,yshift=-3.2cm]current page.north west) {Smart CUDA\\Blackbook};
 \node[anchor=north west,text=white!75!black,font=\sffamily\Large,align=left,text width=15cm] at ([xshift=2.05cm,yshift=-8.2cm]current page.north west) {Cheat sheet, recipes and reference. And the same programs in plain CUDA, Thrust and Smart CUDA.};
-\node[anchor=south west,text=white!75!black,font=\sffamily\large] at ([xshift=2.05cm,yshift=2cm]current page.south west) {Mark Amo-Boateng \quad Version 0.3.4};
+\node[anchor=south west,text=white!75!black,font=\sffamily\large] at ([xshift=2.05cm,yshift=2cm]current page.south west) {Mark Amo-Boateng \quad Version 0.3.5};
 \end{tikzpicture}
 \end{titlepage}
 '''

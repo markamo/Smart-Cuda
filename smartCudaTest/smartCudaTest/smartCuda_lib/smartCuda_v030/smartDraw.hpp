@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: drawing 3D points, 3D volumes and contours
+ *  SMART CUDA 0.3.5: drawing 3D points, 3D volumes and contours
  *
  *      smartCamera camera;                                      // looks at a scene from -1 to 1
  *      auto picture = smartDrawPoints(points, 800, 600, camera);  // points: float3 or float4 with x, y, z
@@ -381,8 +381,9 @@ namespace smartDetail
 	// CPU memory is copied to the GPU first
 	template <typename T, int location, typename F> auto withDevice(const smartMemory<T, location> &data, const F &work)
 	{
-		if constexpr (location == smartDevice) { smartOnDevice on(data.device()); return work(data); }
-		else if constexpr (location == smartUnified) { smartOnDevice on(data.device()); return work(asDevice(data)); }
+		[[maybe_unused]] const int gpu = data.data() == NULL ? smartCurrentDevice() : data.device(); // empty memory is nowhere
+		if constexpr (location == smartDevice) { smartOnDevice on(gpu); return work(data); }
+		else if constexpr (location == smartUnified) { smartOnDevice on(gpu); return work(asDevice(data)); }
 		else
 		{
 			smartMemory<typename std::remove_const<T>::type> copy;

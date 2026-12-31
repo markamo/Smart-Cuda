@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: running on NVIDIA GPUs. Included by smartTarget.hpp
+ *  SMART CUDA 0.3.5: running on NVIDIA GPUs. Included by smartTarget.hpp
  */
 
 #pragma once
@@ -140,7 +140,7 @@ namespace smartDetail
 	inline const char *release(void *ptr, int location) noexcept
 	{
 		if (location == smartHost) { free(ptr); return NULL; }
-		if (location != smartDevice) waitForOthers(); // freeing only waits for the current GPU
+		if (location != smartDevice) { cudaDeviceSynchronize(); waitForOthers(); } // freeing only waits for the GPU where it was made
 		cudaError_t status = location == smartPinnedHost ? cudaFreeHost(ptr) : cudaFree(ptr);
 		return status == cudaSuccess ? NULL : cudaGetErrorString(status);
 	}
