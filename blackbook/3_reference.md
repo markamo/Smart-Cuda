@@ -93,6 +93,34 @@ For more than 4, combine two directions into one: `x = a + na * b`, and back wit
 
 **Does `=` copy?** Look at what is on the left. `b = ...` copies into an array that exists. `auto x = ...` only gives a name to what the right side says: `auto x = a.borrow();` is live, and `auto x = a.copy();` is a snapshot.
 
+### Calculating with whole arrays
+<!-- code
+const int n = 5;
+auto a = smartOwn<float>(n), b = smartOwn<float>(n), c = smartOwn<float>(n);
+a = {1, 2, 3, 4, 5};
+b = {5, 4, 3, 2, 1};
+---
+CHECK(c.get(0) == 11 && c.get(4) == 7 && equal.get(2) == 1 && equal.get(1) == 0 && a.get(4) == 14 && a.get(1) == 5);
+-->
+```C++
+c = a + 2 * b;
+smartMemory<unsigned char> equal = a == b;
+a.slice(1, 4) = a.slice(0, 4) + a.slice(1, 4) * 2;    // overlapping slices: as if the right side was copied first
+```
+| | |
+|---|---|
+| `a + b`, `a - b`, `a * b`, `a / b`, `-a` | element by element. `a * b` is not a matrix product: that is `p.multiply` |
+| `a += b`, `-=`, `*=`, `/=` | into `a` |
+| `a < b`, `>`, `<=`, `>=`, `==`, `!=` | 0 or 1 for each element, for `smartMemory<unsigned char>` or any other type |
+| `a && b`, `a \|\| b`, `!a` | what is not 0 is true. Both sides are always calculated |
+
+* On either side is an array or a number. Arrays need the same shape, and must be in the same place: on one GPU, or on the CPU. Nothing is copied between them behind your back.
+* `=` runs all operators of a line as one kernel. On the GPU it returns before the kernel is done, like `smartLaunch`. It keeps the memory of `c`, and writes through a borrow or a slice. If `c` is empty, it gets memory and the shape.
+* Not with `auto`: `a + b` is a description that points to `a` and `b`, until `=` runs it. Write `smartMemory<float> d = a + b;`. The compiler refuses the use of such a description later.
+* Types follow C++: `1 / a` is 0 for most whole numbers. But a number beside a `float` array becomes `float`, so `a * 0.1` is not slowed down by `double`.
+* The last digit can be different on the CPU and the GPU, as in kernels: the GPU rounds `a * b + c` once.
+* For numbers only, not for `float3`. No functions such as `sqrt`, and no conditions: use `smartFor` or a kernel.
+
 ### Kept memory
 | Call | |
 |---|---|

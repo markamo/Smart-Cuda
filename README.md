@@ -135,6 +135,17 @@ Compile with `-lglfw -lGL` at the end. `smartSum` needs the first header as well
 * `toVector()` copies everything to the CPU, and `get(i)` one element.
 * `swap(a, b)` exchanges two arrays without copying.
 
+### Calculating with whole arrays
+```C++
+c = a + 2 * b;                              // one kernel, without arrays in between
+a += b;
+chosen = size > 10 && brightness > 0.5f;    // 0 or 1 for each element
+smartMemory<float> difference = a - b;      // new memory
+```
+* `+ - * /`, comparisons, and `&& || !`, element by element, for numbers and arrays of the same shape. As fast as a kernel written by hand.
+* Write the type of a new array, not `auto`: `a - b` is only a description until `=` runs it. The compiler reminds you.
+* These are not matrix products: see [pipelines](#pipelines) for `multiply`.
+
 ### Kernels
 ```C++
 smartCompute scale(smartView<float> in, smartView<float, smartWrite> out, float factor)
@@ -628,6 +639,11 @@ CuMetal is a project of others. Check your results, for example against the CPU 
 
 For NVIDIA GPUs and the CPU. Apple GPUs are [experimental](#use-it-in-your-project). Surface memory has no wrapper, but you can use them in your kernels as usual. It has few users so far, so please report what does not work.
 
+### History
+* **Around 2010: `smartArray`**, a separate library by the same author. It had dynamic arrays, and operators for the basic math types, to make code easier to write.
+* **2013: Smart CUDA** brings the idea to the GPU, with wrappers for arrays on the CPU and the GPU.
+* **2026: v0.3** is written anew. Memory knows who frees it, the same program runs with and without a GPU, and the data can be seen while it is computed. After 0.3.3, the operators are back: `c = a + 2 * b`, now as one kernel on the GPU.
+
 ### Features under consideration for future releases
 - [-] Live visualization of GPU data (heatmaps, contours, 3D points and volumes done; line plots to do)
 - [-] Managed memory (`smartUnified` in v0.3)
@@ -639,7 +655,7 @@ For NVIDIA GPUs and the CPU. Apple GPUs are [experimental](#use-it-in-your-proje
 - [ ] SmartArrayWrapper.sortAsync()
 - [-] SmartArrayWrapper.reduce() (`smartSum`, `smartLowest` and `smartHighest` in v0.3)
 - [-] SmartArrayWrapper.scan() (`smartScan` in v0.3)
-- [ ] Smart Array Wrapper basic mathematical operators
+- [-] Smart Array Wrapper basic mathematical operators (`c = a + 2 * b` in v0.3)
 - [-] Full integration with STL::array and STL::vector
 - [-] Full integration with Thrust::host_vector and Thrust::device_vector
 - [-] Basic integration with OpenCL, OpenMP, TBB, and C++ AMP (v0.3 runs on the CPU with OpenMP; AMD and others to do) 

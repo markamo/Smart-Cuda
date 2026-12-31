@@ -60,6 +60,23 @@ swap(a, e);                               // exchanges two arrays without copyin
 float first = a.get(0);                   // one element, for checking
 ```
 
+## Calculating with whole arrays
+<!-- code
+const int n = 4;
+auto a = smartOwn<float>(n), b = smartOwn<float>(n), c = smartOwn<float>(n);
+auto chosen = smartOwn<unsigned char>(n);
+a = {1, 2, 3, 4};
+b = {10, 20, 30, 40};
+---
+CHECK(c.get(3) == 84 && a.get(0) == 11 && chosen.get(1) == 1 && chosen.get(0) == 0 && chosen.get(3) == 0 && d.get(2) == 3);
+-->
+```C++
+c = a + 2 * b;                            // element by element. one kernel, no arrays in between
+a += b;                                   // also -= *= /=
+chosen = a > 20 && b < 40;                // 0 or 1. also <= >= == != || !
+smartMemory<float> d = a - b;             // new memory. not with auto
+```
+
 ## Kernels and loops
 <!-- code
 smartCompute kernel(smartView<float> in, smartView<float, smartWrite> out, float f) { smartSize i = smartX(), j = smartY(); if (i < out.sizeX() && j < out.sizeY()) out(i, j) = in(i, j) * f; }

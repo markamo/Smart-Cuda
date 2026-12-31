@@ -18,6 +18,7 @@
 #include "smartTarget.hpp"
 #include <atomic>
 #include <initializer_list>
+#include <utility>
 #include <vector>
 
 SMART_BEGIN
@@ -196,6 +197,8 @@ namespace smartDetail
 ////////////////////////////////////////////////////////////////////////////////
 // smartMemory: made with smartOwn, smartKeep or smartBorrow
 
+template <typename Part, int places> class smartExpression; // a + b, see smartExpressions.hpp
+
 template <typename T, int location = smartDevice>
 class smartMemory
 {
@@ -271,6 +274,34 @@ public:
 	smartMemory &operator=(std::initializer_list<Value> other) { copyFrom(other.begin(), (smartSize)other.size()); return *this; }
 	template <size_t count>
 	smartMemory &operator=(const Value (&other)[count]) { copyFrom(other, (smartSize)count); return *this; }
+
+	// = runs the operators: c = a + 2 * b. see smartExpressions.hpp
+	template <typename Part, int places>
+	smartMemory(smartExpression<Part, places> &&e) { *this = std::move(e); }
+	template <typename Part, int places>
+	smartMemory &operator=(smartExpression<Part, places> &&e)
+	{
+		static_assert(!std::is_const<T>::value, "Smart CUDA: this memory is read-only");
+		if (ptr == NULL && size() == 0 && owner == smartDetail::owned && e.size() > 0)
+		{
+			smartOnDevice on(e.device() >= 0 ? e.device() : smartCurrentDevice());
+			const smartSize *m = e.sizes();
+			smartMemory fresh(smartDetail::owned, m[0], m[1], m[2], m[3], NULL, 0, true);
+			take(fresh);
+		}
+		e.into(*this);
+		return *this;
+	}
+	template <typename Part, int places>
+	smartMemory &operator=(const smartExpression<Part, places> &)
+	{
+		static_assert(sizeof(Part) == 0, "Smart CUDA: the result of an operator cannot be kept with auto. write smartMemory<float> r = a + b;");
+		return *this;
+	}
+	template <typename X> smartMemory &operator+=(X &&x) { return *this = *this + std::forward<X>(x); }
+	template <typename X> smartMemory &operator-=(X &&x) { return *this = *this - std::forward<X>(x); }
+	template <typename X> smartMemory &operator*=(X &&x) { return *this = *this * std::forward<X>(x); }
+	template <typename X> smartMemory &operator/=(X &&x) { return *this = *this / std::forward<X>(x); }
 
 	// exchanges two arrays without copying, for example the old and new state of a simulation.
 	// write swap(a, b), not std::swap(a, b), which copies the data
