@@ -402,6 +402,14 @@ namespace smartDetail
 
 	// ---- text
 
+	// what strtod and printf use for the point: a comma after setlocale(LC_ALL, "de_DE.UTF-8"). files do not change with it
+	inline std::string decimalPoint()
+	{
+		char text[16];
+		snprintf(text, sizeof(text), "%.1f", 0.5); // localeconv() is not for several threads
+		const std::string all(text);
+		return all.substr(1, all.size() - 2);
+	}
 	inline bool isBlank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 	struct Cell { const char *from, *to; }; // without blanks and quotes around it
 	// a line of a table in cells. between: the character between them, or a space for any number of blanks
@@ -499,7 +507,8 @@ namespace smartDetail
 		else
 		{
 			std::string text(cell.from, cell.to);
-			if (comma) std::replace(text.begin(), text.end(), ',', '.');
+			const size_t point = text.find(comma && text.find('.') == std::string::npos ? ',' : '.');
+			if (point != std::string::npos) text.replace(point, 1, decimalPoint());
 			v = fabs(strtod(text.c_str(), NULL));
 			if (v == INFINITY) return tooLargeCell;
 		}
@@ -688,6 +697,7 @@ namespace smartDetail
 				// each part becomes text on one core, and they are written in order
 				const long long part = 65536, parts = (n + part - 1) / part;
 				std::vector<std::string> lines((size_t)parts);
+				const std::string point = decimalPoint();
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) if (parts > 1)
 #endif
@@ -698,7 +708,9 @@ namespace smartDetail
 						if constexpr (std::is_floating_point<Base>::value) snprintf(number, sizeof(number), sizeof(Base) == 4 ? "%.9g" : "%.17g", (double)from[k]);
 						else if constexpr (std::is_signed<Base>::value) snprintf(number, sizeof(number), "%lld", (long long)from[k]);
 						else snprintf(number, sizeof(number), "%llu", (unsigned long long)from[k]);
-						lines[(size_t)p] += number;
+						const char *other = point == "." ? NULL : strstr(number, point.c_str());
+						if (other == NULL) lines[(size_t)p] += number;
+						else (lines[(size_t)p].append(number, (size_t)(other - number)) += '.') += other + point.size();
 						lines[(size_t)p] += (done + k + 1) % wide == 0 ? '\n' : e == ".csv" ? ',' : ' ';
 					}
 				for (const std::string &line : lines) file.write(line.data(), line.size());

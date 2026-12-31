@@ -1,5 +1,6 @@
 // smartLoad, smartSave and smartTable: numbers from files, and back
 #include "smartCuda_lib/smartCuda_record.h"
+#include <clocale>
 #include <cstdlib>
 #include <unistd.h>
 
@@ -194,6 +195,24 @@ static void testNumbersInText()
 	CHECK(fails([&] { auto x = smartLoad<int, smartHost>(in("n.csv")); }, "is not a text file"));
 }
 
+// a program in a language with a decimal comma: the files are the same
+static void testLanguage()
+{
+	bool found = false;
+	for (const char *name : {"de_DE.UTF-8", "de_DE.utf8", "fr_FR.UTF-8", "German"}) found = found || setlocale(LC_ALL, name) != NULL;
+	if (!found) { printf("no language with a decimal comma is installed: this is not tested\n"); return; }
+	auto a = smartOwn<double, smartHost>(2, 2);
+	a = {0.1, -2.5e-300, 3, 1234567.25};
+	smartSave(a, in("n.csv").c_str());
+	const std::string text = get(in("n.csv"));
+	auto b = smartLoad<double, smartHost>(in("n.csv"));
+	auto c = smartLoad<double, smartHost>(put("n.csv", "x;y\n0,12345678901234567890;1.5e-200\n"));
+	setlocale(LC_ALL, "C");
+	CHECK(text.find("1234567.25") != std::string::npos && std::count(text.begin(), text.end(), ',') == 2);
+	CHECK(b.toVector() == a.toVector());
+	CHECK(c(0) == 0.12345678901234567890 && c(1) == 1.5e-200);
+}
+
 static void testTable()
 {
 	smartTable t(put("flow.csv", "station,\"flow\",level\nBui,12.5,3\n\"Lake, north\",,4\nAda,7,5\n"));
@@ -254,7 +273,7 @@ int main()
 		testNumpy<smartDevice>(); testNumpy<smartHost>(); testNumpy<smartPinnedHost>(); testNumpy<smartUnified>();
 		testRaw<smartDevice>(); testRaw<smartHost>();
 		testText<smartDevice>(); testText<smartHost>(); testText<smartUnified>();
-		testWrongFiles(); testNumbersInText(); testTable(); testLarge(); testRecording();
+		testWrongFiles(); testNumbersInText(); testLanguage(); testTable(); testLarge(); testRecording();
 	}
 	catch (const std::exception &e) { printf("FAILED: %s\n", e.what()); failures++; }
 	for (const char *f : {"a.npy", "b.npy", "c.npy", "p.npy", "w.npy", "r.bin", "r2.raw", "t.csv", "t.txt", "m.csv", "m.txt", "n.csv", "flow.csv", "flow.txt", "large.npy", "steps.npy", "steps2.npy"}) remove(in(f).c_str());

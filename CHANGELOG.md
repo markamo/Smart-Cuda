@@ -4,6 +4,7 @@
 
 - New: `smartLoad<float>("a.npy")` loads a file to the GPU or the CPU, and `smartSave(a, "a.npy")` writes one. Formats: `.npy` of numpy, `.csv`, `.txt`, `.bin` and `.raw`.
 - New: `smartTable` reads one column of a table by its name.
+- Files with text always have a decimal point, also after `setlocale(LC_ALL, "de_DE.UTF-8")`.
 - Changed: `smartSave` with one of these endings wrote a `.png` picture into a file with the wrong name before. Now it writes the numbers.
 
 ## 0.3.3 (29 December 2026)
