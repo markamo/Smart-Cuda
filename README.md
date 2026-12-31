@@ -231,7 +231,7 @@ smartLaunch(scale, a.shape(), a);  // the GPU uses the same array
 smartWait();                       // before the CPU touches it again
 printf("%g\n", a(0, 0));
 ```
-`smartFor` and the algorithms wait by themselves, so `smartWait()` is only needed after `smartLaunch`. `smartKeep` and `smartBorrow<smartUnified>(pointer, n)` work too.
+`smartFor` and the algorithms wait by themselves, so `smartWait()` is only needed after `smartLaunch` and after operators such as `a = b + c`. `smartKeep` and `smartBorrow<smartUnified>(pointer, n)` work too.
 
 | 1024 x 1024 floats, TITAN RTX | GPU memory and `=` | Unified |
 |---|---|---|

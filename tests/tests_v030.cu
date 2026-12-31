@@ -572,6 +572,9 @@ static void testPipelineGraph()
 		smartPipeline<float> direct;
 		direct.add("same", [](const smartMemory<float> &in, smartMemory<float> &out) { out = in; });
 		CHECK(direct.run(temporary()).get(0) == 7 && direct.run().get(23) == 7);
+		auto one = smartOwn<float>(6, 4);
+		one = std::vector<float>(24, 1.0f);
+		CHECK(direct.run(one + one).get(5) == 2 && direct.run(one * 3).get(5) == 3); // the result of operators
 	}
 	auto image = smartOwn<uchar4>(6, 4);
 	CHECK_ERROR(p.setInput(both, a));                // not an input

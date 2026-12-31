@@ -188,6 +188,34 @@ static smartCompute readLate(smartView<float> in, smartView<float, smartWrite> o
 	for (int k = 0; k < rounds; k++) x = x * 0.5f + 0.25f;
 	out[i] = x > 0.25f ? in[i] : -1;
 }
+// work on GPU 1 while GPU 0 is the current one, and the other way around
+template <int location> static void testOtherGpu()
+{
+	const smartSize n = 100000;
+	for (int maker = 0; maker < 2; maker++) for (int user = 0; user < 2; user++)
+	{
+		smartMemory<float, location> shared;
+		{ smartOnDevice gpu(maker); shared = smartOwn<float, location>(n); }
+		smartOnDevice gpu(user);
+		smartLaunch(writeLate, n, shared, 1.0f, 1000000);
+		shared.clean();                                          // waits for the kernel, also if the memory is of the other GPU
+		smartWait();
+	}
+}
+static void testTemporaryOfOtherGpu()
+{
+	auto make = [] { smartOnDevice gpu(1); auto u = smartOwn<float, smartUnified>(100); u = std::vector<float>(100, 5.0f); return u; };
+	auto extra = [] { smartOnDevice gpu(1); auto e = smartOwn<float>(100); e = std::vector<float>(100, 10.0f); return e; }();
+	smartPipeline<float> p;
+	p.add("add", addExtra, extra);
+	auto r = p.run(make());                                      // the copy is on the same GPU
+	CHECK(r.device() == 1 && r.get(99) == 15 && p.layer(0).device() == 1);
+	CHECK(p.run().get(0) == 15 && smartCurrentDevice() == 0);
+	smartOnDevice gpu(1);
+	auto points = smartOwn<float3>(50);
+	CHECK(smartDrawPoints(points, 32, 32).device() == 1);
+	CHECK(smartDrawBalls(points, 32, 32).device() == 1);
+}
 // plain copies, after the other GPU wrote the memory
 template <int location> static void testCopies()
 {
@@ -315,7 +343,8 @@ int main()
 		testAll<float, smartHost>(); testAll<int, smartHost>(); testAll<short, smartUnified>(); testAll<long long, smartPinnedHost>();
 		testMemory<smartDevice>(); testMemory<smartHost>(); testMemory<smartPinnedHost>(); testMemory<smartUnified>();
 		testPlaces(); testGuards();
-		if (smartDeviceCount() > 1) { testShared<smartPinnedHost>(); testShared<smartUnified>(); testCopies<smartPinnedHost>(); testCopies<smartUnified>(); }
+		if (smartDeviceCount() > 1) { testShared<smartPinnedHost>(); testShared<smartUnified>(); testCopies<smartPinnedHost>(); testCopies<smartUnified>();
+			testOtherGpu<smartPinnedHost>(); testOtherGpu<smartUnified>(); testTemporaryOfOtherGpu(); }
 #ifdef SMART_CUDA
 		testNoWaiting();
 #endif

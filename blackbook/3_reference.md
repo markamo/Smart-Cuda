@@ -35,7 +35,7 @@ A second word in the angle brackets chooses the place: `smartOwn<T, smartHost>(n
 | `smartPinnedHost` | CPU memory that the GPU can reach | yes | yes, but slowly |
 | `smartUnified` | moves to where it is used | yes | yes |
 
-With pinned and unified memory, call `smartWait()` between a kernel and `a(i, j)` on the CPU. If two GPUs use the same pinned or unified memory, your own kernels do not wait for the other GPU: call `smartWait()` there first, with `{ smartOnDevice gpu(1); smartWait(); }`. Everything else in the library waits by itself.
+With pinned and unified memory, call `smartWait()` before `a(i, j)` on the CPU if a kernel, operators (`a = b + c`) or `smartTiles` wrote the array. If two GPUs use the same pinned or unified memory, your own kernels do not wait for the other GPU: call `smartWait()` there first, with `{ smartOnDevice gpu(1); smartWait(); }`. Everything else in the library waits by itself.
 
 ### `smartMemory<T, place>`
 | Call | |

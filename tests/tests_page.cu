@@ -371,6 +371,12 @@ void testFlowsAndMeshes()
 	for (const auto &e : edges) open += e.second % 2;
 	CHECK(wrong < 0.01 && fabs(area / (4 * 3.14159265 * 64 / 144) - 1) < 0.02 && open == 0);
 	CHECK(smartTriangles(ball, 100).size() == 0);
+	{
+		auto unified = smartOwn<float, smartUnified>(ball.sizeX(), ball.sizeY(), ball.sizeZ());
+		auto pinned = smartOwn<float, smartPinnedHost>(ball.sizeX(), ball.sizeY(), ball.sizeZ());
+		unified = ball; pinned = ball;
+		CHECK(smartTriangles(unified, 0).size() == (smartSize)t.size() && smartTriangles(pinned, 0).size() == (smartSize)t.size());
+	}
 	CHECK(smartTriangles(ball, -100).size() > 0); // all of it is inside: a closed box
 
 	// the surface from these triangles covers the same pixels as the ball that it is, and a nearer thing covers it

@@ -43,7 +43,7 @@ For the CPU, without CUDA: `g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -
 | `auto h = smartBorrow(vector);` | never freed: a `std::vector` as CPU memory |
 
 * Other locations: `smartOwn<T, smartHost>(n)` (CPU), `smartOwn<T, smartPinnedHost>(n)` (CPU, also usable in kernels), `smartOwn<T, smartUnified>(n)` (one array for the CPU and the GPU: `a(i, j)` on the CPU, `a` in kernels. Slower than `=` if the CPU touches all of it), `smartBorrow<smartHost>(pointer, n)`.
-* Pinned and unified memory: `a(i, j)` on the CPU does not wait for kernels. Call `smartWait()` between `smartLaunch` and `a(i, j)`. Everything else that takes the array, such as `=` or `smartSave`, waits by itself.
+* Pinned and unified memory: `a(i, j)` on the CPU does not wait for kernels. Call `smartWait()` before `a(i, j)` if `smartLaunch`, operators (`a = b + c`) or `smartTiles` wrote the array. Everything else that takes the array, such as `=` or `smartSave`, waits by itself.
 * The type is `smartMemory<T>` or `smartMemory<T, location>`, for class members and parameters. Pass it to functions by reference: it cannot be copied. It can be returned from functions and moved into containers.
 * `smartMemory<T> a;` is empty. The first `=` allocates it, with the shape of the source.
 
