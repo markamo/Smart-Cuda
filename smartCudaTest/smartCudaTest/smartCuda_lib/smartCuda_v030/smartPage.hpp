@@ -1057,7 +1057,11 @@ namespace smartDetail
 		smartMemory<const T> here()
 		{
 			if constexpr (location == smartDevice || location == smartUnified)
-				if (seen.device() == smartCurrentDevice()) return smartMemory<const T>(seen.data(), seen.sizeX(), seen.sizeY(), seen.sizeZ(), seen.sizeW(), seen.device());
+				if (seen.device() == smartCurrentDevice())
+				{
+					beforeUsing<location>();
+					return smartMemory<const T>(seen.data(), seen.sizeX(), seen.sizeY(), seen.sizeZ(), seen.sizeW(), seen.device());
+				}
 			if (copy.size() > 0 && copy.device() != smartCurrentDevice()) copy.clean();
 			beforeReading<location>();
 			copy = seen;

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: your own functions, connected
+ *  SMART CUDA 0.3.5: your own functions, connected
  *
  *      smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius);
  *      smartCompute mix(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out, float how);

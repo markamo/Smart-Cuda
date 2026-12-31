@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: sums, sorting and other algorithms on whole arrays
+ *  SMART CUDA 0.3.5: sums, sorting and other algorithms on whole arrays
  *
  *      double total = smartSum(a);
  *      float low = smartLowest(a), high = smartHighest(a);   // NaN is left out
@@ -155,7 +155,7 @@ void smartSort(const smartMemory<T, location> &data)
 	T *p = data.data();
 	const smartSize n = data.size();
 	if (n < 2) return;
-	if constexpr (location == smartUnified) { smartSort(smartDetail::asDevice(data)); smartWait(); return; }
+	if constexpr (location == smartUnified) { smartSort(smartDetail::asDevice(data)); smartOnDevice on(data.device()); smartWait(); return; }
 	smartDetail::beforeReading<location>();
 #ifdef SMART_CUDA
 	if constexpr (location == smartDevice)
@@ -186,7 +186,7 @@ void smartScan(const smartMemory<T, location> &data, const smartMemory<U, locati
 	typedef typename std::remove_const<T>::type Value;
 	static_assert(!std::is_const<U>::value, "Smart CUDA: this memory is read-only");
 	static_assert(std::is_arithmetic<Value>::value && std::is_arithmetic<U>::value, "Smart CUDA: this algorithm is only for numbers");
-	if constexpr (location == smartUnified) { smartScan(smartDetail::asDevice(data), smartDetail::asDevice(out)); smartWait(); return; }
+	if constexpr (location == smartUnified) { smartScan(smartDetail::asDevice(data), smartDetail::asDevice(out)); smartOnDevice on(data.device()); smartWait(); return; }
 	smartDetail::beforeReading<location>();
 	const Value *p = data.data();
 	U *q = out.data();

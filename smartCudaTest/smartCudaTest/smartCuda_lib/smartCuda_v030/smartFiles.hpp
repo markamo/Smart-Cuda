@@ -240,7 +240,7 @@ namespace smartDetail
 		smartMemory<T, location> &to;
 		smartMemory<Base, smartPinnedHost> between;
 		smartSize done = 0;
-		explicit Filler(smartMemory<T, location> &_to) : to(_to) { if constexpr (location == smartUnified) smartWait(); }
+		explicit Filler(smartMemory<T, location> &_to) : to(_to) { beforeReading<location>(); }
 		smartSize left() const { return to.size() * NumpyType<T>::lanes - done; }
 		Base *room(smartSize n)
 		{
@@ -645,7 +645,7 @@ namespace smartDetail
 		}
 		else
 		{
-			if constexpr (location == smartUnified) smartWait();
+			beforeReading<location>();
 			table.read((Base *)a.data());
 		}
 	}
@@ -680,7 +680,7 @@ namespace smartDetail
 		const bool text = e == ".csv" || e == ".txt";
 		if (text && (a.sizeZ() > 1 || a.sizeW() > 1 || (Type::lanes > 1 && a.sizeY() > 1))) smartFail("%s can only have rows and columns. save this array as .npy, or one slice of it", path.c_str());
 		const smartSize wide = Type::lanes > 1 ? Type::lanes : a.sizeY() > 1 ? a.sizeX() : 1; // of a row
-		if constexpr (location == smartUnified) smartWait();
+		beforeReading<location>();
 		OpenFile file(path, "wb");
 		if (e == ".npy")
 		{

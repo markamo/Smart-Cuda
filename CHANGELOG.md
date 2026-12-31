@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.5 (31 December 2026)
+
+Only fixes, for memory that the CPU and several GPUs use together. Found in a review of 0.3.4 by agy.
+
+- Fixed: with two GPUs, `smartFor`, `smartForOn`, `smartTexture`, `smartLoad`, `smartSave` and pages could use pinned or unified memory before a kernel of the other GPU had written it.
+- Fixed: `smartLoad` and `smartSave` did not wait for kernels that use pinned memory, also with one GPU.
+- Fixed: `smartSort` and `smartScan` of unified memory returned before they were done if another GPU was the current one.
+
 ## 0.3.4 (31 December 2026)
 
 - New: `smartLoad<float>("a.npy")` loads a file to the GPU or the CPU, and `smartSave(a, "a.npy")` writes one. Formats: `.npy` of numpy, `.csv`, `.txt`, `.bin` and `.raw`.

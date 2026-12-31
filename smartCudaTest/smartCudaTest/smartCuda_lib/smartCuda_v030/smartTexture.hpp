@@ -101,7 +101,7 @@ public:
 		smartOnDevice on(gpu);
 		store.make(data.sizeX(), data.sizeY(), data.sizeZ(), edge, between == smartSmooth);
 		nx = data.sizeX(); ny = data.sizeY(); nz = data.sizeZ();
-		try { store.fill(from, nx, ny, nz); }
+		try { smartDetail::beforeUsing<location>(); store.fill(from, nx, ny, nz); }
 		catch (...) { free(); throw; }
 	}
 	smartTexture(smartTexture &&other) noexcept { take(other); }
@@ -117,6 +117,7 @@ public:
 		if (nx == 0 || data.sizeX() != nx || data.sizeY() != ny || data.sizeZ() != nz || data.sizeW() != 1)
 			smartFail("the texture has %lld x %lld x %lld elements, and the data %lld x %lld x %lld", nx, ny, nz, data.sizeX(), data.sizeY(), data.sizeZ());
 		smartOnDevice on(gpu);
+		smartDetail::beforeUsing<location>();
 		store.fill(from, nx, ny, nz);
 		return *this;
 	}

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: memory that knows who owns it
+ *  SMART CUDA 0.3.5: memory that knows who owns it
  *
  *  smartOwn     the memory is freed automatically at the end of the scope
  *  smartKeep    the memory lives on until you clean it
@@ -491,7 +491,9 @@ namespace smartDetail
 		return smartMemory<T>(m.data(), m.sizeX(), m.sizeY(), m.sizeZ(), m.sizeW(), m.device());
 	}
 
-	// before the CPU reads memory that kernels may still be writing to
+	// before the current GPU uses memory that another GPU may still be writing to
+	template <int location> void beforeUsing() { if (location == smartPinnedHost || location == smartUnified) waitForOtherDevices(); }
+	// before the CPU reads or writes memory that kernels may still be using
 	template <int location> void beforeReading() { if (location == smartPinnedHost || location == smartUnified) { smartWait(); waitForOtherDevices(); } }
 }
 

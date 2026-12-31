@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.4: running on NVIDIA GPUs. Included by smartTarget.hpp
+ *  SMART CUDA 0.3.5: running on NVIDIA GPUs. Included by smartTarget.hpp
  */
 
 #pragma once
