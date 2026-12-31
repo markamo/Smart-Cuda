@@ -281,10 +281,15 @@ public:
 	template <typename Part, int places>
 	smartMemory(smartExpression<Part, places> &&e) { *this = std::move(e); }
 	template <typename Part, int places>
+	smartMemory(const smartExpression<Part, places> &)
+	{
+		static_assert(sizeof(Part) == 0, "Smart CUDA: the result of an operator cannot be kept with auto. write smartMemory<float> r = a + b;");
+	}
+	template <typename Part, int places>
 	smartMemory &operator=(smartExpression<Part, places> &&e)
 	{
 		static_assert(!std::is_const<T>::value, "Smart CUDA: this memory is read-only");
-		if (ptr == NULL && size() == 0 && owner == smartDetail::owned && e.size() > 0)
+		if (ptr == NULL && size() == 0 && owner == smartDetail::owned) // also an empty one with a shape, 0 x 5
 		{
 			smartOnDevice on(e.device() >= 0 ? e.device() : smartCurrentDevice());
 			const smartSize *m = e.sizes();

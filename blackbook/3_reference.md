@@ -113,11 +113,12 @@ a.slice(1, 4) = a.slice(0, 4) + a.slice(1, 4) * 2;    // overlapping slices: as 
 | `a + b`, `a - b`, `a * b`, `a / b`, `-a` | element by element. `a * b` is not a matrix product: that is `p.multiply` |
 | `a += b`, `-=`, `*=`, `/=` | into `a` |
 | `a < b`, `>`, `<=`, `>=`, `==`, `!=` | 0 or 1 for each element, for `smartMemory<unsigned char>` or any other type |
-| `a && b`, `a \|\| b`, `!a` | what is not 0 is true. Both sides are always calculated |
+| `a && b`, `a \|\| b`, `!a` | what is not 0 is true. As in a loop, the right side is only calculated where it matters: `b != 0 && a / b > 3` never divides by 0 |
 
 * On either side is an array or a number. Arrays need the same shape, and must be in the same place: on one GPU, or on the CPU. Nothing is copied between them behind your back.
 * `=` runs all operators of a line as one kernel. On the GPU it returns before the kernel is done, like `smartLaunch`. It keeps the memory of `c`, and writes through a borrow or a slice. If `c` is empty, it gets memory and the shape.
-* Not with `auto`: `a + b` is a description that points to `a` and `b`, until `=` runs it. Write `smartMemory<float> d = a + b;`. The compiler refuses the use of such a description later.
+* Not with `auto`: `a + b` is a description that points to `a` and `b`, until `=` runs it. Write `smartMemory<float> d = a + b;`. The compiler refuses the use of such a description later. A function or lambda that returns `a + b` needs this type too, not `auto`: its own arrays are gone when it ends, and the compiler cannot see that.
+* Pinned and unified memory can be used by all GPUs and by the CPU. The operators wait for the other GPUs before they use it. Your own kernels do not: call `smartWait()` on the GPU that wrote it.
 * Types follow C++: `1 / a` is 0 for most whole numbers. But a number beside a `float` array becomes `float`, so `a * 0.1` is not slowed down by `double`.
 * The last digit can be different on the CPU and the GPU, as in kernels: the GPU rounds `a * b + c` once.
 * For numbers only, not for `float3`. No functions such as `sqrt`, and no conditions: use `smartFor` or a kernel.

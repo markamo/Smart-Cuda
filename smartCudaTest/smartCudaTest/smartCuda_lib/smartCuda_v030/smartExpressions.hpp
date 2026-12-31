@@ -11,6 +11,8 @@
  *
  *  a + 2 * b does no work: it is a description, and = runs it. so it cannot be kept with auto: write the type, as for d.
  *
+ *  a function or lambda that returns a + b needs the type smartMemory<float> too, not auto: its arrays are gone when it ends.
+ *
  *  Copyright (c) 2013-2026 Mark Amo-Boateng. MIT License, see LICENSE.
  */
 
@@ -43,11 +45,19 @@ namespace smartDetail
 		smartAnywhere T at(smartSize) const { return v; }
 		bool disturbed(const void *, const void *, size_t, smartSize) const { return false; }
 	};
+	struct Both { template <typename A, typename B> smartAnywhere static bool of(A a, B b) { return a != 0 && b != 0; } };
+	struct Either { template <typename A, typename B> smartAnywhere static bool of(A a, B b) { return a != 0 || b != 0; } };
 	template <typename Op, typename A, typename B> struct PairPart
 	{
 		A a; B b;
 		typedef decltype(Op::of(typename A::Type(), typename B::Type())) Type;
-		smartAnywhere Type at(smartSize i) const { return Op::of(a.at(i), b.at(i)); }
+		smartAnywhere Type at(smartSize i) const
+		{
+			// as in a loop, the right side is only calculated if it matters: b != 0 && a / b > 3
+			if constexpr (std::is_same<Op, Both>::value) return a.at(i) != 0 && b.at(i) != 0;
+			else if constexpr (std::is_same<Op, Either>::value) return a.at(i) != 0 || b.at(i) != 0;
+			else return Op::of(a.at(i), b.at(i));
+		}
 		bool disturbed(const void *from, const void *to, size_t bytes, smartSize n) const { return a.disturbed(from, to, bytes, n) || b.disturbed(from, to, bytes, n); }
 	};
 	template <typename Op, typename A> struct SinglePart
@@ -67,8 +77,6 @@ namespace smartDetail
 	struct MoreOrEqual { template <typename A, typename B> smartAnywhere static bool of(A a, B b) { return a >= b; } };
 	struct Equal { template <typename A, typename B> smartAnywhere static bool of(A a, B b) { return a == b; } };
 	struct NotEqual { template <typename A, typename B> smartAnywhere static bool of(A a, B b) { return a != b; } };
-	struct Both { template <typename A, typename B> smartAnywhere static bool of(A a, B b) { return a != 0 && b != 0; } };
-	struct Either { template <typename A, typename B> smartAnywhere static bool of(A a, B b) { return a != 0 || b != 0; } };
 	struct Negative { template <typename A> smartAnywhere static auto of(A a) { return -a; } };
 	struct Not { template <typename A> smartAnywhere static bool of(A a) { return a == 0; } };
 
@@ -95,11 +103,58 @@ class [[nodiscard]] smartExpression
 {
 	Part part;
 	smartSize n[4];
-	int gpu; // that holds its arrays. -1: any
+	int gpu;     // that holds its arrays. -1: any
+	bool shared; // has pinned or unified memory, which other GPUs and the CPU can use too
 
 	template <typename P, int l> friend class smartExpression;
 	friend struct smartExpressionMaker;
-	smartExpression(const Part &_part, const smartSize *_n, int _gpu) : part(_part), n{_n[0], _n[1], _n[2], _n[3]}, gpu(_gpu) {}
+	template <typename T, int location> friend class smartMemory;
+	smartExpression(const Part &_part, const smartSize *_n, int _gpu, bool _shared) : part(_part), n{_n[0], _n[1], _n[2], _n[3]}, gpu(_gpu), shared(_shared) {}
+
+	// only for =, which does not take an expression that was kept
+	template <typename T, int location> void into(const smartMemory<T, location> &out) const
+	{
+		static_assert(std::is_arithmetic<T>::value, "Smart CUDA: operators work with numbers, not with types such as float3");
+		const bool onGpu = location == smartDevice || (location == smartUnified && (places & smartDetail::forGpu) != 0) || (places & smartDetail::forCpu) == 0;
+		static_assert(location != smartDevice || (places & smartDetail::forGpu) != 0, "Smart CUDA: this expression has CPU memory, and its result is on the GPU. copy the array to the GPU first, with =");
+		static_assert(location != smartHost || (places & smartDetail::forCpu) != 0, "Smart CUDA: this expression has GPU memory, and its result is on the CPU. calculate on the GPU, and copy the result with =");
+		if (out.sizeX() != n[0] || out.sizeY() != n[1] || out.sizeZ() != n[2] || out.sizeW() != n[3])
+			smartFail("the result of these operators has the shape %lld x %lld x %lld x %lld, and does not fit into %lld x %lld x %lld x %lld", n[0], n[1], n[2], n[3], out.sizeX(), out.sizeY(), out.sizeZ(), out.sizeW());
+		if (size() == 0) return;
+		const bool anyShared = shared || location == smartPinnedHost || location == smartUnified;
+		const int here = smartCurrentDevice(), run = location == smartDevice ? out.device() : gpu >= 0 ? gpu : here;
+		if (part.disturbed(out.data(), out.data() + size(), sizeof(T), size())) // overlapping slices
+		{
+			{
+				smartOnDevice on(run);
+				auto between = smartOwn<T, location>(n[0], n[1], n[2], n[3]);
+				into(between);
+				if (location != smartDevice) smartWait();
+				out.borrow() = between;
+				if (anyShared && run != here) smartWait();
+			}
+			return;
+		}
+		if constexpr (onGpu)
+		{
+			if (location == smartDevice && gpu >= 0 && gpu != out.device()) smartFail("the arrays of these operators are on GPU %d, and the result is on GPU %d. copy them to one GPU with =", gpu, out.device());
+			smartOnDevice on(run);
+			if (anyShared) smartDetail::waitForOtherDevices(); // one of them can still write it
+			smartLaunch((smartDetail::calculate<T, Part>), size(), out.data(), part, size());
+			if (anyShared && run != here) smartWait(); // what comes next only waits for the current GPU
+		}
+		else
+		{
+			if (anyShared) { smartWait(); smartDetail::waitForOtherDevices(); } // a kernel can still use it
+			T *to = out.data();
+			const Part &from = part;
+			const long long count = size();
+#ifdef _OPENMP
+#pragma omp parallel for schedule(static) if (count > 100000)
+#endif
+			for (long long i = 0; i < count; i++) to[i] = (T)from.at(i);
+		}
+	}
 
 public:
 	typedef typename Part::Type Type;
@@ -110,41 +165,6 @@ public:
 	const smartSize *sizes() const { return n; }
 	int device() const { return gpu; }
 
-	template <typename T, int location> void into(const smartMemory<T, location> &out) const
-	{
-		static_assert(std::is_arithmetic<T>::value, "Smart CUDA: operators work with numbers, not with types such as float3");
-		const bool onGpu = location == smartDevice || (location == smartUnified && (places & smartDetail::forGpu) != 0) || (places & smartDetail::forCpu) == 0;
-		static_assert(location != smartDevice || (places & smartDetail::forGpu) != 0, "Smart CUDA: this expression has CPU memory, and its result is on the GPU. copy the array to the GPU first, with =");
-		static_assert(location != smartHost || (places & smartDetail::forCpu) != 0, "Smart CUDA: this expression has GPU memory, and its result is on the CPU. calculate on the GPU, and copy the result with =");
-		if (out.sizeX() != n[0] || out.sizeY() != n[1] || out.sizeZ() != n[2] || out.sizeW() != n[3])
-			smartFail("the result of these operators has the shape %lld x %lld x %lld x %lld, and does not fit into %lld x %lld x %lld x %lld", n[0], n[1], n[2], n[3], out.sizeX(), out.sizeY(), out.sizeZ(), out.sizeW());
-		if (size() == 0) return;
-		if (part.disturbed(out.data(), out.data() + size(), sizeof(T), size())) // overlapping slices
-		{
-			smartOnDevice on(location == smartDevice || location == smartUnified ? out.device() : smartCurrentDevice());
-			auto between = smartOwn<T, location>(n[0], n[1], n[2], n[3]);
-			into(between);
-			out.borrow() = between;
-			return;
-		}
-		if constexpr (onGpu)
-		{
-			if (location == smartDevice && gpu >= 0 && gpu != out.device()) smartFail("the arrays of these operators are on GPU %d, and the result is on GPU %d. copy them to one GPU with =", gpu, out.device());
-			smartOnDevice on(location == smartDevice ? out.device() : gpu >= 0 ? gpu : smartCurrentDevice());
-			smartLaunch((smartDetail::calculate<T, Part>), size(), out.data(), part, size());
-		}
-		else
-		{
-			smartWait(); // a kernel can still use pinned or unified memory
-			T *to = out.data();
-			const Part &from = part;
-			const long long count = size();
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static) if (count > 100000)
-#endif
-			for (long long i = 0; i < count; i++) to[i] = (T)from.at(i);
-		}
-	}
 	template <typename T = Type> explicit operator bool() const
 	{
 		static_assert(sizeof(T) == 0, "Smart CUDA: a == b compares each element, so it is not one yes or no. to compare whole arrays: a.toVector() == b.toVector(), or bench.check(a, b)");
@@ -160,9 +180,9 @@ struct smartExpressionMaker // of the operators below
 		static_assert(std::is_arithmetic<Value>::value, "Smart CUDA: operators work with numbers, not with types such as float3");
 		const smartSize n[4] = {a.sizeX(), a.sizeY(), a.sizeZ(), a.sizeW()};
 		constexpr int places = location == smartHost ? smartDetail::forCpu : location == smartDevice ? smartDetail::forGpu : smartDetail::forCpu | smartDetail::forGpu;
-		return smartExpression<smartDetail::ArrayPart<Value>, places>({a.data()}, n, location == smartDevice && a.data() != NULL ? a.device() : -1);
+		return smartExpression<smartDetail::ArrayPart<Value>, places>({a.data()}, n, location == smartDevice && a.data() != NULL ? a.device() : -1, location == smartPinnedHost || location == smartUnified);
 	}
-	template <typename P, int places> static smartExpression<P, places> of(const smartExpression<P, places> &e) { return smartExpression<P, places>(e.part, e.n, e.gpu); }
+	template <typename P, int places> static smartExpression<P, places> of(const smartExpression<P, places> &e) { return smartExpression<P, places>(e.part, e.n, e.gpu, e.shared); }
 
 	// a number takes the type of an array with a floating point type: a * 2.0 stays float
 	template <typename Other, typename S> static auto number(S v)
@@ -182,13 +202,13 @@ struct smartExpressionMaker // of the operators below
 		{
 			auto x = of(a);
 			auto y = number<typename decltype(x)::Type>(b);
-			return smartExpression<smartDetail::PairPart<Op, decltype(x.part), decltype(y)>, placesOf(&x)>({x.part, y}, x.n, x.gpu);
+			return smartExpression<smartDetail::PairPart<Op, decltype(x.part), decltype(y)>, placesOf(&x)>({x.part, y}, x.n, x.gpu, x.shared);
 		}
 		else if constexpr (!smartDetail::isWhole<A>)
 		{
 			auto y = of(b);
 			auto x = number<typename decltype(y)::Type>(a);
-			return smartExpression<smartDetail::PairPart<Op, decltype(x), decltype(y.part)>, placesOf(&y)>({x, y.part}, y.n, y.gpu);
+			return smartExpression<smartDetail::PairPart<Op, decltype(x), decltype(y.part)>, placesOf(&y)>({x, y.part}, y.n, y.gpu, y.shared);
 		}
 		else
 		{
@@ -199,14 +219,14 @@ struct smartExpressionMaker // of the operators below
 			for (int k = 0; k < 4; k++) if (x.n[k] != y.n[k])
 				smartFail("operators need arrays of the same shape, not %lld x %lld x %lld x %lld and %lld x %lld x %lld x %lld", x.n[0], x.n[1], x.n[2], x.n[3], y.n[0], y.n[1], y.n[2], y.n[3]);
 			if (x.gpu >= 0 && y.gpu >= 0 && x.gpu != y.gpu) smartFail("the arrays of these operators are on different GPUs (%d and %d). copy them to one GPU with =", x.gpu, y.gpu);
-			return smartExpression<smartDetail::PairPart<Op, decltype(x.part), decltype(y.part)>, places>({x.part, y.part}, x.n, x.gpu >= 0 ? x.gpu : y.gpu);
+			return smartExpression<smartDetail::PairPart<Op, decltype(x.part), decltype(y.part)>, places>({x.part, y.part}, x.n, x.gpu >= 0 ? x.gpu : y.gpu, x.shared || y.shared);
 		}
 	}
 	template <typename Op, typename A> static auto single(A &&a)
 	{
 		check<A>();
 		auto x = of(a);
-		return smartExpression<smartDetail::SinglePart<Op, decltype(x.part)>, placesOf((decltype(x) *)NULL)>({x.part}, x.n, x.gpu);
+		return smartExpression<smartDetail::SinglePart<Op, decltype(x.part)>, placesOf((decltype(x) *)NULL)>({x.part}, x.n, x.gpu, x.shared);
 	}
 	template <typename P, int places> static constexpr int placesOf(const smartExpression<P, places> *) { return places; }
 };

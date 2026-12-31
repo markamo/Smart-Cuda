@@ -63,7 +63,7 @@ A copy is a snapshot, a borrow is the live state:
 * `a.toVector()` copies everything to a new `std::vector`. `a.get(i, j)` copies one element: only for checking results, never in a loop.
 * `a.slice(0, 10) = b.slice(5, 10);` copies a part into a part.
 * `swap(a, b);` exchanges two arrays without copying, for simulations. Do not write `std::swap`.
-* Operators work on whole arrays, element by element: `c = a + 2 * b;`, `a += b;`, `chosen = size > 10 && brightness > 0.5f;` (0 or 1), `smartMemory<float> d = a - b;` (new memory). `+ - * /`, `-a`, `+= -= *= /=`, `< > <= >= == !=`, `&& || !`, for numbers and arrays of the same shape in the same place. One kernel, no arrays in between. Not with `auto`. `a * b` is not a matrix product (`p.multiply`). No functions such as `sqrt`: use `smartFor`.
+* Operators work on whole arrays, element by element: `c = a + 2 * b;`, `a += b;`, `chosen = size > 10 && brightness > 0.5f;` (0 or 1), `smartMemory<float> d = a - b;` (new memory). `+ - * /`, `-a`, `+= -= *= /=`, `< > <= >= == !=`, `&& || !`, for numbers and arrays of the same shape in the same place. One kernel, no arrays in between. Not with `auto`, also not as the return type of a function or lambda. `a * b` is not a matrix product (`p.multiply`). No functions such as `sqrt`: use `smartFor`.
 * CPU memory can be used directly: `h(i, j) = 1;`. GPU memory cannot.
 * `a.print("flow");` prints one line: `flow: 640 x 480 float, 1.17 MB on GPU 0, from 0 to 9.5, mean 2.1, 3 NaN or infinite`. It waits for kernels.
 * `a.size()`, `a.sizeX()`..`a.sizeW()`, `a.data()` (the pointer), `a.device()`, `a.owns()`, `a.clean()` (free now).

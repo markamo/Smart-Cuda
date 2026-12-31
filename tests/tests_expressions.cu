@@ -150,6 +150,46 @@ static void testPlaces()
 	CHECK(big.get(2999, 999) == 2 * 3998 - 1 && big.get(0, 0) == -1);
 }
 
+// only what matters is calculated, empty arrays keep their shape
+static void testGuards()
+{
+	auto a = smartOwn<int, smartHost>(4), b = smartOwn<int, smartHost>(4), c = smartOwn<int, smartHost>(4);
+	a = {10, 10, 10, 10}; b = {0, 2, 0, 5};
+	c = b != 0 && a / b > 3; CHECK((c.toVector() == std::vector<int>{0, 1, 0, 0}));
+	c = b == 0 || a / b > 3; CHECK((c.toVector() == std::vector<int>{1, 1, 1, 0}));
+	c = b != 0 && (b != 5 && a / b > 3); CHECK((c.toVector() == std::vector<int>{0, 1, 0, 0}));
+	auto none = smartOwn<float>(0, 5);
+	smartMemory<float> d = none + 1.0f;
+	CHECK(d.sizeX() == 0 && d.sizeY() == 5 && d.data() == NULL);
+	smartMemory<float> e; e = none * 2; e = none - 1;
+	CHECK(e.sizeY() == 5);
+}
+
+// memory that two GPUs and the CPU use one after the other, without smartWait
+template <int location> static void testShared()
+{
+	const smartSize n = 10000000;
+	auto shared = smartOwn<float, location>(n);
+	auto onCpu = smartOwn<float, smartHost>(n);
+	auto zero = smartOwn<float>(n);
+	smartMemory<float> one;
+	{ smartOnDevice gpu(1); one = smartOwn<float>(n); }
+	auto wrong = [&](float v) { long long bad = 0; for (smartSize i = 0; i < n; i++) bad += onCpu(i) != v; return bad; };
+	for (int k = 1; k <= 3; k++)
+	{
+		one = one * 0 + k; zero = zero * 0 + k;
+		shared = one + 1; onCpu = shared + 10; CHECK(wrong(k + 11.0f) == 0);  // GPU 1, then the CPU
+		shared = zero + 2; one = shared + 10; onCpu = one; CHECK(wrong(k + 12.0f) == 0); // GPU 0, then GPU 1
+		one = shared.copy() + 1; onCpu = one; CHECK(wrong(k + 3.0f) == 0);    // a temporary, freed while GPU 0 is the current one
+		shared = zero + 0;
+		shared.slice(0, n - 1) = shared.slice(1, n - 1) + one.slice(0, n - 1); // overlapping, on GPU 1
+		onCpu = shared + 0; CHECK(onCpu(0) == 2 * k + 3 && onCpu(n / 2) == 2 * k + 3 && onCpu(n - 2) == 2 * k + 3 && onCpu(n - 1) == k);
+		{ smartOnDevice gpu(1); shared = one * 2; }
+		onCpu = shared + 0; CHECK(wrong(2 * k + 6.0f) == 0);
+	}
+	CHECK(smartCurrentDevice() == 0);
+}
+
 class Inside // smartFor does not work in a private function
 {
 	smartMemory<float> state = smartOwn<float>(4);
@@ -166,7 +206,8 @@ int main()
 		testAll<float, smartDevice>(); testAll<double, smartDevice>(); testAll<int, smartDevice>(); testAll<unsigned char, smartDevice>();
 		testAll<float, smartHost>(); testAll<int, smartHost>(); testAll<short, smartUnified>(); testAll<long long, smartPinnedHost>();
 		testMemory<smartDevice>(); testMemory<smartHost>(); testMemory<smartPinnedHost>(); testMemory<smartUnified>();
-		testPlaces();
+		testPlaces(); testGuards();
+		if (smartDeviceCount() > 1) { testShared<smartPinnedHost>(); testShared<smartUnified>(); }
 		CHECK(Inside().value() == 2);
 		smartWait();
 	}

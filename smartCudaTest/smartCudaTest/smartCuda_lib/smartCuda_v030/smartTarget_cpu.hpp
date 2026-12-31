@@ -353,6 +353,7 @@ namespace smartDetail
 	inline void returnToDevice(int) noexcept {}
 	inline void checkStarted(const char *) {} // kernels are done when smartLaunch returns
 	inline void waitForDevice() {}
+	inline void waitForOtherDevices() {}
 
 	inline const char *release(void *ptr, int) noexcept { free(ptr); return NULL; }
 	inline void *allocate(size_t bytes, int location)

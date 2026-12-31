@@ -523,7 +523,7 @@ namespace smartDetail
 		bool starts = true; // of a cell. a quote in the middle is only a letter
 		while (c < end)
 		{
-			if (starts && *c == '"') { for (c++; c < end && *c != '"'; c++) {} c++; starts = c < end && *c == '"'; continue; }
+			if (starts && *c == '"') { for (c++; c < end && *c != '"'; c++) {} if (c < end) c++; starts = c < end && *c == '"'; continue; }
 			starts = *c == ';' || *c == ',' || *c == '\t' || *c == ' ';
 			rest += *c++;
 		}
