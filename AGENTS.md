@@ -63,8 +63,15 @@ A copy is a snapshot, a borrow is the live state:
 * `a.toVector()` copies everything to a new `std::vector`. `a.get(i, j)` copies one element: only for checking results, never in a loop.
 * `a.slice(0, 10) = b.slice(5, 10);` copies a part into a part.
 * `swap(a, b);` exchanges two arrays without copying, for simulations. Do not write `std::swap`.
+* Operators work on whole arrays, element by element: `c = a + 2 * b;`, `a += b;`, `chosen = size > 10 && brightness > 0.5f;` (0 or 1), `smartMemory<float> d = a - b;` (new memory). `+ - * /`, `-a`, `+= -= *= /=`, `< > <= >= == !=`, `&& || !`, for numbers and arrays of the same shape in the same place. One kernel, no arrays in between. Not with `auto`, also not as the return type of a function or lambda. `a * b` is not a matrix product (`p.multiply`). No functions such as `sqrt`: use `smartFor`.
 * CPU memory can be used directly: `h(i, j) = 1;`. GPU memory cannot.
+* `a.print("flow");` prints one line: `flow: 640 x 480 float, 1.17 MB on GPU 0, from 0 to 9.5, mean 2.1, 3 NaN or infinite`. It waits for kernels.
 * `a.size()`, `a.sizeX()`..`a.sizeW()`, `a.data()` (the pointer), `a.device()`, `a.owns()`, `a.clean()` (free now).
+
+## Files
+* `auto a = smartLoad<float>("a.npy");` is a file on the GPU, with its shape. `smartLoad<float, smartHost>("a.npy")` on the CPU, `smartLoad<float>("a.bin", nx, ny)` with your own shape, `smartLoad(a, "b.npy");` into memory that exists. Endings: `.npy` (numpy, `a[y, x]` there is `a(x, y)` here), `.csv`, `.txt` (columns are `x`), `.bin`, `.raw`. Numbers are converted to `T`, and it is an error if one does not fit.
+* `smartSave(a, "a.npy");` writes the same endings. Others are pictures.
+* `smartTable t("flow.csv"); auto flow = t.column<float>("flow");` for tables with a title or text. Also by number, `t.names()`, `t.rows()`, `t.columns()`. Empty cells are NaN.
 
 ## Kernels
 * `smartCompute name(...)` starts a kernel. It means `__global__ void`, which works too. `smartAnywhere float name(...)` starts a function that kernels and normal code can call (`__host__ __device__`).

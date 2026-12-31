@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(SmartCuda VERSION 0.3.3 LANGUAGES CXX)
+project(SmartCuda VERSION 0.3.4 LANGUAGES CXX)
 
 # Without CUDA, only the CPU version of v0.3 is built
 include(CheckLanguage)
@@ -107,6 +107,11 @@ if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     smartProgram(smartCudaTestsRecord tests/tests_record.cu)
     target_link_libraries(smartCudaTestsRecord${end} PRIVATE Threads::Threads)
     add_test(NAME smartCudaTestsRecord${end} COMMAND smartCudaTestsRecord${end})
+    smartProgram(smartCudaTestsExpressions tests/tests_expressions.cu)
+    add_test(NAME smartCudaTestsExpressions${end} COMMAND smartCudaTestsExpressions${end})
+    smartProgram(smartCudaTestsFiles tests/tests_files.cu)
+    target_link_libraries(smartCudaTestsFiles${end} PRIVATE Threads::Threads)
+    add_test(NAME smartCudaTestsFiles${end} COMMAND smartCudaTestsFiles${end})
     smartProgram(smartCudaTestsOperators tests/tests_operators.cu)
     add_test(NAME smartCudaTestsOperators${end} COMMAND smartCudaTestsOperators${end})
     smartProgram(loopExample examples/loop.cu)

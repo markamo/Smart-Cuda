@@ -17,6 +17,30 @@ a = v;             // gets the size of v
 v = a.toVector();  // or, into a vector that has the right size: smartBorrow(v) = a;
 ```
 
+### Load and save files
+<!-- code
+std::vector<float> numbers(12);
+for (int k = 0; k < 12; k++) numbers[k] = k * 0.5f;
+{ auto first = smartOwn<float>(4, 3); first = numbers; smartSave(first, "land.npy"); smartSave(first, "land.bin"); }
+{ FILE *f = fopen("flow.csv", "w"); fputs("day,flow\n1,2.5\n2,\n3,4\n", f); fclose(f); }
+---
+CHECK(land.sizeX() == 4 && land.sizeY() == 3 && land.toVector() == numbers);
+CHECK(onCpu(1, 0) == 0.5f && raw.sizeY() == 3 && raw.get(3, 2) == 5.5f);
+CHECK(flow.size() == 3 && flow.get(0) == 2.5f && std::isnan(flow.get(1)));
+-->
+```C++
+auto land = smartLoad<float>("land.npy");             // to the GPU, with the shape of the file
+auto onCpu = smartLoad<float, smartHost>("land.npy"); // to the CPU
+auto raw = smartLoad<float>("land.bin", 4, 3);        // only numbers: you say the type and the shape
+smartLoad(land, "land.npy");                          // into memory that exists: for many files
+smartSave(land, "land.csv");                          // the ending decides
+
+smartTable table("flow.csv");                         // columns with names
+auto flow = table.column<float>("flow");              // empty cells are NaN
+flow.print("flow");                                   // flow: 3 float, 12 bytes on GPU 0, from 2.5 to 4, mean 3.25, 1 NaN or infinite
+```
+`.npy` files are those of numpy: `np.save("land.npy", a)` and `np.load("land.npy")`. `a[y, x]` in Python is `a(x, y)` here. They are the best choice for large data: exact, with a shape, and as fast as the disk. Text is for small data and for other programs.
+
 ### Fill an array
 <!-- code
 const int n = 1000;

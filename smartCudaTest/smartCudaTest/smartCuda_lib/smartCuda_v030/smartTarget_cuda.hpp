@@ -1,10 +1,11 @@
 /*
- *  SMART CUDA 0.3.3: running on NVIDIA GPUs. Included by smartTarget.hpp
+ *  SMART CUDA 0.3.4: running on NVIDIA GPUs. Included by smartTarget.hpp
  */
 
 #pragma once
 
 #include <cuda_runtime.h>
+#include <atomic>
 #include <vector>
 #if __has_include(<nvtx3/nvToolsExt.h>)
 #include <nvtx3/nvToolsExt.h>
@@ -89,13 +90,21 @@ namespace smartDetail
 		int count = 0;
 		return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
 	}
+	// one bit for each GPU that this program used so far. waiting for another one would only start it
+	inline std::atomic<unsigned long long> &usedDevices() { static std::atomic<unsigned long long> used{0}; return used; }
+	inline int usingDevice(int device)
+	{
+		const unsigned long long bit = 1ull << (device & 63);
+		if ((usedDevices().load(std::memory_order_relaxed) & bit) == 0) usedDevices() |= bit;
+		return device;
+	}
 	inline int currentDevice()
 	{
 		int device = 0;
 		smartCheck(cudaGetDevice(&device), "reading the current device");
-		return device;
+		return usingDevice(device);
 	}
-	inline void useDevice(int device) { smartCheck(cudaSetDevice(device), "selecting device %d of %d", device, countDevices()); }
+	inline void useDevice(int device) { smartCheck(cudaSetDevice(device), "selecting device %d of %d", device, countDevices()); usingDevice(device); }
 	inline void returnToDevice(int device) noexcept { cudaSetDevice(device); }
 
 	// throws if the work started since the last check could not start
@@ -106,6 +115,24 @@ namespace smartDetail
 		checkStarted("starting work on the GPU");
 	}
 
+	// pinned and unified memory can be used by all GPUs, but they do not wait for each other. returns what failed
+	inline cudaError_t waitForOthers() noexcept
+	{
+		int here = 0;
+		cudaError_t status = cudaGetDevice(&here);
+		if (status != cudaSuccess) return status;
+		const unsigned long long others = usedDevices().load() & ~(1ull << (here & 63));
+		for (int d = 0; d < 64 && (others >> d) != 0; d++) if ((others >> d & 1) != 0)
+		{
+			cudaError_t now = cudaSetDevice(d);
+			if (now == cudaSuccess) now = cudaDeviceSynchronize();
+			if (status == cudaSuccess) status = now;
+		}
+		if (others != 0) cudaSetDevice(here);
+		return status;
+	}
+	inline void waitForOtherDevices() { smartCheck(waitForOthers(), "work on another GPU"); }
+
 	////////////////////////////////////////////////////////////////////////////
 	// memory
 
@@ -113,6 +140,7 @@ namespace smartDetail
 	inline const char *release(void *ptr, int location) noexcept
 	{
 		if (location == smartHost) { free(ptr); return NULL; }
+		if (location != smartDevice) waitForOthers(); // freeing only waits for the current GPU
 		cudaError_t status = location == smartPinnedHost ? cudaFreeHost(ptr) : cudaFree(ptr);
 		return status == cudaSuccess ? NULL : cudaGetErrorString(status);
 	}

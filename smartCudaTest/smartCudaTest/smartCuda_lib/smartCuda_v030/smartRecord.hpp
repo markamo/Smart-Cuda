@@ -17,7 +17,7 @@
 
 #pragma once
 
-#include "smartMemory.hpp"
+#include "smartFiles.hpp"
 #include <cerrno>
 #include <condition_variable>
 #include <cstdio>
@@ -37,41 +37,6 @@ enum smartWhenFull { smartWaitIfFull, smartSkipIfFull };
 
 namespace smartDetail
 {
-	// how numpy calls a type, and how many of them are in an element
-	template <typename T> struct NumpyType
-	{
-		static_assert(std::is_arithmetic<T>::value, "Smart CUDA: only numbers and types such as float3 or uchar4 can be recorded");
-		static const int lanes = 1;
-		static std::string name()
-		{
-			const char kind = std::is_same<T, bool>::value ? 'b' : std::is_floating_point<T>::value ? 'f' : std::is_signed<T>::value ? 'i' : 'u';
-			return std::string(sizeof(T) == 1 ? "|" : "<") + kind + std::to_string(sizeof(T));
-		}
-	};
-	template <typename T, int n> struct NumpyLanes { static const int lanes = n; static std::string name() { return NumpyType<T>::name(); } };
-	template <> struct NumpyType<float2> : NumpyLanes<float, 2> {};
-	template <> struct NumpyType<float3> : NumpyLanes<float, 3> {};
-	template <> struct NumpyType<float4> : NumpyLanes<float, 4> {};
-	template <> struct NumpyType<int2> : NumpyLanes<int, 2> {};
-	template <> struct NumpyType<int3> : NumpyLanes<int, 3> {};
-	template <> struct NumpyType<uchar4> : NumpyLanes<unsigned char, 4> {};
-
-	inline int seekTo(FILE *f, long long place, int from = SEEK_SET)
-	{
-#ifdef _WIN32
-		return _fseeki64(f, place, from);
-#else
-		return fseeko(f, (off_t)place, from);
-#endif
-	}
-	inline long long placeIn(FILE *f)
-	{
-#ifdef _WIN32
-		return _ftelli64(f);
-#else
-		return (long long)ftello(f);
-#endif
-	}
 	const int numpyHeader = 256; // bytes before the data
 }
 
@@ -291,81 +256,11 @@ class smartRecording
 	void parse()
 	{
 		typedef smartDetail::NumpyType<T> Type;
-		unsigned char first[12];
-		if (fread(first, 1, 10, file) != 10 || memcmp(first, "\x93NUMPY", 6) != 0) smartFail("%s is not a .npy file", path.c_str());
-		if (first[6] < 1 || first[6] > 3 || first[7] != 0) smartFail("%s has version %d.%d of the .npy format. 1.0, 2.0 and 3.0 can be read here", path.c_str(), first[6], first[7]);
-		size_t length = first[8] + 256 * (size_t)first[9];
-		start = 10;
-		if (first[6] > 1)
-		{
-			if (fread(first + 10, 1, 2, file) != 2) smartFail("%s is not complete", path.c_str());
-			length += ((size_t)first[10] << 16) + ((size_t)first[11] << 24);
-			start = 12;
-		}
-		if (length > 1000000) smartFail("%s is not a .npy file", path.c_str());
-		std::string text(length, ' ');
-		if (fread(&text[0], 1, length, file) != length) smartFail("%s is not complete", path.c_str());
-		start += (long long)length;
-		// the header is a dictionary of Python with just three entries: {'descr': '<f4', 'fortran_order': False, 'shape': (3, 2, 4), }
-		const char *c = text.c_str();
-		auto skip = [&] { c += strspn(c, " \t\r\n"); };
-		auto is = [&](char what) { skip(); if (*c != what) return false; c++; return true; };
-		auto quoted = [&](std::string &s) {
-			skip();
-			const char quote = *c;
-			if (quote != '\'' && quote != '"') return false;
-			const char *end = strchr(c + 1, quote);
-			if (end == NULL) return false;
-			s.assign(c + 1, end);
-			c = end + 1;
-			return true;
-		};
-		auto ends = [&] { skip(); return *c == ',' || *c == '}'; }; // the end of a value
-		auto broken = [&] { smartFail("%s has a header that is not complete, or damaged", path.c_str()); };
-		std::string found;
-		std::vector<long long> shape;
-		bool known[3] = {false, false, false}, columnsFirst = false;
-		if (!is('{')) broken();
-		while (!is('}'))
-		{
-			std::string key;
-			if (!quoted(key)) broken();
-			const int which = key == "descr" ? 0 : key == "fortran_order" ? 1 : key == "shape" ? 2 : -1;
-			if (which < 0 || known[which] || !is(':')) broken();
-			known[which] = true;
-			if (which == 0)
-			{
-				if (!quoted(found) || !ends()) smartFail("%s has a type that cannot be read here", path.c_str());
-			}
-			else if (which == 1)
-			{
-				skip();
-				columnsFirst = strncmp(c, "True", 4) == 0;
-				if (!columnsFirst && strncmp(c, "False", 5) != 0) smartFail("%s does not say in which order its numbers are", path.c_str());
-				c += columnsFirst ? 4 : 5;
-				if (!ends()) smartFail("%s does not say in which order its numbers are", path.c_str());
-			}
-			else // (3,) or (3, 2, 4): numbers with commas between them, and one after a single number
-			{
-				bool good = is('('), comma = false;
-				while (good && !is(')'))
-				{
-					char *next;
-					good = *c >= '0' && *c <= '9' && !(*c == '0' && c[1] >= '0' && c[1] <= '9') && (shape.empty() || comma);
-					if (!good) break;
-					errno = 0;
-					shape.push_back(strtoll(c, &next, 10));
-					good = errno == 0;
-					c = next;
-					if (*c == 'L') c++; // Python 2
-					comma = is(',');
-				}
-				if (!good || (shape.size() == 1 && !comma) || !ends()) smartFail("%s has a shape that cannot be read here", path.c_str());
-			}
-			if (!is(',') && *c != '}') broken();
-		}
-		skip();
-		if (c != text.c_str() + text.size() || !known[0] || !known[1] || !known[2]) broken();
+		const smartDetail::NumpyHeader h = smartDetail::readNumpyHeader(file, path);
+		start = h.start;
+		const std::string &found = h.type;
+		std::vector<long long> shape = h.shape;
+		const bool columnsFirst = h.columnsFirst;
 		if (found != Type::name()) smartFail("%s has numbers of the type %s, not %s", path.c_str(), found.c_str(), Type::name().c_str());
 		if (columnsFirst) smartFail("%s has its columns first. save it with np.save(name, np.ascontiguousarray(a))", path.c_str());
 		if (Type::lanes > 1)

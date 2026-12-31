@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.3: your own functions, connected
+ *  SMART CUDA 0.3.4: your own functions, connected
  *
  *      smartCompute blur(smartView<float> in, smartView<float, smartWrite> out, int radius);
  *      smartCompute mix(smartView<float> a, smartView<float> b, smartView<float, smartWrite> out, float how);
@@ -1068,9 +1068,8 @@ public:
 	{
 		const smartSettings s = settings();
 		std::string all;
-		char number[40];
 		auto plain = [](const std::string &name) { if (name.find_first_of("\t\r\n") != std::string::npos) smartFail("a name with a tab or a new line cannot be saved"); return name; };
-		for (const auto &k : s.knobs) { snprintf(number, sizeof(number), k.value == trunc(k.value) && fabs(k.value) < 1e20 ? "%.0f" : "%.17g", k.value); all += "knob\t" + plain(k.name) + "\t" + number + "\n"; }
+		for (const auto &k : s.knobs) all += "knob\t" + plain(k.name) + "\t" + smartDetail::NumberText(k.value == trunc(k.value) && fabs(k.value) < 1e20 ? "%.0f" : "%.17g", k.value).text + "\n";
 		for (const auto &stage : s.stages) all += "stage\t" + plain(stage.name) + "\t" + (stage.on ? "on" : "off") + "\t" + plain(stage.version) + "\n";
 		FILE *file = fopen(path, "w");
 		if (file == NULL) smartFail("cannot write %s", path);
@@ -1101,7 +1100,11 @@ public:
 			char *rest = NULL;
 			if (words.size() == 3 && words[0] == "knob" && !words[2].empty())
 			{
-				const double value = strtod(words[2].c_str(), &rest);
+				size_t point = words[2].find('.');
+				if (point == std::string::npos) point = words[2].find(','); // 0.3.3 wrote one in some languages
+				std::string text = words[2];
+				if (point != std::string::npos) { words[2][point] = '.'; text.replace(point, 1, smartDetail::DecimalPoint().text); }
+				const double value = strtod(text.c_str(), &rest);
 				for (const auto &k : allKnobs)
 					if (k->name == words[1] && k->whole && !exactly(words[2], value)) smartFail("line %d of %s: %s cannot be %s, because a knob cannot hold this number exactly", number, path, words[1].c_str(), words[2].c_str());
 				s.knobs.push_back({words[1], value});
@@ -1305,8 +1308,7 @@ private:
 		char number[400];
 		snprintf(number, sizeof(number), "%.0f", trunc(fabs(value)));
 		if ((whole.empty() ? std::string("0") : whole) == number) return true;
-		snprintf(number, sizeof(number), "%.17g", value); // how saveSettings() wrote large numbers until 0.3.2
-		return written == number;
+		return written == smartDetail::NumberText("%.17g", value).text; // how saveSettings() wrote large numbers until 0.3.2
 	}
 	smartDetail::Knob &findKnob(const std::string &name) const
 	{
@@ -1510,9 +1512,9 @@ public:
 				if (versions(i) > 1) from += "  [" + std::string(versionName(i)) + "]";
 				if (!enabled(i)) from += "  (off)";
 				const smartStats s = nodes[source(i)].layer->measure();
-				const float ms = i == 0 ? 0.0f : milliseconds(i);
-				if (isNumber(i)) fprintf(table, "%02d_%-21s %10.4f %14.6g %14.6g %14.6g %10lld  %s\n", i, file, ms, s.low, s.high, s.mean, (long long)s.bad, from.c_str());
-				else fprintf(table, "%02d_%-21s %10.4f %14s %14s %14s %10s  %s\n", i, file, ms, nodes[source(i)].layer->typeName, "", "", "", from.c_str());
+				const smartDetail::NumberText time("%10.4f", i == 0 ? 0.0f : milliseconds(i));
+				if (isNumber(i)) fprintf(table, "%02d_%-21s %s %s %s %s %10lld  %s\n", i, file, time.text, smartDetail::NumberText("%14.6g", s.low).text, smartDetail::NumberText("%14.6g", s.high).text, smartDetail::NumberText("%14.6g", s.mean).text, (long long)s.bad, from.c_str());
+				else fprintf(table, "%02d_%-21s %s %14s %14s %14s %10s  %s\n", i, file, time.text, nodes[source(i)].layer->typeName, "", "", "", from.c_str());
 				snprintf(path, sizeof(path), "%s/%02d_%s.png", folder, i, file);
 				if (isPicture(i)) smartSave(flat(picture(i)), path);
 				else if (isNumber(i)) smartSave(flat(numbers(i)), path, low == low ? low : (float)s.low, high == high ? high : (float)s.high, colors);

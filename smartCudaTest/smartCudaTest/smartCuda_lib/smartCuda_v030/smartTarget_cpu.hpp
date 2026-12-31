@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.3: running on the CPU, without CUDA. Included by smartTarget.hpp
+ *  SMART CUDA 0.3.4: running on the CPU, without CUDA. Included by smartTarget.hpp
  *
  *      g++ -std=c++17 -O3 -march=native -fopenmp -x c++ program.cu
  *
@@ -353,6 +353,7 @@ namespace smartDetail
 	inline void returnToDevice(int) noexcept {}
 	inline void checkStarted(const char *) {} // kernels are done when smartLaunch returns
 	inline void waitForDevice() {}
+	inline void waitForOtherDevices() {}
 
 	inline const char *release(void *ptr, int) noexcept { free(ptr); return NULL; }
 	inline void *allocate(size_t bytes, int location)

@@ -50,6 +50,7 @@ With pinned and unified memory, call `smartWait()` between a kernel and the CPU.
 | `a.size()`, `a.sizeX()`, `a.sizeY()`, `a.sizeZ()`, `a.sizeW()` | number of elements, in all and in each direction |
 | `a.shape()` | the size for `smartLaunch`, a `smartShape`. Up to 3 dimensions |
 | `a.data()` | the pointer |
+| `a.print("flow")` | prints one line: `flow: 640 x 480 float, 1.17 MB on GPU 0, from 0 to 9.5, mean 2.1, 3 NaN or infinite`. For looking at what was loaded. It waits for kernels, so not in a fast loop |
 | `a.view()` | a `smartView`, with `smartWrite` unless `a` is `const T`. Kernels get one automatically |
 | `a.device()` | the number of the GPU that holds it |
 | `a.owns()` | does this variable free the memory? |
@@ -92,6 +93,35 @@ For more than 4, combine two directions into one: `x = a + na * b`, and back wit
 * `copy()` makes memory in the same place, on the same GPU, and can be changed, also if it comes from a `peek()`.
 
 **Does `=` copy?** Look at what is on the left. `b = ...` copies into an array that exists. `auto x = ...` only gives a name to what the right side says: `auto x = a.borrow();` is live, and `auto x = a.copy();` is a snapshot.
+
+### Calculating with whole arrays
+<!-- code
+const int n = 5;
+auto a = smartOwn<float>(n), b = smartOwn<float>(n), c = smartOwn<float>(n);
+a = {1, 2, 3, 4, 5};
+b = {5, 4, 3, 2, 1};
+---
+CHECK(c.get(0) == 11 && c.get(4) == 7 && equal.get(2) == 1 && equal.get(1) == 0 && a.get(4) == 14 && a.get(1) == 5);
+-->
+```C++
+c = a + 2 * b;
+smartMemory<unsigned char> equal = a == b;
+a.slice(1, 4) = a.slice(0, 4) + a.slice(1, 4) * 2;    // overlapping slices: as if the right side was copied first
+```
+| | |
+|---|---|
+| `a + b`, `a - b`, `a * b`, `a / b`, `-a` | element by element. `a * b` is not a matrix product: that is `p.multiply` |
+| `a += b`, `-=`, `*=`, `/=` | into `a` |
+| `a < b`, `>`, `<=`, `>=`, `==`, `!=` | 0 or 1 for each element, for `smartMemory<unsigned char>` or any other type |
+| `a && b`, `a \|\| b`, `!a` | what is not 0 is true. As in a loop, the right side is only calculated where it matters: `b != 0 && a / b > 3` never divides by 0 |
+
+* On either side is an array or a number. Arrays need the same shape, and must be in the same place: on one GPU, or on the CPU. Nothing is copied between them behind your back.
+* `=` runs all operators of a line as one kernel. On the GPU it returns before the kernel is done, like `smartLaunch`. It keeps the memory of `c`, and writes through a borrow or a slice. If `c` is empty, it gets memory and the shape.
+* Not with `auto`: `a + b` is a description that points to `a` and `b`, until `=` runs it. Write `smartMemory<float> d = a + b;`. The compiler refuses the use of such a description later. A function or lambda that returns `a + b` needs this type too, not `auto`: its own arrays are gone when it ends, and the compiler cannot see that.
+* Pinned and unified memory can be used by all GPUs and by the CPU. The operators wait for the other GPUs before they use it. Your own kernels do not: call `smartWait()` on the GPU that wrote it.
+* Types follow C++: `1 / a` is 0 for most whole numbers. But a number beside a `float` array becomes `float`, so `a * 0.1` is not slowed down by `double`.
+* The last digit can be different on the CPU and the GPU, as in kernels: the GPU rounds `a * b + c` once.
+* For numbers only, not for `float3`. No functions such as `sqrt`, and no conditions: use `smartFor` or a kernel.
 
 ### Kept memory
 | Call | |
@@ -285,6 +315,25 @@ They work on numbers, where the data is: with Thrust on the GPU, and on all core
 | `smartOnDevice gpu(1);` | uses GPU 1 until the end of the scope |
 
 New memory is on the current GPU. Kernels, loops and algorithms run where their arrays are.
+
+## Files
+| Call | |
+|---|---|
+| `smartLoad<T>(path)`, `smartLoad<T, smartHost>(path)` | a file as new memory, with the shape of the file. The ending decides how it is read: `.npy`, `.csv`, `.txt`, `.bin`, `.raw` |
+| `smartLoad<T>(path, x, y, z, w)` | with another shape. The number of elements must be the same |
+| `smartLoad(a, path)` | into memory that exists, also a `slice`. It keeps its shape |
+| `smartSave(a, path)` | the numbers of an array, for the same endings. All other endings make a picture |
+| `smartTable t(path)` | a `.csv` or `.txt` file with a title or with text in some columns |
+| `t.column<T>("name")`, `t.column<T>(0)`, `t.column<T, smartHost>("name")` | one column as new memory |
+| `t.names()`, `t.rows()`, `t.columns()` | what is in the table |
+
+* Numbers become the type of the program. It is an error if one does not fit, such as 2.5 or 300 for `unsigned char`. From `double` to `float` they are rounded.
+* `.npy`: whole numbers of 1 to 8 bytes, `bool`, and floating point of 2, 4 and 8 bytes, in both byte orders, C or Fortran order. The last direction of numpy is `x`. For `float3` and the others, it has the numbers of an element.
+* `.csv` and `.txt`: columns are `x`, rows are `y`, and a single column is 1D. Between the cells: a comma, a semicolon (then `1,5` is one and a half), tabs or blanks. A title, empty lines and lines with `#` are left out. Empty cells, `nan` and `NA` are NaN, and an error for whole numbers. No line breaks inside a cell.
+* `.bin` and `.raw`: only the bytes of the numbers, as they are in memory.
+* Text is read and written on all CPU cores if the program is compiled with OpenMP. The whole text must fit into CPU memory. The other files are read in pieces.
+* If loading fails, memory that existed can have some of the new numbers.
+* A simulation that saves while it runs: `smartRecorder`.
 
 ## Looking at results
 

@@ -1,5 +1,6 @@
 // Tests for smartTimer, smartLabel and smartBenchmark
 #include "smartCuda_lib/smartCuda_030.h"
+#include <clocale>
 
 static int failures = 0;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { failures++; printf("FAILED %s:%d: %s\n", __FILE__, __LINE__, #__VA_ARGS__); } } while (0)
@@ -95,6 +96,25 @@ static void testBenchmark()
 	if (file != NULL) fclose(file);
 	remove(path);
 	CHECK(lines == 7 && different == 3);
+
+	// with a decimal comma, the table has as many columns as before (tested if such a language is installed)
+	if (setlocale(LC_ALL, "de_DE.UTF-8") != NULL || setlocale(LC_ALL, "German") != NULL)
+	{
+		CHECK(bench.check(a, b, 2.5));
+		bench.save(path);
+		setlocale(LC_ALL, "C");
+		int commas[2] = {0, 0};
+		file = fopen(path, "r");
+		for (int l = 0; l < 2 && file != NULL && fgets(line, sizeof(line), file) != NULL; l++)
+		{
+			bool inside = false;
+			for (const char *c = line; *c; c++) { if (*c == '"') inside = !inside; else if (*c == ',' && !inside) commas[l]++; }
+			if (l == 1) CHECK(strstr(line, ",2.5,") != NULL);
+		}
+		if (file != NULL) fclose(file);
+		remove(path);
+		CHECK(commas[0] == 15 && commas[1] == 15);
+	}
 	CHECK_ERROR(bench.save("/no/such/folder/a.csv"));
 
 	int calls[2] = {0, 0}; // with a fixed number of repeats, all are called equally often

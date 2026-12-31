@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.3: drawing 3D points, 3D volumes and contours
+ *  SMART CUDA 0.3.4: drawing 3D points, 3D volumes and contours
  *
  *      smartCamera camera;                                      // looks at a scene from -1 to 1
  *      auto picture = smartDrawPoints(points, 800, 600, camera);  // points: float3 or float4 with x, y, z
@@ -479,6 +479,7 @@ template <typename T, int location>
 template <int location>
 void smartSave(const smartMemory<uchar4, location> &picture, const char *path)
 {
+	if (smartDetail::isNumberFile(path)) { smartDetail::saveNumbers(picture, path); return; }
 	if (picture.size() == 0 || picture.sizeZ() > 1 || picture.sizeW() > 1) smartFail("this is not a picture");
 	std::vector<uchar4> pixels = picture.toVector();
 	smartDetail::savePixels(path, pixels.data(), picture.sizeX(), picture.sizeY());
