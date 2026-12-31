@@ -932,10 +932,21 @@ void testPicturesOfSeveralGpus()
 	remove("several_gpus.png");
 }
 
+// the last place inside of a map is the last element, not the one after it
+static void testMapEdge()
+{
+	const float data[1] = {7};
+	const smartView<float> one(data, 1, 1, 1, 1);
+	smartDetail::MapLook look = {};
+	look.along = smartAlongZ;
+	const double last = nextafter(0.5, 0);
+	CHECK(smartDetail::mapValue(one, look, last, last) == 7 && smartDetail::mapValue(one, look, -0.5, -0.5) == 7 && smartDetail::mapValue(one, look, 0.5, 0) == INFINITY);
+}
+
 int main()
 try
 {
-	testCharts();
+	testMapEdge(); testCharts();
 	testManyAndLogs();
 	testLayers();
 	testMoving();

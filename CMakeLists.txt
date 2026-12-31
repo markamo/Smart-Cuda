@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(SmartCuda VERSION 0.3.3 LANGUAGES CXX)
+project(SmartCuda VERSION 0.3.4 LANGUAGES CXX)
 
 # Without CUDA, only the CPU version of v0.3 is built
 include(CheckLanguage)

@@ -1,5 +1,6 @@
 // c = a + 2 * b: operators for whole arrays, against loops on the CPU
 #include "smartCuda_lib/smartCuda_030.h"
+#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -166,6 +167,56 @@ static void testGuards()
 }
 
 // memory that two GPUs and the CPU use one after the other, without smartWait
+// writes its result late, so that a copy that does not wait gets the old values
+static smartCompute writeLate(smartView<float, smartWrite> out, float value, int rounds)
+{
+	const smartSize i = smartX();
+	if (i >= out.size()) return;
+	float x = value;
+	for (int k = 0; k < rounds; k++) x = x * 0.5f + value * 0.5f;
+	out[i] = x;
+}
+// plain copies, after the other GPU wrote the memory
+template <int location> static void testCopies()
+{
+	const smartSize n = 1000000;
+	auto shared = smartOwn<float, location>(n);
+	auto onCpu = smartOwn<float, smartHost>(n);
+	auto zero = smartOwn<float>(n);
+	auto wrong = [&](const std::vector<float> &a, float v) { long long bad = 0; for (float x : a) bad += x != v; return bad; };
+	float v = 0;
+	auto late = [&] { smartOnDevice gpu(1); smartLaunch(writeLate, n, shared, ++v, 100000); };
+	late(); onCpu = shared; CHECK(wrong(onCpu.toVector(), v) == 0);
+	late(); zero = shared; CHECK(wrong(zero.toVector(), v) == 0);
+	late(); CHECK(wrong(shared.toVector(), v) == 0);
+	late(); CHECK(shared.get(n - 1) == v);
+	late(); { const smartStats s = smartMeasure(shared); CHECK(s.low == v && s.high == v); }
+	late(); { const auto copy = shared.copy(); CHECK(wrong(copy.toVector(), v) == 0); }
+	late(); shared = std::vector<float>((size_t)n, -1.0f); { smartOnDevice gpu(1); smartWait(); } CHECK(wrong(shared.toVector(), -1) == 0); // not written again after this
+	// memory of the other GPU
+	smartMemory<float> one;
+	{ smartOnDevice gpu(1); one = smartOwn<float>(n); smartLaunch(writeLate, n, one, 5.0f, 100000); }
+	onCpu = one; CHECK(wrong(onCpu.toVector(), 5) == 0);
+	{ smartOnDevice gpu(1); smartLaunch(writeLate, n, one, 6.0f, 100000); }
+	zero = one; CHECK(wrong(zero.toVector(), 6) == 0);
+	CHECK(smartCurrentDevice() == 0);
+}
+// arrays of the CPU do not wait for a kernel that has nothing to do with them
+static void testNoWaiting()
+{
+	auto busy = smartOwn<float>(1000000);
+	auto h = smartOwn<float, smartHost>(1000);
+	h = h + 1;
+	smartLaunch(writeLate, busy.size(), busy, 1.0f, 1000000);
+	const auto start = std::chrono::steady_clock::now();
+	h.slice(0, 999) = h.slice(1, 999) + 1;
+	const double cpu = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	smartWait();
+	const double all = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	CHECK(h(0) == 2 && h(998) == 2 && h(999) == 1);
+	CHECK(all < 20 || cpu < all / 2); // on the CPU, the kernel is done before
+}
+
 template <int location> static void testShared()
 {
 	const smartSize n = 10000000;
@@ -207,7 +258,10 @@ int main()
 		testAll<float, smartHost>(); testAll<int, smartHost>(); testAll<short, smartUnified>(); testAll<long long, smartPinnedHost>();
 		testMemory<smartDevice>(); testMemory<smartHost>(); testMemory<smartPinnedHost>(); testMemory<smartUnified>();
 		testPlaces(); testGuards();
-		if (smartDeviceCount() > 1) { testShared<smartPinnedHost>(); testShared<smartUnified>(); }
+		if (smartDeviceCount() > 1) { testShared<smartPinnedHost>(); testShared<smartUnified>(); testCopies<smartPinnedHost>(); testCopies<smartUnified>(); }
+#ifdef SMART_CUDA
+		testNoWaiting();
+#endif
 		CHECK(Inside().value() == 2);
 		smartWait();
 	}

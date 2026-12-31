@@ -319,7 +319,9 @@ namespace smartDetail
 			const float a = (float)u + 0.5f, b = (float)v + 0.5f, c = look.index + 0.5f;
 			return smoothAt(data, ax ? Vector{c, a, b} : ay ? Vector{a, c, b} : Vector{a, b, c});
 		}
-		const smartSize i = (smartSize)(u + 0.5), j = (smartSize)(v + 0.5);
+		smartSize i = (smartSize)(u + 0.5), j = (smartSize)(v + 0.5);
+		if (i >= nu) i = nu - 1; // just below 0.5, the sum is rounded up to 1
+		if (j >= nv) j = nv - 1;
 		return (float)(ax ? data(look.index, i, j) : ay ? data(i, look.index, j) : data(i, j, look.index));
 	}
 	template <typename T>

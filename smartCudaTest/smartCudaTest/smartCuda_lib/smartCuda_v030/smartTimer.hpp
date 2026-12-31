@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.3: measuring time
+ *  SMART CUDA 0.3.4: measuring time
  *
  *      smartTimer timer;                    // starts now
  *      ...any work, on the CPU or the GPU...

@@ -1,6 +1,6 @@
 # Changelog
 
-## Next version (not released)
+## 0.3.4 (31 December 2026)
 
 - New: `smartLoad<float>("a.npy")` loads a file to the GPU or the CPU, and `smartSave(a, "a.npy")` writes one. Formats: `.npy` of numpy, `.csv`, `.txt`, `.bin` and `.raw`.
 - New: `smartTable` reads one column of a table by its name.
@@ -8,6 +8,8 @@
 - New: operators for whole arrays, element by element: `c = a + 2 * b;`, `a += b;`, `chosen = size > 10 && brightness > 0.5f;`. `+ - * /`, comparisons, and `&& || !`, for arrays of the same shape and numbers. `=` runs them as one kernel, without arrays in between.
 - Tables: the largest `float` can be loaded again after saving it as text, `;` and tabs in quotes do not separate cells, and a shape that is too large is an error.
 - Fixed: with two GPUs, pinned and unified memory could be freed while a kernel of the other GPU still used it.
+- Fixed: with two GPUs, `b = a`, `a.toVector()`, `a.get()`, `smartMeasure` and the algorithms could read pinned or unified memory before a kernel of the other GPU had written it.
+- Fixed: a map could read one element behind the end of its data, at the very edge of the picture.
 - Fixed: after `setlocale(LC_ALL, "de_DE.UTF-8")`, `bench.save`, `p.saveSettings` and the `layers.txt` of `p.save` wrote numbers with a comma, which broke the table and the settings. All files with text have a decimal point now. Old settings with a comma can be loaded.
 - Changed: `smartSave` with one of these endings wrote a `.png` picture into a file with the wrong name before. Now it writes the numbers.
 

@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.3: a for loop that runs on the GPU
+ *  SMART CUDA 0.3.4: a for loop that runs on the GPU
  *
  *      std::vector<float> a(n), b(n), c(n);
  *      smartFor(i, n, a, b, c) { c[i] = a[i] * factor + b[i]; };    // note the ; at the end

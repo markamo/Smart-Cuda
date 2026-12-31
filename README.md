@@ -642,7 +642,7 @@ For NVIDIA GPUs and the CPU. Apple GPUs are [experimental](#use-it-in-your-proje
 ### History
 * **Around 2010: `smartArray`**, a separate library by the same author. It had dynamic arrays, and operators for the basic math types, to make code easier to write.
 * **2013: Smart CUDA** brings the idea to the GPU, with wrappers for arrays on the CPU and the GPU.
-* **2026: v0.3** is written anew. Memory knows who frees it, the same program runs with and without a GPU, and the data can be seen while it is computed. After 0.3.3, the operators are back: `c = a + 2 * b`, now as one kernel on the GPU.
+* **2026: v0.3** is written anew. Memory knows who frees it, the same program runs with and without a GPU, and the data can be seen while it is computed. Since 0.3.4, the operators are back: `c = a + 2 * b`, now as one kernel on the GPU.
 
 ### Features under consideration for future releases
 - [-] Live visualization of GPU data (heatmaps, contours, 3D points and volumes done; line plots to do)

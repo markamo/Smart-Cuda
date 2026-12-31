@@ -1,5 +1,5 @@
 /*
- *  SMART CUDA 0.3.3: memory that knows who owns it
+ *  SMART CUDA 0.3.4: memory that knows who owns it
  *
  *  smartOwn     the memory is freed automatically at the end of the scope
  *  smartKeep    the memory lives on until you clean it
@@ -215,7 +215,10 @@ class smartMemory
 
 	template <typename U, int L> friend class smartMemory;
 
-	void copyFrom(const Value *source, smartSize count)
+	// pinned and unified memory: another GPU can still write it, and a copy only waits for the current one
+	static constexpr bool shares = location == smartPinnedHost || location == smartUnified;
+
+	void copyFrom(const Value *source, smartSize count, bool sourceShares = false)
 	{
 		static_assert(!std::is_const<T>::value, "Smart CUDA: this memory is read-only");
 		if (ptr == NULL && size() == 0 && owner == smartDetail::owned && count > 0)
@@ -227,6 +230,7 @@ class smartMemory
 			smartFail("cannot copy %lld elements into %lld. use slice() to copy a part", count, size());
 		if (count == 0 || source == ptr) return;
 		if (source < ptr + count && ptr < source + count) throw smartError("cannot copy between overlapping parts of the same memory");
+		if (shares || sourceShares) smartDetail::waitForOtherDevices();
 		smartDetail::copyBytes(ptr, source, count * sizeof(T));
 	}
 
@@ -269,7 +273,7 @@ public:
 	{
 		static_assert(std::is_same<typename std::remove_const<U>::type, Value>::value, "Smart CUDA: = needs the same element type on both sides");
 		copyShape(other);
-		copyFrom(other.ptr, other.size());
+		copyFrom(other.ptr, other.size(), smartMemory<U, from>::shares);
 		return *this;
 	}
 	smartMemory &operator=(const std::vector<Value> &other) { copyFrom(other.data(), (smartSize)other.size()); return *this; }
@@ -322,6 +326,7 @@ public:
 	std::vector<Value> toVector() const
 	{
 		std::vector<Value> result((size_t)size());
+		if (shares) smartDetail::waitForOtherDevices();
 		if (size() > 0) smartDetail::copyBytes(result.data(), ptr, size() * sizeof(T));
 		return result;
 	}
@@ -330,6 +335,7 @@ public:
 	Value get(smartSize i, smartSize j = 0, smartSize k = 0, smartSize w = 0) const
 	{
 		Value value;
+		if (shares) smartDetail::waitForOtherDevices();
 		smartDetail::copyBytes(&value, ptr + position(i, j, k, w), sizeof(T));
 		return value;
 	}
@@ -475,10 +481,18 @@ namespace smartDetail
 {
 	// unified memory, used as memory of the GPU it was made on
 	template <typename T, int location>
-	smartMemory<T> asDevice(const smartMemory<T, location> &m) { return smartMemory<T>(m.data(), m.sizeX(), m.sizeY(), m.sizeZ(), m.sizeW(), m.device()); }
+	smartMemory<T> asDevice(const smartMemory<T, location> &m)
+	{
+		if (location != smartDevice) // another GPU can still write it
+		{
+			if (m.device() != smartCurrentDevice()) smartWait();
+			waitForOtherDevices();
+		}
+		return smartMemory<T>(m.data(), m.sizeX(), m.sizeY(), m.sizeZ(), m.sizeW(), m.device());
+	}
 
 	// before the CPU reads memory that kernels may still be writing to
-	template <int location> void beforeReading() { if (location == smartPinnedHost || location == smartUnified) smartWait(); }
+	template <int location> void beforeReading() { if (location == smartPinnedHost || location == smartUnified) { smartWait(); waitForOtherDevices(); } }
 }
 
 // cleans memory from smartKeep, by its pointer or all of it

@@ -122,9 +122,16 @@ class [[nodiscard]] smartExpression
 			smartFail("the result of these operators has the shape %lld x %lld x %lld x %lld, and does not fit into %lld x %lld x %lld x %lld", n[0], n[1], n[2], n[3], out.sizeX(), out.sizeY(), out.sizeZ(), out.sizeW());
 		if (size() == 0) return;
 		const bool anyShared = shared || location == smartPinnedHost || location == smartUnified;
-		const int here = smartCurrentDevice(), run = location == smartDevice ? out.device() : gpu >= 0 ? gpu : here;
+		const int here = onGpu || anyShared ? smartCurrentDevice() : 0, run = location == smartDevice ? out.device() : gpu >= 0 ? gpu : here;
 		if (part.disturbed(out.data(), out.data() + size(), sizeof(T), size())) // overlapping slices
 		{
+			if constexpr (location == smartHost) // no GPU has to do with it
+			{
+				auto between = smartOwn<T, location>(n[0], n[1], n[2], n[3]);
+				into(between);
+				memcpy(out.data(), between.data(), (size_t)size() * sizeof(T));
+			}
+			else
 			{
 				smartOnDevice on(run);
 				auto between = smartOwn<T, location>(n[0], n[1], n[2], n[3]);
