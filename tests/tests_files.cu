@@ -213,6 +213,58 @@ static void testLanguage()
 	CHECK(c(0) == 0.12345678901234567890 && c(1) == 1.5e-200);
 }
 
+static void testLimits()
+{
+	const float most = std::numeric_limits<float>::max();
+	auto a = smartOwn<float, smartHost>(3);
+	a = {most, -most, std::numeric_limits<float>::min()};
+	for (const char *name : {"m.csv", "m.txt"})
+	{
+		smartSave(a, in(name).c_str());
+		CHECK(smartLoad<float>(in(name)).toVector() == a.toVector());
+	}
+	CHECK(smartLoad<float>(put("m.csv", "3.4028235677973362e+38\n")).get(0) == most); // just below half a step
+	CHECK(fails([] { (void)smartLoad<float>(put("m.csv", "3.4028235677973366e+38\n")); }, "does not fit"));
+	CHECK(fails([] { (void)smartLoad<int>(put("m.csv", "1e-500\n")); }, "does not fit"));
+	CHECK(smartLoad<double>(put("m.csv", "1e-500\n")).get(0) == 0 && smartLoad<int>(put("m.csv", "0e-500\n")).get(0) == 0);
+	put("empty.bin", ""); put("four.bin", std::string(16, '\0'));
+	CHECK(fails([] { (void)smartLoad<float, smartHost>(in("empty.bin"), 1ll << 30, 1ll << 30, 16); }, "empty.bin"));
+	CHECK(fails([] { (void)smartLoad<float, smartHost>(in("four.bin"), 4611686018427387905ll, 4); }, "four.bin"));
+}
+
+static void testQuotes()
+{
+	for (const char *text : {"name,flow\n\"pump; A\",1.5\n\"pump; B\",2.5\n", "name,flow\n\"pump\tA\",1.5\n\"pump\tB\",2.5\n", "name,flow\n\"a \"\"big\"\", new; pump\",1.5\n\"\"\"b\"\", c\",2.5\n",
+		"name;flow\n\"a, b\";1,5\n5\" pipe;2,5\n", "name\tflow\na, b; c\t1.5\n\"d\te\"\t2.5\n"})
+	{
+		if (text[4] == '\t') continue; // text without quotes can have any of them: the last row decides
+		smartTable t(put("q.csv", text));
+		CHECK(t.columns() == 2 && t.rows() == 2 && t.names() == std::vector<std::string>({"name", "flow"}));
+		if (t.columns() == 2) CHECK(t.column<float>("flow").toVector() == std::vector<float>({1.5f, 2.5f}));
+	}
+	CHECK(smartTable(put("q.txt", "# x y\n1 2\n3 4\n# the end\n")).names() == std::vector<std::string>({"x", "y"}));
+	CHECK(fails([] { (void)smartTable(put("q.csv", "")).column<float>(0); }, "has no columns"));
+}
+
+static void testPrint()
+{
+	using smartDetail::describe;
+	auto a = smartOwn<float, smartHost>(3, 2);
+	a = {1, 2, NAN, 4, 5, INFINITY};
+	CHECK(describe(a, "a") == "a: 3 x 2 float, 24 bytes on the CPU, from 1 to 5, mean 3, 2 NaN or infinite");
+	auto b = smartOwn<unsigned short>(1024, 1, 1024, 1);
+	CHECK(describe(b, "") == "1024 x 1 x 1024 unsigned short, 2.00 MB on GPU " + std::to_string(b.device()) + ", from 0 to 0, mean 0");
+	CHECK(describe(b.slice(0, 5).peek(), NULL).find("1024 x 1 x 5 unsigned short, 10.0 KB") == 0);
+	CHECK(describe(smartMemory<double>(), "none") == "none: 0 double, empty");
+	auto c = smartOwn<float3, smartPinnedHost>(7);
+	CHECK(describe(c, "c") == "c: 7 float3, 84 bytes on the CPU, pinned");
+	auto d = smartOwn<bool, smartUnified>(2);
+	CHECK(describe(d, "d") == "d: 2 bool, 2 bytes for the CPU and the GPU, from 0 to 0, mean 0");
+	a = {NAN, NAN, NAN, NAN, NAN, NAN};
+	CHECK(describe(a, "a") == "a: 3 x 2 float, 24 bytes on the CPU, 6 NaN or infinite");
+	a.print("printed");
+}
+
 static void testTable()
 {
 	smartTable t(put("flow.csv", "station,\"flow\",level\nBui,12.5,3\n\"Lake, north\",,4\nAda,7,5\n"));
@@ -273,7 +325,7 @@ int main()
 		testNumpy<smartDevice>(); testNumpy<smartHost>(); testNumpy<smartPinnedHost>(); testNumpy<smartUnified>();
 		testRaw<smartDevice>(); testRaw<smartHost>();
 		testText<smartDevice>(); testText<smartHost>(); testText<smartUnified>();
-		testWrongFiles(); testNumbersInText(); testLanguage(); testTable(); testLarge(); testRecording();
+		testWrongFiles(); testNumbersInText(); testLanguage(); testLimits(); testQuotes(); testPrint(); testTable(); testLarge(); testRecording();
 	}
 	catch (const std::exception &e) { printf("FAILED: %s\n", e.what()); failures++; }
 	for (const char *f : {"a.npy", "b.npy", "c.npy", "p.npy", "w.npy", "r.bin", "r2.raw", "t.csv", "t.txt", "m.csv", "m.txt", "n.csv", "flow.csv", "flow.txt", "large.npy", "steps.npy", "steps2.npy"}) remove(in(f).c_str());

@@ -197,6 +197,8 @@ namespace smartDetail
 ////////////////////////////////////////////////////////////////////////////////
 // smartMemory: made with smartOwn, smartKeep or smartBorrow
 
+template <typename T, int location> class smartMemory;
+namespace smartDetail { template <typename T, int location> void print(const smartMemory<T, location> &a, const char *name); } // see smartImage.hpp
 template <typename Part, int places> class smartExpression; // a + b, see smartExpressions.hpp
 
 template <typename T, int location = smartDevice>
@@ -347,6 +349,9 @@ public:
 	T *data() const { return ptr; }
 	bool owns() const { return owner == smartDetail::owned && ptr != NULL; } // true if this variable frees the memory
 	int device() const { return gpu; } // the device that holds GPU memory
+
+	// one line about it: flow: 640 x 480 float, 1.2 MB on GPU 0, from 0 to 9.5, mean 2.1, 3 NaN or infinite
+	void print(const char *name = "") const { smartDetail::print(*this, name); }
 
 	// borrow, peek and copy: all of the memory, or a part of it like slice()
 

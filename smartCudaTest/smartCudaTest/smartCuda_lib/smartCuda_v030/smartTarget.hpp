@@ -95,7 +95,7 @@ namespace smartDetail
 	// a number for a file: like printf, but always with a point
 	struct NumberText
 	{
-		char text[400];
+		char text[48]; // more than any number of %g, or %.0f below 1e20
 		NumberText(const char *format, double value)
 		{
 			snprintf(text, sizeof(text), format, value);

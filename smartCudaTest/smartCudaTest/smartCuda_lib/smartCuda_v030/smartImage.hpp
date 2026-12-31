@@ -3,6 +3,7 @@
  *
  *      smartSave(a, "a.png");          // 1D or 2D data as a picture
  *      smartStats s = smartMeasure(a); // s.low, s.high, s.mean, s.bad
+ *      a.print("flow");                // its shape, type, size, place and values, in one line
  *      smartSave(smartTiles(v), "v.png"); // all planes of 3D data, side by side
  */
 
@@ -11,6 +12,7 @@
 #include "smartLaunch.hpp"
 #include "smartFiles.hpp"
 #include <cmath>
+#include <string>
 
 SMART_BEGIN
 
@@ -239,6 +241,47 @@ smartStats smartMeasure(const smartMemory<T, location> &data)
 
 namespace smartDetail
 {
+	template <typename T> std::string typeText()
+	{
+		typedef typename std::remove_const<T>::type V;
+		if constexpr (std::is_same<V, float>::value) return "float";
+		else if constexpr (std::is_same<V, double>::value) return "double";
+		else if constexpr (std::is_same<V, bool>::value) return "bool";
+		else if constexpr (std::is_integral<V>::value)
+			return std::string(std::is_signed<V>::value ? "" : "unsigned ") + (sizeof(V) == 1 ? "char" : sizeof(V) == 2 ? "short" : sizeof(V) == 4 ? "int" : "long long");
+		else if constexpr (std::is_same<V, float2>::value) return "float2";
+		else if constexpr (std::is_same<V, float3>::value) return "float3";
+		else if constexpr (std::is_same<V, float4>::value) return "float4";
+		else if constexpr (std::is_same<V, uchar4>::value) return "uchar4";
+		else return "elements of " + std::to_string(sizeof(V)) + " bytes";
+	}
+	// one line about an array, for a.print()
+	template <typename T, int location>
+	std::string describe(const smartMemory<T, location> &a, const char *name)
+	{
+		std::string all = name != NULL && *name != 0 ? std::string(name) + ": " : std::string();
+		const smartSize n[4] = {a.sizeX(), a.sizeY(), a.sizeZ(), a.sizeW()};
+		int directions = 4;
+		while (directions > 1 && n[directions - 1] == 1) directions--;
+		for (int k = 0; k < directions; k++) all += (k > 0 ? " x " : "") + std::to_string(n[k]);
+		all += " " + typeText<T>();
+		if (a.size() == 0) return all + ", empty";
+		double bytes = (double)a.size() * sizeof(T);
+		int unit = 0;
+		while (bytes >= 1024 && unit < 4) { bytes /= 1024; unit++; }
+		static const char *units[] = {"bytes", "KB", "MB", "GB", "TB"};
+		all += std::string(", ") + NumberText(unit == 0 ? "%.0f" : bytes < 10 ? "%.2f" : "%.1f", bytes).text + " " + units[unit];
+		all += location == smartDevice ? " on GPU " + std::to_string(a.device()) : location == smartHost ? " on the CPU" : location == smartPinnedHost ? " on the CPU, pinned" : " for the CPU and the GPU";
+		if constexpr (std::is_arithmetic<typename std::remove_const<T>::type>::value)
+		{
+			const smartStats s = smartMeasure(a);
+			if (s.count > 0) all += std::string(", from ") + NumberText("%.6g", s.low).text + " to " + NumberText("%.6g", s.high).text + ", mean " + NumberText("%.6g", s.mean).text;
+			if (s.bad > 0) all += ", " + std::to_string(s.bad) + " NaN or infinite";
+		}
+		return all;
+	}
+	template <typename T, int location> void print(const smartMemory<T, location> &a, const char *name) { printf("%s\n", describe(a, name).c_str()); }
+
 	// without a range, the smallest and largest values are used
 	template <typename T, int location>
 	Range rangeOf(const smartMemory<T, location> &data, float low, float high)

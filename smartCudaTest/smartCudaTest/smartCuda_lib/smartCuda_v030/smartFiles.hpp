@@ -195,7 +195,16 @@ namespace smartDetail
 		else if constexpr (std::is_floating_point<To>::value)
 		{
 			if constexpr (std::is_floating_point<From>::value && sizeof(From) > sizeof(To))
-				if (v - v == 0 && fabs(v) > (From)std::numeric_limits<To>::max()) return false; // it would become infinite
+			{
+				typedef std::numeric_limits<To> Limits;
+				const From most = (From)Limits::max();
+				if (v - v == 0 && fabs(v) > most) // the largest float has the text 3.40282347e+38, which is a little more. it is rounded, up to half a step
+				{
+					if (fabs(v) - most >= std::ldexp((From)1, Limits::max_exponent - Limits::digits - 1)) return false; // it would become infinite
+					out = v < 0 ? Limits::lowest() : Limits::max();
+					return true;
+				}
+			}
 			out = (To)v;
 			return true;
 		}
@@ -287,12 +296,18 @@ namespace smartDetail
 		}
 	}
 
-	// the shape of the program, if it gives one, or that of the file
+	inline long long sizeOf(const std::string &path, const std::vector<long long> &n)
+	{
+		double size = 1;
+		long long all = 1;
+		for (long long k : n) { size *= (double)k; if (size > 1e15) smartFail("%s has an impossible size", path.c_str()); all *= k; }
+		return all;
+	}	// the shape of the program, if it gives one, or that of the file
 	inline void useShape(const std::string &path, std::vector<long long> &n, const long long *wanted)
 	{
 		while (n.size() < 4) n.push_back(1);
 		if (wanted == NULL) return;
-		const long long has = n[0] * n[1] * n[2] * n[3], want = wanted[0] * wanted[1] * wanted[2] * wanted[3];
+		const long long has = n[0] * n[1] * n[2] * n[3], want = sizeOf(path, {wanted[0], wanted[1], wanted[2], wanted[3]});
 		if (has != want) smartFail("%s has %lld elements, not %lld x %lld x %lld x %lld", path.c_str(), has, wanted[0], wanted[1], wanted[2], wanted[3]);
 		n.assign(wanted, wanted + 4);
 	}
@@ -309,13 +324,7 @@ namespace smartDetail
 		}
 		else if (a.size() != size) smartFail("%s has %lld elements, but the memory to load it into has %lld", path.c_str(), size, a.size());
 	}
-	inline long long sizeOf(const std::string &path, const std::vector<long long> &n)
-	{
-		double size = 1;
-		long long all = 1;
-		for (long long k : n) { size *= (double)k; if (size > 1e15) smartFail("%s has an impossible size", path.c_str()); all *= k; }
-		return all;
-	}
+
 	// n has x first. with float3 and others, x are the numbers of an element
 	template <typename T> void takeLanes(const std::string &path, std::vector<long long> &n)
 	{
@@ -427,7 +436,7 @@ namespace smartDetail
 			if (c < end && *c == '"')
 			{
 				from = ++c;
-				while (c < end && *c != '"') c++;
+				while (c < end && (*c != '"' || (c + 1 < end && c[1] == '"'))) c += *c == '"' ? 2 : 1; // "" is a quote in the text
 				to = c;
 				while (c < end && *c != between) c++;
 			}
@@ -502,9 +511,23 @@ namespace smartDetail
 			const size_t point = text.find(comma && text.find('.') == std::string::npos ? ',' : '.');
 			if (point != std::string::npos) text.replace(point, 1, DecimalPoint().text);
 			v = fabs(strtod(text.c_str(), NULL));
-			if (v == INFINITY) return tooLargeCell;
+			if (v == INFINITY || (v == 0 && digits > 0 && std::is_integral<T>::value)) return tooLargeCell; // 1e-500 is not 0
 		}
 		return convertNumber(minus ? -v : v, out) ? numberCell : tooLargeCell;
+	}
+
+	// a line without the cells in quotes, to see what is between the cells
+	inline std::string withoutQuotes(const char *c, const char *end)
+	{
+		std::string rest;
+		bool starts = true; // of a cell. a quote in the middle is only a letter
+		while (c < end)
+		{
+			if (starts && *c == '"') { for (c++; c < end && *c != '"'; c++) {} c++; starts = c < end && *c == '"'; continue; }
+			starts = *c == ';' || *c == ',' || *c == '\t' || *c == ' ';
+			rest += *c++;
+		}
+		return rest;
 	}
 
 	// the text of a file, and where its rows are
@@ -536,16 +559,16 @@ namespace smartDetail
 				size_t c = at;
 				while (c < end && isBlank(text[c])) c++;
 				if (c == end) { if (text.find('\t', at) >= end) continue; } // an empty line. one with tabs has empty cells
-				else if (text[c] == '#') { title.assign(text, c + 1, end - c - 1); continue; }
+				else if (text[c] == '#') { if (rows.empty()) title.assign(text, c + 1, end - c - 1); continue; }
 				if (memchr(&text[at], 0, end - at) != NULL) smartFail("%s is not a text file", path.c_str());
 				rows.push_back(at); lines.push_back(line);
 			}
 			if (rows.empty()) return;
 			// what is between the cells, from the last row: the first can be a title
 			{
-				const std::string last((const char *)text.data() + rows.back(), endOf(rows.size() - 1));
+				const std::string last = withoutQuotes(text.data() + rows.back(), endOf(rows.size() - 1));
 				between = last.find(';') != std::string::npos ? ';' : last.find('\t') != std::string::npos ? '\t' : last.find(',') != std::string::npos ? ',' : last.find_first_of(" ") != std::string::npos ? ' ' : ',';
-				if (between == ',' && last.find(',') == std::string::npos) { const std::string first((const char *)text.data() + rows[0], endOf(0)); if (first.find(';') != std::string::npos) between = ';'; }
+				if (between == ',' && last.find(',') == std::string::npos) { const std::string first = withoutQuotes(text.data() + rows[0], endOf(0)); if (first.find(';') != std::string::npos) between = ';'; }
 			}
 			// a title has a cell with text above one that has none
 			std::vector<bool> isText;
@@ -753,6 +776,7 @@ public:
 	template <typename T, int location = smartDevice>
 	[[nodiscard]] smartMemory<T, location> column(int k) const
 	{
+		if (table.columns == 0) smartFail("%s has no columns", table.path.c_str());
 		if (k < 0 || k >= table.columns) smartFail("%s has the columns 0 to %d, not %d", table.path.c_str(), table.columns - 1, k);
 		smartMemory<T, location> a;
 		if (rows() == 0) return a;

@@ -50,6 +50,7 @@ With pinned and unified memory, call `smartWait()` between a kernel and the CPU.
 | `a.size()`, `a.sizeX()`, `a.sizeY()`, `a.sizeZ()`, `a.sizeW()` | number of elements, in all and in each direction |
 | `a.shape()` | the size for `smartLaunch`, a `smartShape`. Up to 3 dimensions |
 | `a.data()` | the pointer |
+| `a.print("flow")` | prints one line: `flow: 640 x 480 float, 1.17 MB on GPU 0, from 0 to 9.5, mean 2.1, 3 NaN or infinite`. For looking at what was loaded. It waits for kernels, so not in a fast loop |
 | `a.view()` | a `smartView`, with `smartWrite` unless `a` is `const T`. Kernels get one automatically |
 | `a.device()` | the number of the GPU that holds it |
 | `a.owns()` | does this variable free the memory? |

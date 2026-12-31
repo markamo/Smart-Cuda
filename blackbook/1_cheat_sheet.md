@@ -210,6 +210,7 @@ bench.run();                            // they take turns, 31 rounds
 bench.check(a, b, 1e-6);                // are the results the same?
 bench.print();
 
+a.print("a");                           // its shape, type, size, place and values, in one line
 smartStats s = smartMeasure(a);         // s.low, s.high, s.mean, s.count, and s.bad: NaN or infinite
 ```
 

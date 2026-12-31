@@ -37,6 +37,7 @@ smartSave(land, "land.csv");                          // the ending decides
 
 smartTable table("flow.csv");                         // columns with names
 auto flow = table.column<float>("flow");              // empty cells are NaN
+flow.print("flow");                                   // flow: 3 float, 12 bytes on GPU 0, from 2.5 to 4, mean 3.25, 1 NaN or infinite
 ```
 `.npy` files are those of numpy: `np.save("land.npy", a)` and `np.load("land.npy")`. `a[y, x]` in Python is `a(x, y)` here. They are the best choice for large data: exact, with a shape, and as fast as the disk. Text is for small data and for other programs.
 
