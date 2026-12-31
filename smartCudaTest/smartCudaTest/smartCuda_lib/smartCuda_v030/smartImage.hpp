@@ -318,6 +318,7 @@ template <typename T, int location>
 	if (columns > planes) columns = planes;
 	smartOnDevice on(location == smartDevice ? data.device() : smartCurrentDevice());
 	auto tiles = smartOwn<Value, location>(data.sizeX() * columns, data.sizeY() * ((planes + columns - 1) / columns));
+	smartDetail::beforeUsing<location>();
 	smartLaunch(smartDetail::tilesKernel<Value>, tiles.shape(), data, tiles, columns, empty);
 	return tiles;
 }

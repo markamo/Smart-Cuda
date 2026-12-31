@@ -176,6 +176,18 @@ static smartCompute writeLate(smartView<float, smartWrite> out, float value, int
 	for (int k = 0; k < rounds; k++) x = x * 0.5f + value * 0.5f;
 	out[i] = x;
 }
+static smartCompute addExtra(smartView<float> in, smartView<float, smartWrite> out, smartView<float> extra) { const smartSize i = smartX(); if (i < out.size()) out[i] = in[i] + extra[i]; }
+static smartCompute fillExtra(smartView<float> in, smartView<float, smartWrite> out, smartView<float, smartWrite> extra) { const smartSize i = smartX(); if (i < out.size()) { out[i] = in[i]; extra[i] = -7; } }
+static smartCompute addNumber(smartView<float> in, smartView<float, smartWrite> out, int k) { const smartSize i = smartX(); if (i < out.size()) out[i] = in[i] + k; }
+// reads late: what it reads must not change before
+static smartCompute readLate(smartView<float> in, smartView<float, smartWrite> out, int rounds)
+{
+	const smartSize i = smartX();
+	if (i >= out.size()) return;
+	float x = 0;
+	for (int k = 0; k < rounds; k++) x = x * 0.5f + 0.25f;
+	out[i] = x > 0.25f ? in[i] : -1;
+}
 // plain copies, after the other GPU wrote the memory
 template <int location> static void testCopies()
 {
@@ -203,6 +215,34 @@ template <int location> static void testCopies()
 		const auto plane = smartBorrow<location>(shared.data(), 1000, 1000);
 		late(); smartTexture<float> t(plane); smartFor2D(i, j, 1000, 1000, t, zero) { zero[i + 1000 * j] = t((float)i, (float)j); }; CHECK(wrong(zero.toVector(), v) == 0);
 		late(); t = plane; smartFor2D(i, j, 1000, 1000, t, zero) { zero[i + 1000 * j] = t((float)i, (float)j); }; CHECK(wrong(zero.toVector(), v) == 0);
+	}
+	// pictures of planes, and pipelines
+	{
+		const auto planes = smartBorrow<location>(shared.data(), 500, 500, 4);
+		late(); { const auto tiles = smartTiles(planes); CHECK(wrong(tiles.toVector(), v) == 0); }
+		zero = std::vector<float>((size_t)n, 0.0f);
+		smartPipeline<float> p;
+		p.add("extra", addExtra, shared);
+		late(); CHECK(wrong(p.run(zero).toVector(), v) == 0);
+		late(); CHECK(wrong(p.run().toVector(), v) == 0);
+		smartPipeline<float> e;
+		e.add("one", smartOps::first, e.input()); e.addVersion("one", "with", addExtra, shared); e.chooseVersion("one", "with");
+		late(); CHECK(wrong(e.run(zero).toVector(), v) == 0);
+		smartPipeline<float> q; // the input is used again
+		auto k = q.knob("k", 0, 0, 10);
+		q.add("add", addNumber, q.input(), k);
+		late(); CHECK(wrong(q.run(shared).toVector(), v) == 0);
+		if (location == smartUnified)
+		{
+			late(); CHECK(wrong(q.run().toVector(), v) == 0);
+			const auto before = q.settings(); k = 2;
+			late(); { const smartChange c = q.compare(before, "add"); CHECK(c.largest == 2 && c.average == 2 && wrong(q.layer("add").toVector(), v + 2) == 0); }
+		}
+		smartPipeline<float> w; // a stage that writes to what the other GPU still reads
+		w.add("fill", fillExtra, shared);
+		late(); { smartOnDevice gpu(writer); smartWait(); }
+		smartMemory<float> seen; { smartOnDevice gpu(writer); seen = smartOwn<float>(n); smartLaunch(readLate, n, shared, seen, 100000); }
+		(void)w.run(zero); CHECK(wrong(seen.toVector(), v) == 0); CHECK(wrong(shared.toVector(), -7) == 0);
 	}
 	const char *path = location == smartUnified ? "copies_unified.bin" : "copies_pinned.bin";
 	late(); smartSave(shared, path); CHECK(wrong(smartLoad<float>(path).toVector(), v) == 0);

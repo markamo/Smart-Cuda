@@ -42,7 +42,8 @@ For the CPU, without CUDA: `g++ -std=c++17 -O3 -march=native -DNDEBUG -fopenmp -
 | `auto b = smartBorrow(pointer, x, y);` | never freed: use it for GPU pointers that belong to other code |
 | `auto h = smartBorrow(vector);` | never freed: a `std::vector` as CPU memory |
 
-* Other locations: `smartOwn<T, smartHost>(n)` (CPU), `smartOwn<T, smartPinnedHost>(n)` (CPU, also usable in kernels), `smartOwn<T, smartUnified>(n)` (one array for the CPU and the GPU: `a(i, j)` on the CPU, `a` in kernels. Call `smartWait()` between `smartLaunch` and using it on the CPU. Slower than `=` if the CPU touches all of it), `smartBorrow<smartHost>(pointer, n)`.
+* Other locations: `smartOwn<T, smartHost>(n)` (CPU), `smartOwn<T, smartPinnedHost>(n)` (CPU, also usable in kernels), `smartOwn<T, smartUnified>(n)` (one array for the CPU and the GPU: `a(i, j)` on the CPU, `a` in kernels. Slower than `=` if the CPU touches all of it), `smartBorrow<smartHost>(pointer, n)`.
+* Pinned and unified memory: `a(i, j)` on the CPU does not wait for kernels. Call `smartWait()` between `smartLaunch` and `a(i, j)`. Everything else that takes the array, such as `=` or `smartSave`, waits by itself.
 * The type is `smartMemory<T>` or `smartMemory<T, location>`, for class members and parameters. Pass it to functions by reference: it cannot be copied. It can be returned from functions and moved into containers.
 * `smartMemory<T> a;` is empty. The first `=` allocates it, with the shape of the source.
 
@@ -113,7 +114,7 @@ auto big = smartFilter(a, Above{0.5f});          // new array with the elements 
 They take a `smartMemory` in any location, also a `slice`, and run where the data is. On the GPU they use Thrust, or slower versions of our own if it is missing or with `-DSMART_OWN_ALGORITHMS` for the whole program. For anything else on the GPU, use Thrust with the pointers: `thrust::reduce(thrust::device, a.data(), a.data() + a.size())`.
 
 ## Several GPUs
-`smartDeviceCount()` is the number of GPUs. Memory made inside `{ smartOnDevice gpu(1); ... }` is on GPU 1. All arrays of one kernel must be on the same GPU.
+`smartDeviceCount()` is the number of GPUs. Memory made inside `{ smartOnDevice gpu(1); ... }` is on GPU 1. All arrays of one kernel must be on the same GPU. `smartLaunch` does not wait for other GPUs. If two of them use the same pinned or unified memory, call `smartWait()` on the first one before the launch on the second: `{ smartOnDevice gpu(1); smartWait(); }`.
 
 ## Errors
 Failures throw `smartError` (a `std::exception`) with an explanation. `smartWait()` waits for all kernels on the current GPU and throws if one failed. Copying to the CPU also waits.
