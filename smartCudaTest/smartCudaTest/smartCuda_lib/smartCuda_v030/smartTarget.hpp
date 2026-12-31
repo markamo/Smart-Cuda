@@ -80,6 +80,33 @@ namespace smartDetail
 	}
 	enum PointerKind { cpuPointer, gpuPointer, otherPointer }; // other: usable by both, or not known
 
+	// what printf and strtod use for the point: a comma after setlocale(LC_ALL, "de_DE.UTF-8"). files do not change with it
+	struct DecimalPoint
+	{
+		char text[16];
+		DecimalPoint() // localeconv() is not for several threads
+		{
+			snprintf(text, sizeof(text), "%.1f", 0.5);
+			const size_t n = strlen(text) - 2;
+			memmove(text, text + 1, n);
+			text[n] = 0;
+		}
+	};
+	// a number for a file: like printf, but always with a point
+	struct NumberText
+	{
+		char text[400];
+		NumberText(const char *format, double value)
+		{
+			snprintf(text, sizeof(text), format, value);
+			const DecimalPoint point;
+			char *at = strcmp(point.text, ".") == 0 ? NULL : strstr(text, point.text);
+			if (at == NULL) return;
+			*at = '.';
+			memmove(at + 1, at + strlen(point.text), strlen(at + strlen(point.text)) + 1);
+		}
+	};
+
 	// a clock, in seconds
 	inline double seconds()
 	{

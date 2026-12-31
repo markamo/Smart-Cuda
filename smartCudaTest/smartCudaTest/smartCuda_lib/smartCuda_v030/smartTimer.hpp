@@ -234,9 +234,10 @@ class smartBenchmark
 		{
 			quoted(file, title); fputc(',', file);
 			quoted(file, versions[i].name);
-			fprintf(file, ",%.6g,%.6g,%.6g,%.4g,%s,%d,%d,%s,", milliseconds(i), low(i), high(i), timesFaster(i),
+			typedef smartDetail::NumberText Text;
+			fprintf(file, ",%s,%s,%s,%s,%s,%d,%d,%s,", Text("%.6g", milliseconds(i)).text, Text("%.6g", low(i)).text, Text("%.6g", high(i)).text, Text("%.4g", timesFaster(i)).text,
 				i == 0 ? "" : clear(i) ? "yes" : "no", rounds, versions[i].repeats, verdict());
-			if (checks > 0) fprintf(file, "%.3g,%.3g", difference, tolerated); else fputc(',', file);
+			if (checks > 0) fprintf(file, "%s,%s", Text("%.3g", difference).text, Text("%.3g", tolerated).text); else fputc(',', file);
 #ifdef NDEBUG
 			fprintf(file, ",off,");
 #else

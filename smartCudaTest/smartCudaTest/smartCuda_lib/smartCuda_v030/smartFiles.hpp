@@ -402,14 +402,6 @@ namespace smartDetail
 
 	// ---- text
 
-	// what strtod and printf use for the point: a comma after setlocale(LC_ALL, "de_DE.UTF-8"). files do not change with it
-	inline std::string decimalPoint()
-	{
-		char text[16];
-		snprintf(text, sizeof(text), "%.1f", 0.5); // localeconv() is not for several threads
-		const std::string all(text);
-		return all.substr(1, all.size() - 2);
-	}
 	inline bool isBlank(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 	struct Cell { const char *from, *to; }; // without blanks and quotes around it
 	// a line of a table in cells. between: the character between them, or a space for any number of blanks
@@ -508,7 +500,7 @@ namespace smartDetail
 		{
 			std::string text(cell.from, cell.to);
 			const size_t point = text.find(comma && text.find('.') == std::string::npos ? ',' : '.');
-			if (point != std::string::npos) text.replace(point, 1, decimalPoint());
+			if (point != std::string::npos) text.replace(point, 1, DecimalPoint().text);
 			v = fabs(strtod(text.c_str(), NULL));
 			if (v == INFINITY) return tooLargeCell;
 		}
@@ -697,7 +689,7 @@ namespace smartDetail
 				// each part becomes text on one core, and they are written in order
 				const long long part = 65536, parts = (n + part - 1) / part;
 				std::vector<std::string> lines((size_t)parts);
-				const std::string point = decimalPoint();
+				const std::string point = DecimalPoint().text;
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static) if (parts > 1)
 #endif

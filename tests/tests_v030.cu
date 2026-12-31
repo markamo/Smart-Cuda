@@ -1,5 +1,6 @@
 // Tests for the v0.3 core: own, keep, borrow and =. Compiled for the GPU and for the CPU
 #include "smartCuda_lib/smartCuda_030.h"
+#include <clocale>
 #ifdef SMART_CUDA
 #include "smartCuda_lib/smartCuda.h" // v0.2.1 can be used in the same file
 #endif
@@ -1033,6 +1034,22 @@ static void testExactKnobs()
 		large = 1;
 		p.loadSettings("test_knobs.txt");
 		CHECK(large.get() == v && real.get() == 0.1);
+	}
+	if (setlocale(LC_ALL, "de_DE.UTF-8") != NULL || setlocale(LC_ALL, "German") != NULL) // settings are the same in every language
+	{
+		large = big + 2;
+		p.saveSettings("test_knobs.txt");
+		setlocale(LC_ALL, "C");
+		real = 7;
+		p.loadSettings("test_knobs.txt");
+		CHECK(real.get() == 0.1 && large.get() == big + 2);
+		written("knob\treal\t0,25"); // how 0.3.3 wrote it with a decimal comma
+		CHECK(real.get() == 0.25);
+		if (setlocale(LC_ALL, "de_DE.UTF-8") == NULL) setlocale(LC_ALL, "German");
+		written("knob\treal\t0.125");
+		CHECK(real.get() == 0.125);
+		setlocale(LC_ALL, "C");
+		CHECK_ERROR(written("knob\treal\t1,2,3"));
 	}
 	written("knob\treal\t9007199254740993"); // not a whole number for the program: the closest one
 	CHECK(real.get() == 9007199254740992.0);
