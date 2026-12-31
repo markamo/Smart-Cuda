@@ -9,6 +9,7 @@
 #pragma once
 
 #include "smartLaunch.hpp"
+#include "smartFiles.hpp"
 #include <cmath>
 
 SMART_BEGIN
@@ -278,24 +279,30 @@ template <typename T, int location>
 	return tiles;
 }
 
-// saves 1D or 2D data as a .png or .ppm picture, one pixel for each element, with row 0 at the top
+// saves 1D or 2D data as a .png or .ppm picture, one pixel for each element, with row 0 at the top.
+// or the numbers of any array, if the path ends with .npy, .csv, .txt, .bin or .raw: see smartFiles.hpp
 template <typename T, int location>
 void smartSave(const smartMemory<T, location> &data, const char *path, float low = NAN, float high = NAN, smartColors colors = smartHeat)
 {
-	smartDetail::checkPicture(data);
-	smartDetail::Range range = smartDetail::rangeOf(data, low, high);
-	std::vector<uchar4> pixels((size_t)data.size());
-	smartDetail::beforeReading<location>();
-	if constexpr (location == smartDevice)
-	{
-		smartOnDevice on(data.device());
-		auto colored = smartOwn<uchar4>(data.size());
-		smartLaunch(smartDetail::colorKernel<typename std::remove_const<T>::type>, data.size(), data, colored, range, colors);
-		smartBorrow(pixels) = colored;
-	}
+	if (smartDetail::isNumberFile(path)) { smartDetail::saveNumbers(data, path); return; }
+	if constexpr (!std::is_arithmetic<typename std::remove_const<T>::type>::value) smartFail("cannot save %s: only numbers can be shown as a picture. this array can be saved as .npy or .bin", path);
 	else
-		for (smartSize i = 0; i < data.size(); i++) pixels[i] = smartDetail::colorOf(smartDetail::scaled((float)data(i), range), colors);
-	smartDetail::savePixels(path, pixels.data(), data.sizeX(), data.sizeY());
+	{
+		smartDetail::checkPicture(data);
+		smartDetail::Range range = smartDetail::rangeOf(data, low, high);
+		std::vector<uchar4> pixels((size_t)data.size());
+		smartDetail::beforeReading<location>();
+		if constexpr (location == smartDevice)
+		{
+			smartOnDevice on(data.device());
+			auto colored = smartOwn<uchar4>(data.size());
+			smartLaunch(smartDetail::colorKernel<typename std::remove_const<T>::type>, data.size(), data, colored, range, colors);
+			smartBorrow(pixels) = colored;
+		}
+		else
+			for (smartSize i = 0; i < data.size(); i++) pixels[i] = smartDetail::colorOf(smartDetail::scaled((float)data(i), range), colors);
+		smartDetail::savePixels(path, pixels.data(), data.sizeX(), data.sizeY());
+	}
 }
 
 SMART_END

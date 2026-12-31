@@ -11,6 +11,7 @@
 #include "smartCuda_v030/smartMemory.hpp"
 #include "smartCuda_v030/smartLaunch.hpp"
 #include "smartCuda_v030/smartFor.hpp"
+#include "smartCuda_v030/smartFiles.hpp"
 #include "smartCuda_v030/smartImage.hpp"
 #include "smartCuda_v030/smartDraw.hpp"
 #include "smartCuda_v030/smartTimer.hpp"

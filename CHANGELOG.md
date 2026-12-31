@@ -1,5 +1,11 @@
 # Changelog
 
+## Next version (not released)
+
+- New: `smartLoad<float>("a.npy")` loads a file to the GPU or the CPU, and `smartSave(a, "a.npy")` writes one. Formats: `.npy` of numpy, `.csv`, `.txt`, `.bin` and `.raw`.
+- New: `smartTable` reads one column of a table by its name.
+- Changed: `smartSave` with one of these endings wrote a `.png` picture into a file with the wrong name before. Now it writes the numbers.
+
 ## 0.3.3 (29 December 2026)
 
 Fixes after a review of 0.3.2 by Codex. Tested on Linux with GCC and CUDA 12.0, on two GPUs. Not yet run on Windows. For macOS, the tests of the page and of films were only compiled.

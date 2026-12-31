@@ -479,6 +479,7 @@ template <typename T, int location>
 template <int location>
 void smartSave(const smartMemory<uchar4, location> &picture, const char *path)
 {
+	if (smartDetail::isNumberFile(path)) { smartDetail::saveNumbers(picture, path); return; }
 	if (picture.size() == 0 || picture.sizeZ() > 1 || picture.sizeW() > 1) smartFail("this is not a picture");
 	std::vector<uchar4> pixels = picture.toVector();
 	smartDetail::savePixels(path, pixels.data(), picture.sizeX(), picture.sizeY());

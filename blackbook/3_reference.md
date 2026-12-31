@@ -286,6 +286,25 @@ They work on numbers, where the data is: with Thrust on the GPU, and on all core
 
 New memory is on the current GPU. Kernels, loops and algorithms run where their arrays are.
 
+## Files
+| Call | |
+|---|---|
+| `smartLoad<T>(path)`, `smartLoad<T, smartHost>(path)` | a file as new memory, with the shape of the file. The ending decides how it is read: `.npy`, `.csv`, `.txt`, `.bin`, `.raw` |
+| `smartLoad<T>(path, x, y, z, w)` | with another shape. The number of elements must be the same |
+| `smartLoad(a, path)` | into memory that exists, also a `slice`. It keeps its shape |
+| `smartSave(a, path)` | the numbers of an array, for the same endings. All other endings make a picture |
+| `smartTable t(path)` | a `.csv` or `.txt` file with a title or with text in some columns |
+| `t.column<T>("name")`, `t.column<T>(0)`, `t.column<T, smartHost>("name")` | one column as new memory |
+| `t.names()`, `t.rows()`, `t.columns()` | what is in the table |
+
+* Numbers become the type of the program. It is an error if one does not fit, such as 2.5 or 300 for `unsigned char`. From `double` to `float` they are rounded.
+* `.npy`: whole numbers of 1 to 8 bytes, `bool`, and floating point of 2, 4 and 8 bytes, in both byte orders, C or Fortran order. The last direction of numpy is `x`. For `float3` and the others, it has the numbers of an element.
+* `.csv` and `.txt`: columns are `x`, rows are `y`, and a single column is 1D. Between the cells: a comma, a semicolon (then `1,5` is one and a half), tabs or blanks. A title, empty lines and lines with `#` are left out. Empty cells, `nan` and `NA` are NaN, and an error for whole numbers. No line breaks inside a cell.
+* `.bin` and `.raw`: only the bytes of the numbers, as they are in memory.
+* Text is read and written on all CPU cores if the program is compiled with OpenMP. The whole text must fit into CPU memory. The other files are read in pieces.
+* If loading fails, memory that existed can have some of the new numbers.
+* A simulation that saves while it runs: `smartRecorder`.
+
 ## Looking at results
 
 ### Numbers and pictures
