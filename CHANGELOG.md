@@ -5,6 +5,7 @@
 Only fixes, for memory that the CPU and several GPUs use together. Found in a review of 0.3.4 by agy.
 
 - Fixed: with two GPUs, `smartFor`, `smartForOn`, `smartTexture`, `smartLoad`, `smartSave`, `smartTiles`, pages, and pipelines (their inputs and the extra arguments of their stages) could use pinned or unified memory before a kernel of the other GPU had written it.
+- Fixed: `p.run(...)` and `p.setInput(...)` with a temporary array in unified memory used it after it was freed. The pipeline copies it now.
 - Fixed: `smartLoad` and `smartSave` did not wait for kernels that use pinned memory, also with one GPU.
 - Fixed: `smartSort` and `smartScan` of unified memory returned before they were done if another GPU was the current one.
 

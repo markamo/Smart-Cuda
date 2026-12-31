@@ -1201,11 +1201,18 @@ public:
 		swap(layer.memory, kept);
 		layer.shared = false;
 	}
+	// unified memory cannot be taken over, so a temporary is copied
+	template <typename U> void setInput(const smartLayer<U> &to, smartMemory<U, smartUnified> &&data)
+	{
+		if (data.owns()) setInput(to, copyOf(data));
+		else setInput(to, static_cast<const smartMemory<U, smartUnified> &>(data));
+	}
 
 	// runs all stages. returns the output of the last one, borrowed: it is valid until the next run.
 	// if that has another type than the pipeline, this is empty: use layer()
 	template <typename U, int location> smartMemory<T> run(const smartMemory<U, location> &data) { setInput(input(), data); return run(); }
 	smartMemory<T> run(smartMemory<T> &&data) { setInput(input(), std::move(data)); return run(); }
+	smartMemory<T> run(smartMemory<T, smartUnified> &&data) { setInput(input(), std::move(data)); return run(); }
 	// again, with the same inputs
 	smartMemory<T> run()
 	{

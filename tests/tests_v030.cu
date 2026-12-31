@@ -557,6 +557,22 @@ static void testPipelineGraph()
 	p.setInput(water, p.layer(both));                // its own layer
 	p.run();
 	CHECK(p.layer(wet).get(0) == 42 && p.layer(water).data() != p.layer(both).data());
+	auto shared = smartOwn<float, smartUnified>(6, 4);
+	shared = std::vector<float>(24, 3.0f);
+	auto temporary = [&] { auto t = smartOwn<float, smartUnified>(6, 4); t = shared; return t; };
+	p.setInput(water, temporary());                  // unified: copied, because it is freed here
+	shared = std::vector<float>(24, 5.0f);
+	p.run();
+	CHECK(p.layer(water).get(3) == 3);
+	p.setInput(water, shared.borrow());              // a borrow stays live
+	shared = std::vector<float>(24, 7.0f);
+	p.run();
+	CHECK(p.layer(water).get(3) == 7);
+	{
+		smartPipeline<float> direct;
+		direct.add("same", [](const smartMemory<float> &in, smartMemory<float> &out) { out = in; });
+		CHECK(direct.run(temporary()).get(0) == 7 && direct.run().get(23) == 7);
+	}
 	auto image = smartOwn<uchar4>(6, 4);
 	CHECK_ERROR(p.setInput(both, a));                // not an input
 	CHECK_ERROR(p.run(smartMemory<float>()));
